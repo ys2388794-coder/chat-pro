@@ -211,7 +211,7 @@ class _AutoScrollMarqueeState extends State<_AutoScrollMarquee> {
       controller: _scrollCtrl,
       scrollDirection: Axis.horizontal,
       physics: const NeverScrollableScrollPhysics(),
-      child: Text('${widget.text}    •${widget.text}', style: widget.style, maxLines: 1),
+      child: Text('${widget.text}    •    ${widget.text}', style: widget.style, maxLines: 1),
     );
   }
 }
@@ -320,7 +320,7 @@ class NoteThoughtBubble extends StatelessWidget {
                                             const SizedBox(width: 5),
                                             Expanded(
                                               child: _AutoScrollMarquee(
-                                                text: '${note!.songTitle} ·${note!.songArtist}',
+                                                text: '${note!.songTitle} · ${note!.songArtist}',
                                                 style: TextStyle(
                                                   fontSize: 10.5,
                                                   fontWeight: FontWeight.w700,
@@ -564,7 +564,7 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
           _musicResults = items.map((e) {
             final track = e['trackName'] as String? ?? 'Unknown Track';
             final artist = e['artistName'] as String? ?? 'Artist';
-            final ytSearch = Uri.encodeComponent('$track$artist');
+            final ytSearch = Uri.encodeComponent('$track $artist');
             return {
               'title': track,
               'artist': artist,
@@ -878,7 +878,7 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
                   children: [
                     Text(widget.displayName, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
                     Text(
-                      '@${n.username} ·${_formatRelativeTime(n.createdAt)}',
+                      '@${n.username} · ${_formatRelativeTime(n.createdAt)}',
                       style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                     ),
                   ],
@@ -915,7 +915,7 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
                         const SizedBox(width: 8),
                         Flexible(
                           child: Text(
-                            '${n.songTitle} —${n.songArtist}',
+                            '${n.songTitle} — ${n.songArtist}',
                             style: TextStyle(
                               fontWeight: FontWeight.w700,
                               color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
@@ -1053,3 +1053,86 @@ class OwnNoteSheet extends ConsumerWidget {
                   itemBuilder: (_, i) {
                     final uid = interactionUids[i];
                     final c = contactMap[uid];
+                    final liked = note.likedBy.contains(uid);
+                    return ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(child: Text(c?.avatar ?? '🦊')),
+                      title: Text(c?.privateNickname ?? c?.displayName ?? uid),
+                      subtitle: Text(liked ? '❤️ Liked your note' : '👁 Viewed'),
+                      trailing: IconButton(
+                        tooltip: 'Send message',
+                        icon: const Icon(Icons.send_outlined, size: 20),
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            FilledButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+                NoteComposerSheet.show(context, ref, me, existing: note);
+              },
+              child: const Text('Leave a new note'),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+              onPressed: () async {
+                await FirebaseFirestore.instance.collection('notes').doc(me.uid).delete();
+                if (context.mounted) Navigator.of(context).pop();
+              },
+              child: const Text('Delete note'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Profile Header Avatar wrapper displaying the user's active Thought Bubble hovering above their profile avatar.
+class ProfileNoteAvatar extends ConsumerWidget {
+  const ProfileNoteAvatar({super.key, required this.me});
+  final LocalAccount me;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final db = ref.watch(appDatabaseProvider);
+
+    return StreamBuilder<DocumentSnapshot>>(
+      stream: FirebaseFirestore.instance.collection('notes').doc(me.uid).snapshots(),
+      builder: (context, snap) {
+        SocialNoteModel? activeNote;
+        if (snap.hasData && snap.data!.exists) {
+          final parsed = SocialNoteModel.fromDoc(snap.data!);
+          if (!parsed.isExpired) activeNote = parsed;
+        }
+
+        return NoteThoughtBubble(
+          avatar: me.avatar,
+          labelBelow: '',
+          note: activeNote,
+          isOwnEmptyPlaceholder: activeNote == null,
+          avatarRadius: 42,
+          onTap: () async {
+            if (activeNote == null) {
+              await NoteComposerSheet.show(context, ref, me);
+            } else {
+              final contacts = await db.contactsDao.watchContacts(me.uid).first;
+              final map = {for (final c in contacts) c.peerUid: c};
+              if (context.mounted) {
+                await OwnNoteSheet.show(context, ref, me, activeNote, map);
+              }
+            }
+          },
+        );
+      },
+    );
+  }
+}
