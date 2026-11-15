@@ -42,7 +42,7 @@ dependencies:
   mobile_scanner: ^5.2.3
 
   # WebRTC P2P, Media & Location
-  flutter_webrtc: ^0.11.7
+ flutter_webrtc: any
   record: ^5.1.2
   just_audio: ^0.9.40
   camera: ^0.11.0+2
