@@ -1,0 +1,12 @@
+{
+  "@@locale": "en",
+  "appName": "Chat Pro",
+  "chats": "Chats",
+  "search": "Search",
+  "pinned": "Pinned",
+  "starred": "Starred",
+  "lockedChats": "Locked chats",
+  "typeMessage": "Message",
+  "continueWithGoogle": "Continue with Google",
+  "settings": "Settings"
+}

@@ -1,0 +1,12 @@
+{
+  "@@locale": "ar",
+  "appName": "شات برو",
+  "chats": "المحادثات",
+  "search": "بحث",
+  "pinned": "المثبتة",
+  "starred": "المميزة بنجمة",
+  "lockedChats": "المحادثات المقفلة",
+  "typeMessage": "اكتب رسالة",
+  "continueWithGoogle": "المتابعة باستخدام جوجل",
+  "settings": "الإعدادات"
+}
