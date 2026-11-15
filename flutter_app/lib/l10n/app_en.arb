@@ -2,11 +2,39 @@
   "@@locale": "en",
   "appName": "Chat Pro",
   "chats": "Chats",
-  "search": "Search",
+  "statusAndFeed": "Feed",
+  "groupsAndCommunities": "Communities",
+  "aiHub": "AI Hub",
+  "profile": "Profile",
+  "search": "Search @username or conversations...",
+  "yourNote": "Your note",
+  "notePlaceholder": "Note...",
+  "newNote": "New Note (24h)",
+  "leaveNewNote": "Leave a new note",
+  "deleteNote": "Delete note",
+  "sharedWithMutual": "Shared with mutual friends",
+  "sharedWithCloseFriends": "Shared with Close Friends",
+  "replyToUser": "Reply to @{username}...",
+  "@replyToUser": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
   "pinned": "Pinned",
   "starred": "Starred",
-  "lockedChats": "Locked chats",
-  "typeMessage": "Message",
+  "lockedChats": "Locked Chats",
+  "typeMessage": "Encrypted message...",
   "continueWithGoogle": "Continue with Google",
-  "settings": "Settings"
+  "settings": "Settings",
+  "closeFriends": "Close Friends",
+  "mutualContacts": "Mutual Contacts",
+  "scheduleMessage": "Schedule Message",
+  "viewOnce": "View Once",
+  "viewTwice": "View Twice",
+  "liveLocation": "Live Location",
+  "screenShare": "Share Screen P2P",
+  "importWhatsApp": "Import WhatsApp .txt",
+  "deviceMigration": "Device Migration"
 }
