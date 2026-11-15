@@ -1,0 +1,1055 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/db/app_database.dart';
+import '../../core/theme/app_theme.dart';
+import '../chats/chat_service.dart';
+
+/// Data model representing a 24-hour Instagram-style Note stored in Firestore `/notes/{uid}`.
+class SocialNoteModel {
+  SocialNoteModel({
+    required this.uid,
+    required this.username,
+    required this.displayName,
+    required this.avatar,
+    required this.text,
+    required this.bgColorHex,
+    required this.textColorHex,
+    required this.audience,
+    required this.closeFriendUids,
+    required this.likedBy,
+    required this.viewedBy,
+    required this.createdAt,
+    required this.expiresAt,
+    this.songTitle = '',
+    this.songArtist = '',
+    this.songUrl = '',
+  });
+
+  final String uid;
+  final String username;
+  final String displayName;
+  final String avatar;
+  final String text;
+  final String bgColorHex;
+  final String textColorHex;
+  final String audience; // 'mutual' | 'close'
+  final List<String> closeFriendUids;
+  final List<String> likedBy;
+  final List<String> viewedBy;
+  final DateTime createdAt;
+  final DateTime expiresAt;
+  final String songTitle;
+  final String songArtist;
+  final String songUrl;
+
+  bool get hasMusic => songTitle.trim().isNotEmpty;
+  bool get isExpired => DateTime.now().isAfter(expiresAt);
+
+  factory SocialNoteModel.fromDoc(DocumentSnapshot> doc) {
+    final d = doc.data() ?? {};
+    final createdTs = d['createdAt'] as Timestamp?;
+    final expiresTs = d['expiresAt'] as Timestamp?;
+    final created = createdTs?.toDate() ?? DateTime.now();
+    final expires = expiresTs?.toDate() ?? created.add(const Duration(hours: 24));
+
+    return SocialNoteModel(
+      uid: doc.id,
+      username: d['username'] as String? ?? 'user',
+      displayName: d['displayName'] as String? ?? 'User',
+      avatar: d['avatar'] as String? ?? '🦊',
+      text: d['text'] as String? ?? '',
+      bgColorHex: d['bgColorHex'] as String? ?? '#FFFFFF',
+      textColorHex: d['textColorHex'] as String? ?? '#111827',
+      audience: d['audience'] as String? ?? 'mutual',
+      closeFriendUids: List<String>.from(d['closeFriendUids'] as List? ?? const []),
+      likedBy: List<String>.from(d['likedBy'] as List? ?? const []),
+      viewedBy: List<String>.from(d['viewedBy'] as List? ?? const []),
+      createdAt: created,
+      expiresAt: expires,
+      songTitle: d['songTitle'] as String? ?? '',
+      songArtist: d['songArtist'] as String? ?? '',
+      songUrl: d['songUrl'] as String? ?? '',
+    );
+  }
+}
+
+Color _parseHexColor(String hex, Color fallback) {
+  final clean = hex.replaceAll('#', '').trim();
+  if (clean.length == 6) {
+    final val = int.tryParse('FF$clean', radix: 16);
+    if (val != null) return Color(val);
+  } else if (clean.length == 8) {
+    final val = int.tryParse(clean, radix: 16);
+    if (val != null) return Color(val);
+  }
+  return fallback;
+}
+
+String _formatRelativeTime(DateTime dt) {
+  final diff = DateTime.now().difference(dt);
+  if (diff.inMinutes < 1) return 'now';
+  if (diff.inHours < 1) return '${diff.inMinutes}m';
+  if (diff.inHours < 24) return '${diff.inHours}h';
+  return '1d';
+}
+
+/// Animated 3-bar audio waveform (`|||`) shown when a Note has a music track attached.
+class AnimatedAudioWaveform extends StatefulWidget {
+  const AnimatedAudioWaveform({super.key, required this.color});
+  final Color color;
+
+  @override
+  State<AnimatedAudioWaveform> createState() => _AnimatedAudioWaveformState();
+}
+
+class _AnimatedAudioWaveformState extends State<AnimatedAudioWaveform>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        final t = _ctrl.value;
+        final h1 = 4.0 + (t * 8.0);
+        final h2 = 12.0 - (t * 7.0);
+        final h3 = 5.0 + ((1.0 - t) * 7.0);
+        return SizedBox(
+          width: 14,
+          height: 14,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              _bar(h1),
+              _bar(h2),
+              _bar(h3),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _bar(double height) => Container(
+        width: 2.5,
+        height: height,
+        decoration: BoxDecoration(
+          color: widget.color,
+          borderRadius: BorderRadius.circular(2),
+        ),
+      );
+}
+
+/// Auto-scrolling marquee text for Song Title & Artist inside the thought bubble.
+class _AutoScrollMarquee extends StatefulWidget {
+  const _AutoScrollMarquee({required this.text, required this.style});
+  final String text;
+  final TextStyle style;
+
+  @override
+  State<_AutoScrollMarquee> createState() => _AutoScrollMarqueeState();
+}
+
+class _AutoScrollMarqueeState extends State<_AutoScrollMarquee> {
+  final _scrollCtrl = ScrollController();
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _startScroll());
+  }
+
+  void _startScroll() {
+    _timer = Timer.periodic(const Duration(milliseconds: 45), (_) {
+      if (!_scrollCtrl.hasClients) return;
+      final max = _scrollCtrl.position.maxScrollExtent;
+      if (max <= 0) return;
+      final next = _scrollCtrl.offset + 1.2;
+      if (next >= max) {
+        _scrollCtrl.jumpTo(0);
+      } else {
+        _scrollCtrl.jumpTo(next);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      controller: _scrollCtrl,
+      scrollDirection: Axis.horizontal,
+      physics: const NeverScrollableScrollPhysics(),
+      child: Text('${widget.text}    •${widget.text}', style: widget.style, maxLines: 1),
+    );
+  }
+}
+
+/// Core Instagram-Style Thought Bubble floating directly above a circular Avatar,
+/// complete with two descending circular tail dots connecting to the top-left of the avatar.
+class NoteThoughtBubble extends StatelessWidget {
+  const NoteThoughtBubble({
+    super.key,
+    required this.avatar,
+    required this.labelBelow,
+    this.note,
+    this.isOwnEmptyPlaceholder = false,
+    this.avatarRadius = 32,
+    this.onTap,
+  });
+
+  final String avatar;
+  final String labelBelow;
+  final SocialNoteModel? note;
+  final bool isOwnEmptyPlaceholder;
+  final double avatarRadius;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+
+    final defaultBg = isDark ? const Color(0xFF242B3B) : Colors.white;
+    final defaultFg = theme.colorScheme.onSurface;
+
+    final bgColor = note != null ? _parseHexColor(note!.bgColorHex, defaultBg) : defaultBg;
+    final fgColor = note != null ? _parseHexColor(note!.textColorHex, defaultFg) : defaultFg;
+    final borderColor = isDark ? const Color(0xFF333D52) : const Color(0xFFE0E4EB);
+
+    final hasContent = note != null && !note!.isExpired;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: SizedBox(
+        width: (avatarRadius * 2) + 28,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              height: (avatarRadius * 2) + 38,
+              child: Stack(
+                alignment: Alignment.bottomCenter,
+                clipBehavior: Clip.none,
+                children: [
+                  // Circular Avatar
+                  Container(
+                    width: avatarRadius * 2,
+                    height: avatarRadius * 2,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: theme.colorScheme.surfaceContainerHigh,
+                      border: Border.all(
+                        color: hasContent && note!.audience == 'close'
+                            ? AppTheme.secondaryAccent
+                            : borderColor,
+                        width: hasContent && note!.audience == 'close' ? 2.5 : 1.5,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      avatar,
+                      style: TextStyle(fontSize: avatarRadius * 0.95),
+                    ),
+                  ),
+
+                  // Floating Thought Bubble + Descending Tail Dots
+                  if (hasContent || isOwnEmptyPlaceholder)
+                    Positioned(
+                      top: 0,
+                      left: 2,
+                      right: 2,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: bgColor,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(color: borderColor, width: 1),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 3),
+                                ),
+                              ],
+                            ),
+                            child: hasContent
+                                ? Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      if (note!.hasMusic) ...[
+                                        Row(
+                                          children: [
+                                            AnimatedAudioWaveform(color: fgColor),
+                                            const SizedBox(width: 5),
+                                            Expanded(
+                                              child: _AutoScrollMarquee(
+                                                text: '${note!.songTitle} ·${note!.songArtist}',
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: fgColor,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        if (note!.text.trim().isNotEmpty) const SizedBox(height: 2),
+                                      ],
+                                      if (note!.text.trim().isNotEmpty)
+                                        Text(
+                                          note!.text,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            height: 1.15,
+                                            fontWeight: FontWeight.w600,
+                                            color: fgColor,
+                                          ),
+                                        ),
+                                    ],
+                                  )
+                                : Text(
+                                    'Note...',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                          ),
+                          // Two descending circular tail dots connecting bubble to top-left of avatar
+                          Padding(
+                            padding: const EdgeInsets.only(left: 16),
+                            child: Container(
+                              width: 9,
+                              height: 9,
+                              decoration: BoxDecoration(
+                                color: bgColor,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: borderColor, width: 1),
+                              ),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(left: 22, top: 1),
+                            child: Container(
+                              width: 5.5,
+                              height: 5.5,
+                              decoration: BoxDecoration(
+                                color: bgColor,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: borderColor, width: 1),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (labelBelow.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                labelBelow,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: theme.colorScheme.onSurface,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Horizontal scrollable Notes Tray placed at the top of `ChatListScreen`.
+class NotesTray extends ConsumerWidget {
+  const NotesTray({super.key, required this.me});
+  final LocalAccount me;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final db = ref.watch(appDatabaseProvider);
+    final fs = FirebaseFirestore.instance;
+
+    return StreamBuilder<List<Contact>>(
+      stream: db.contactsDao.watchContacts(me.uid),
+      builder: (context, contactSnap) {
+        final contacts = contactSnap.data ?? [];
+        final contactMap = {for (final c in contacts) c.peerUid: c};
+
+        return StreamBuilder<QuerySnapshot>>(
+          stream: fs
+              .collection('notes')
+              .where('expiresAt', isGreaterThan: Timestamp.now())
+              .limit(40)
+              .snapshots(),
+          builder: (context, notesSnap) {
+            final allDocs = notesSnap.data?.docs ?? [];
+            final parsed = allDocs.map(SocialNoteModel.fromDoc).where((n) => !n.isExpired).toList();
+
+            final myNote = parsed.where((n) => n.uid == me.uid).firstOrNull;
+            final friendNotes = parsed.where((n) {
+              if (n.uid == me.uid) return false;
+              if (!contactMap.containsKey(n.uid)) return false;
+              if (n.audience == 'close' && !n.closeFriendUids.contains(me.uid)) return false;
+              return true;
+            }).toList();
+
+            return SizedBox(
+              height: 126,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                itemCount: 1 + friendNotes.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  if (index == 0) {
+                    return NoteThoughtBubble(
+                      avatar: me.avatar,
+                      labelBelow: 'Your note',
+                      note: myNote,
+                      isOwnEmptyPlaceholder: myNote == null,
+                      onTap: () {
+                        if (myNote == null) {
+                          NoteComposerSheet.show(context, ref, me);
+                        } else {
+                          OwnNoteSheet.show(context, ref, me, myNote, contactMap);
+                        }
+                      },
+                    );
+                  }
+
+                  final fNote = friendNotes[index - 1];
+                  final c = contactMap[fNote.uid];
+                  final label = c?.privateNickname ?? c?.displayName ?? fNote.displayName;
+
+                  return NoteThoughtBubble(
+                    avatar: fNote.avatar,
+                    labelBelow: label,
+                    note: fNote,
+                    onTap: () => FriendNoteSheet.show(context, ref, me, fNote, label),
+                  );
+                },
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Interactive Note Composer Bottom Sheet (max 60 chars, music search/attach, custom bubble colors, audience selector).
+class NoteComposerSheet extends ConsumerStatefulWidget {
+  const NoteComposerSheet({super.key, required this.me, this.existing});
+  final LocalAccount me;
+  final SocialNoteModel? existing;
+
+  static Future<void> show(BuildContext context, WidgetRef ref, LocalAccount me, {SocialNoteModel? existing}) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => NoteComposerSheet(me: me, existing: existing),
+    );
+  }
+
+  @override
+  ConsumerState<NoteComposerSheet> createState() => _NoteComposerSheetState();
+}
+
+class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
+  late final TextEditingController _textCtrl;
+  final _musicQueryCtrl = TextEditingController();
+
+  String _bgColorHex = '#FFFFFF';
+  String _textColorHex = '#111827';
+  String _audience = 'mutual'; // 'mutual' | 'close'
+  String _songTitle = '';
+  String _songArtist = '';
+  String _songUrl = '';
+  bool _searchingMusic = false;
+  List> _musicResults = [];
+  bool _saving = false;
+
+  static const _colorPresets = [
+    {'bg': '#FFFFFF', 'fg': '#111827', 'label': 'Classic'},
+    {'bg': '#1E2433', 'fg': '#F9FAFB', 'label': 'Midnight'},
+    {'bg': '#5B4BDB', 'fg': '#FFFFFF', 'label': 'Indigo'},
+    {'bg': '#00A884', 'fg': '#FFFFFF', 'label': 'Emerald'},
+    {'bg': '#FDE68A', 'fg': '#78350F', 'label': 'Amber'},
+    {'bg': '#FCE7F3', 'fg': '#831843', 'label': 'Rose'},
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _textCtrl = TextEditingController(text: widget.existing?.text ?? '');
+    if (widget.existing != null) {
+      _bgColorHex = widget.existing!.bgColorHex;
+      _textColorHex = widget.existing!.textColorHex;
+      _audience = widget.existing!.audience;
+      _songTitle = widget.existing!.songTitle;
+      _songArtist = widget.existing!.songArtist;
+      _songUrl = widget.existing!.songUrl;
+    }
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    _musicQueryCtrl.dispose();
+    super.dispose();
+  }
+
+  /// Free iTunes Search API (no API key required, $0) to attach real song metadata & YouTube Music deep link.
+  Future<void> _searchSongs(String query) async {
+    if (query.trim().isEmpty) return;
+    setState(() => _searchingMusic = true);
+    try {
+      final uri = Uri.parse(
+        'https://itunes.apple.com/search?term=${Uri.encodeComponent(query.trim())}&media=music&limit=6',
+      );
+      final res = await http.get(uri);
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        final items = (body['results'] as List<dynamic>? ?? []);
+        setState(() {
+          _musicResults = items.map((e) {
+            final track = e['trackName'] as String? ?? 'Unknown Track';
+            final artist = e['artistName'] as String? ?? 'Artist';
+            final ytSearch = Uri.encodeComponent('$track$artist');
+            return {
+              'title': track,
+              'artist': artist,
+              'url': 'https://music.youtube.com/search?q=$ytSearch',
+            };
+          }).toList();
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _searchingMusic = false);
+    }
+  }
+
+  Future<void> _publishNote() async {
+    if (_textCtrl.text.trim().isEmpty && _songTitle.isEmpty) return;
+    setState(() => _saving = true);
+
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final closeFriends = _audience == 'close'
+          ? await db.contactsDao.getCloseFriendUids(widget.me.uid)
+          : <String>[];
+
+      final now = DateTime.now();
+      final expires = now.add(const Duration(hours: 24));
+
+      await FirebaseFirestore.instance.collection('notes').doc(widget.me.uid).set({
+        'username': widget.me.username,
+        'displayName': widget.me.displayName,
+        'avatar': widget.me.avatar,
+        'text': _textCtrl.text.trim(),
+        'bgColorHex': _bgColorHex,
+        'textColorHex': _textColorHex,
+        'audience': _audience,
+        'closeFriendUids': closeFriends,
+        'songTitle': _songTitle,
+        'songArtist': _songArtist,
+        'songUrl': _songUrl,
+        'likedBy': <String>[],
+        'viewedBy': <String>[],
+        'createdAt': Timestamp.fromDate(now),
+        'expiresAt': Timestamp.fromDate(expires),
+      });
+
+      if (mounted) Navigator.of(context).pop();
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final previewNote = SocialNoteModel(
+      uid: widget.me.uid,
+      username: widget.me.username,
+      displayName: widget.me.displayName,
+      avatar: widget.me.avatar,
+      text: _textCtrl.text,
+      bgColorHex: _bgColorHex,
+      textColorHex: _textColorHex,
+      audience: _audience,
+      closeFriendUids: const [],
+      likedBy: const [],
+      viewedBy: const [],
+      createdAt: DateTime.now(),
+      expiresAt: DateTime.now().add(const Duration(hours: 24)),
+      songTitle: _songTitle,
+      songArtist: _songArtist,
+      songUrl: _songUrl,
+    );
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 14, 16, MediaQuery.of(context).viewInsets.bottom + 20),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Text('New Note (24h)', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+                const Spacer(),
+                FilledButton(
+                  onPressed: _saving ? null : _publishNote,
+                  child: const Text('Share'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Center(
+              child: NoteThoughtBubble(
+                avatar: widget.me.avatar,
+                labelBelow: '@${widget.me.username}',
+                note: previewNote,
+                avatarRadius: 38,
+              ),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _textCtrl,
+              maxLength: 60,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                hintText: 'Share a thought (up to 60 chars)...',
+              ),
+            ),
+            const SizedBox(height: 8),
+            // Bubble Style Presets
+            SizedBox(
+              height: 38,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _colorPresets.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, i) {
+                  final preset = _colorPresets[i];
+                  final selected = preset['bg'] == _bgColorHex;
+                  return ChoiceChip(
+                    label: Text(preset['label']!),
+                    selected: selected,
+                    onSelected: (_) => setState(() {
+                      _bgColorHex = preset['bg']!;
+                      _textColorHex = preset['fg']!;
+                    }),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Music Attachment Section
+            if (_songTitle.isNotEmpty)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                tileColor: theme.colorScheme.surfaceContainerLow,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                leading: const Icon(Icons.music_note_rounded),
+                title: Text(_songTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text(_songArtist, maxLines: 1, overflow: TextOverflow.ellipsis),
+                trailing: IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => setState(() {
+                    _songTitle = '';
+                    _songArtist = '';
+                    _songUrl = '';
+                  }),
+                ),
+              )
+            else ...[
+              TextField(
+                controller: _musicQueryCtrl,
+                decoration: InputDecoration(
+                  hintText: 'Attach a song (Search title or artist)...',
+                  prefixIcon: const Icon(Icons.music_note_outlined),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.search_rounded),
+                    onPressed: () => _searchSongs(_musicQueryCtrl.text),
+                  ),
+                ),
+                onSubmitted: _searchSongs,
+              ),
+              if (_searchingMusic) const LinearProgressIndicator(),
+              for (final track in _musicResults)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.album_rounded),
+                  title: Text(track['title']!),
+                  subtitle: Text(track['artist']!),
+                  onTap: () => setState(() {
+                    _songTitle = track['title']!;
+                    _songArtist = track['artist']!;
+                    _songUrl = track['url']!;
+                    _musicResults = [];
+                    _musicQueryCtrl.clear();
+                  }),
+                ),
+            ],
+            const SizedBox(height: 12),
+            // Audience Selector: Mutual Contacts vs Close Friends
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(
+                  value: 'mutual',
+                  icon: Icon(Icons.people_alt_outlined),
+                  label: Text('Mutual Contacts'),
+                ),
+                ButtonSegment(
+                  value: 'close',
+                  icon: Icon(Icons.stars_rounded),
+                  label: Text('Close Friends'),
+                ),
+              ],
+              selected: {_audience},
+              onSelectionChanged: (s) => setState(() => _audience = s.first),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Bottom Sheet when tapping a Friend's Note: shows note, music link, quick emoji reactions, Heart toggle & direct E2EE reply.
+class FriendNoteSheet extends ConsumerStatefulWidget {
+  const FriendNoteSheet({
+    super.key,
+    required this.me,
+    required this.note,
+    required this.displayName,
+  });
+
+  final LocalAccount me;
+  final SocialNoteModel note;
+  final String displayName;
+
+  static Future<void> show(
+    BuildContext context,
+    WidgetRef ref,
+    LocalAccount me,
+    SocialNoteModel note,
+    String displayName,
+  ) {
+    // Record view
+    FirebaseFirestore.instance.collection('notes').doc(note.uid).update({
+      'viewedBy': FieldValue.arrayUnion([me.uid]),
+    }).catchError((_) {});
+
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => FriendNoteSheet(me: me, note: note, displayName: displayName),
+    );
+  }
+
+  @override
+  ConsumerState<FriendNoteSheet> createState() => _FriendNoteSheetState();
+}
+
+class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
+  final _replyCtrl = TextEditingController();
+  late bool _liked;
+
+  static const _quickEmojis = ['❤️', '😂', '🔥', '😮', '👏', '🥹'];
+
+  @override
+  void initState() {
+    super.initState();
+    _liked = widget.note.likedBy.contains(widget.me.uid);
+  }
+
+  @override
+  void dispose() {
+    _replyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggleLike() async {
+    setState(() => _liked = !_liked);
+    await FirebaseFirestore.instance.collection('notes').doc(widget.note.uid).update({
+      'likedBy': _liked
+          ? FieldValue.arrayUnion([widget.me.uid])
+          : FieldValue.arrayRemove([widget.me.uid]),
+    });
+  }
+
+  Future<void> _sendReply(String text) async {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+
+    final noteSnippet = widget.note.text.isNotEmpty
+        ? '"${widget.note.text}"'
+        : '🎵 ${widget.note.songTitle}';
+    final quotedBody = 'Replied to your note ($noteSnippet):\n$clean';
+
+    await ref.read(chatServiceProvider).sendTextMessage(
+          myUid: widget.me.uid,
+          myName: widget.me.displayName,
+          peerUid: widget.note.uid,
+          body: quotedBody,
+        );
+
+    if (mounted) {
+      Navigator.of(context).pop();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Sent E2EE reply to @${widget.note.username}')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final n = widget.note;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 22,
+                backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                child: Text(n.avatar, style: const TextStyle(fontSize: 22)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(widget.displayName, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                    Text(
+                      '@${n.username} ·${_formatRelativeTime(n.createdAt)}',
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: Icon(
+                  _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                  color: _liked ? Colors.red : null,
+                ),
+                onPressed: _toggleLike,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          FlatSurfaceCard(
+            width: double.infinity,
+            color: _parseHexColor(n.bgColorHex, theme.colorScheme.surfaceContainerLow),
+            child: Column(
+              children: [
+                if (n.hasMusic)
+                  InkWell(
+                    onTap: () {
+                      if (n.songUrl.isNotEmpty) {
+                        launchUrl(Uri.parse(n.songUrl), mode: LaunchMode.externalApplication);
+                      }
+                    },
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        AnimatedAudioWaveform(
+                          color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            '${n.songTitle} —${n.songArtist}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(
+                          Icons.open_in_new_rounded,
+                          size: 14,
+                          color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (n.hasMusic && n.text.isNotEmpty) const SizedBox(height: 8),
+                if (n.text.isNotEmpty)
+                  Text(
+                    n.text,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: _quickEmojis
+                .map(
+                  (emoji) => InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => _sendReply(emoji),
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Text(emoji, style: const TextStyle(fontSize: 24)),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _replyCtrl,
+                  decoration: InputDecoration(
+                    hintText: 'Reply to @${n.username}...',
+                  ),
+                  onSubmitted: _sendReply,
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                icon: const Icon(Icons.send_rounded),
+                onPressed: () => _sendReply(_replyCtrl.text),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bottom Sheet when tapping "Your note": shows text, audience badge, liked/viewed friends with quick DM icons,
+/// plus "Leave a new note" & "Delete note".
+class OwnNoteSheet extends ConsumerWidget {
+  const OwnNoteSheet({
+    super.key,
+    required this.me,
+    required this.note,
+    required this.contactMap,
+  });
+
+  final LocalAccount me;
+  final SocialNoteModel note;
+  final Map<String, Contact> contactMap;
+
+  static Future<void> show(
+    BuildContext context,
+    WidgetRef ref,
+    LocalAccount me,
+    SocialNoteModel note,
+    Map<String, Contact> contactMap,
+  ) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => OwnNoteSheet(me: me, note: note, contactMap: contactMap),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final audienceText = note.audience == 'close'
+        ? 'Shared with Close Friends'
+        : 'Shared with mutual friends';
+
+    final interactionUids = {...note.likedBy, ...note.viewedBy}.toList();
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: NoteThoughtBubble(
+                avatar: me.avatar,
+                labelBelow: audienceText,
+                note: note,
+                avatarRadius: 36,
+              ),
+            ),
+            const SizedBox(height: 14),
+            if (interactionUids.isNotEmpty) ...[
+              Text(
+                'Activity (${note.likedBy.length} likes · ${note.viewedBy.length} views)',
+                style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 180),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: interactionUids.length,
+                  itemBuilder: (_, i) {
+                    final uid = interactionUids[i];
+                    final c = contactMap[uid];
