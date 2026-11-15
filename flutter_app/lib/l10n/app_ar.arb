@@ -2,11 +2,39 @@
   "@@locale": "ar",
   "appName": "شات برو",
   "chats": "المحادثات",
-  "search": "بحث",
+  "statusAndFeed": "القصص",
+  "groupsAndCommunities": "المجتمعات",
+  "aiHub": "الذكاء الاصطناعي",
+  "profile": "الملف الشخصي",
+  "search": "ابحث عن @مستخدم أو محادثة...",
+  "yourNote": "ملاحظتك",
+  "notePlaceholder": "ملاحظة...",
+  "newNote": "ملاحظة جديدة (24 ساعة)",
+  "leaveNewNote": "اترك ملاحظة جديدة",
+  "deleteNote": "حذف الملاحظة",
+  "sharedWithMutual": "مُشارك مع الأصدقاء المتبادلين",
+  "sharedWithCloseFriends": "مُشارك مع الأصدقاء المقربين",
+  "replyToUser": "الرد على @{username}...",
+  "@replyToUser": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
   "pinned": "المثبتة",
   "starred": "المميزة بنجمة",
   "lockedChats": "المحادثات المقفلة",
-  "typeMessage": "اكتب رسالة",
+  "typeMessage": "رسالة مشفرة...",
   "continueWithGoogle": "المتابعة باستخدام جوجل",
-  "settings": "الإعدادات"
+  "settings": "الإعدادات",
+  "closeFriends": "الأصدقاء المقربون",
+  "mutualContacts": "جهات الاتصال المتبادلة",
+  "scheduleMessage": "جدولة رسالة",
+  "viewOnce": "عرض لمرة واحدة",
+  "viewTwice": "عرض لمرتين",
+  "liveLocation": "الموقع المباشر",
+  "screenShare": "مشاركة الشاشة مباشرة",
+  "importWhatsApp": "استيراد محادثة واتساب .txt",
+  "deviceMigration": "نقل البيانات بين الأجهزة"
 }
