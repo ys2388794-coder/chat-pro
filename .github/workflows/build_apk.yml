@@ -24,6 +24,18 @@ jobs:
         with:
           channel: 'stable'
 
+      - name: Auto-fix broken generic brackets & missing assets
+        working-directory: ./flutter_app
+        run: |
+          mkdir -p assets/images assets/stickers assets/avatars
+          find lib -name "*.dart" -type f -exec sed -i \
+            -e 's/>\[/>[/g' \
+            -e 's/whereType>()/whereType>()/g' \
+            -e 's/Future>/Future>/g' \
+            -e 's/Future?>/Future?>/g' \
+            -e 's/Future<List>>/Future<List>>/g' \
+            -e 's/Map>/Map<String, dynamic>/g' {} +
+
       - name: Generate Android Platform
         working-directory: ./flutter_app
         run: |
