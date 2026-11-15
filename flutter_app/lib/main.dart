@@ -3,8 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'core/theme/liquid_glass_theme.dart';
-import 'features/chats/chat_list_screen.dart';
+import 'core/db/app_database.dart';
+import 'core/router/app_router.dart';
+import 'core/theme/app_theme.dart';
+import 'core/widgets/home_widget_service.dart';
+import 'features/chats/chat_service.dart';
 import 'firebase_options.dart';
 import 'l10n/app_localizations.dart';
 
@@ -13,11 +16,35 @@ Future<void> main() async {
   if (DefaultFirebaseOptions.isConfigured) {
     await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   }
-  runApp(const ProviderScope(child: ChatProApp()));
-}
 
-final themeModeProvider = StateProvider<ThemeMode>((_) => ThemeMode.system);
-final localeProvider = StateProvider<Locale?>((_) => null);
+  final container = ProviderContainer();
+  final db = container.read(appDatabaseProvider);
+
+  // Restore saved ThemeMode & Locale preferences from local SQLite
+  final savedTheme = await db.settingsDao.getString('theme_mode');
+  if (savedTheme == 'dark') {
+    container.read(themeModeProvider.notifier).state = ThemeMode.dark;
+  } else if (savedTheme == 'light') {
+    container.read(themeModeProvider.notifier).state = ThemeMode.light;
+  }
+
+  final savedLocale = await db.settingsDao.getString('locale_code');
+  if (savedLocale != null && savedLocale.isNotEmpty) {
+    container.read(localeProvider.notifier).state = Locale(savedLocale);
+  }
+
+  // Initialize Home Screen Widgets & start background Scheduled Message processor
+  await container.read(homeWidgetServiceProvider).initialize();
+  await container.read(homeWidgetServiceProvider).syncAllWidgets();
+  container.read(chatServiceProvider);
+
+  runApp(
+    UncontrolledProviderScope(
+      container: container,
+      child: const ChatProApp(),
+    ),
+  );
+}
 
 class ChatProApp extends ConsumerWidget {
   const ChatProApp({super.key});
@@ -27,10 +54,10 @@ class ChatProApp extends ConsumerWidget {
     return MaterialApp(
       title: 'Chat Pro',
       debugShowCheckedModeBanner: false,
-      theme: LiquidGlassTheme.light(),
-      darkTheme: LiquidGlassTheme.dark(),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
       themeMode: ref.watch(themeModeProvider),
-      locale: ref.watch(localeProvider), // Arabic ⇒ automatic RTL
+      locale: ref.watch(localeProvider),
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: const [
         AppLocalizations.delegate,
@@ -38,7 +65,7 @@ class ChatProApp extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      home: const ChatListScreen(),
+      home: const AppRootGate(),
     );
   }
 }
