@@ -1,0 +1,9 @@
+- name: Configure Android & Firebase
+     working-directory: ./flutter_app
+     run: |
+       if [ ! -d "android" ]; then
+         flutter create --platforms=android --org com.example .
+       fi
+       if [ -f "google-services.json" ]; then
+         cp google-services.json android/app/google-services.json
+       fi
