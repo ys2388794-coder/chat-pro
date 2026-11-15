@@ -34,9 +34,12 @@ jobs:
             cp google-services.json android/app/google-services.json
           fi
 
-      - name: Install dependencies
+      - name: Install dependencies & Generate Drift DB code
         working-directory: ./flutter_app
-        run: flutter pub get
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
 
       - name: Build Debug APK
         working-directory: ./flutter_app
