@@ -24,17 +24,29 @@ jobs:
         with:
           channel: 'stable'
 
-      - name: Auto-fix broken generic brackets & missing assets
+      - name: Auto-fix all broken generic syntax & assets
         working-directory: ./flutter_app
         run: |
           mkdir -p assets/images assets/stickers assets/avatars
-          find lib -name "*.dart" -type f -exec sed -i \
-            -e 's/>\[/>[/g' \
-            -e 's/whereType>()/whereType>()/g' \
-            -e 's/Future>/Future>/g' \
-            -e 's/Future?>/Future?>/g' \
-            -e 's/Future<List>>/Future<List>>/g' \
-            -e 's/Map>/Map<String, dynamic>/g' {} +
+          python3 -c '
+          import glob
+          for path in glob.glob("lib/**/*.dart", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  s = f.read()
+              s = s.replace("StreamSubscription<QuerySnapshot>>?", "StreamSubscription<QuerySnapshot>>?")
+              s = s.replace("Future<List>>", "Future<List>>")
+              s = s.replace("Future?>", "Future?>")
+              s = s.replace("Future>", "Future>")
+              s = s.replace("whereType>()", "whereType>()")
+              s = s.replace("Map>", "Map<String, dynamic>")
+              s = s.replace("=>[", "=> >[")
+              s = s.replace("= >[", "= >[")
+              s = s.replace("([", "([")
+              s = s.replace(">[]", ">[]")
+              s = s.replace(">[", ">[")
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(s)
+          '
 
       - name: Generate Android Platform
         working-directory: ./flutter_app
