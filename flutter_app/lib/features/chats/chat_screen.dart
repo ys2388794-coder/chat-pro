@@ -27,7 +27,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _textController = TextEditingController();
   final _scrollController = ScrollController();
   final _uuid = const Uuid();
-  final List> _sessionMessages = [];
+  final List<Map<String, dynamic>> _sessionMessages = [];
   bool _sending = false;
 
   String get _targetUid =>
