@@ -55,6 +55,7 @@ class SocialNoteModel {
  factory SocialNoteModel.fromDoc(
   DocumentSnapshot<Map<String, dynamic>> doc,
 ) {
+
     final d = doc.data() ?? {};
     final createdTs = d['createdAt'] as Timestamp?;
     final expiresTs = d['expiresAt'] as Timestamp?;
@@ -449,7 +450,7 @@ class NotesTray extends ConsumerWidget {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                itemCount: friendNotes.length + 1,
+                itemCount: (friendNotes.length + 1).toInt(),
                 separatorBuilder: (_, __) => const SizedBox(width: 8),
                 itemBuilder: (context, index) {
                   if (index == 0) {
@@ -898,10 +899,11 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
-            child: FlatSurfaceCard(
-            color: _parseHexColor(n.bgColorHex, theme.colorScheme.surfaceContainerLow),
-            child: Column(
-              children: [      ],
+           child: FlatSurfaceCard(
+           color: _parseHexColor(n.bgColorHex, theme.colorScheme.surfaceContainerLow),
+           child: Column(
+           children: [
+           ];
     ),
   ),
 ),

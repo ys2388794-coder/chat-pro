@@ -13,8 +13,15 @@ class ChatScreen extends ConsumerStatefulWidget {
     this.conversationId = '',
     this.peerUid,
     this.title,
+    this.avatar,
+    this.kind,
   });
 
+  final String conversationId;
+  final String? peerUid;
+  final String? title;
+  final String? avatar;
+  final String? kind;
   final String conversationId;
   final String? peerUid;
   final String? title;
