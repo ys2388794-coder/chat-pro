@@ -52,7 +52,9 @@ class SocialNoteModel {
   bool get hasMusic => songTitle.trim().isNotEmpty;
   bool get isExpired => DateTime.now().isAfter(expiresAt);
 
-  factory SocialNoteModel.fromDoc(DocumentSnapshot> doc) {
+ factory SocialNoteModel.fromDoc(
+  DocumentSnapshot<Map<String, dynamic>> doc,
+) {
     final d = doc.data() ?? {};
     final createdTs = d['createdAt'] as Timestamp?;
     final expiresTs = d['expiresAt'] as Timestamp?;
