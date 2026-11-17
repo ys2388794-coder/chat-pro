@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -16,47 +17,30 @@ jobs:
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
-          java-version: '17'
+          distribution: temurin
+          java-version: "17"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
+          channel: stable
 
-      - name: Auto-fix all broken generic syntax & assets
+      - name: Prepare Flutter assets
+        working-directory: ./flutter_app
+        run: mkdir -p assets/images assets/stickers assets/avatars
+
+      - name: Generate Android platform if missing
         working-directory: ./flutter_app
         run: |
-          mkdir -p assets/images assets/stickers assets/avatars
-          python3 -c "
-          import glob, re
-          for path in glob.glob('lib/**/*.dart', recursive=True):
-              with open(path, 'r', encoding='utf-8') as f:
-                  s = f.read()
-              s = s.replace('StreamSubscription<QuerySnapshot>>?', 'StreamSubscription<QuerySnapshot>>?')
-              s = s.replace('Future<List>>', 'Future<List>>')
-              s = s.replace('Future<List>', 'Future<List>>')
-              s = s.replace('Future?>', 'Future?>')
-              s = s.replace('Future>', 'Future>')
-              s = s.replace('whereType>()', 'whereType>()')
-              s = s.replace('Map>', 'Map<String, dynamic>')
-              s = s.replace('= >[', '= >[')
-              s = s.replace('>[', '>[')
-              with open(path, 'w', encoding='utf-8') as f:
-                  f.write(s)
-          "
-
-      - name: Generate Android Platform
-        working-directory: ./flutter_app
-        run: |
-          if [ ! -d "android" ]; then
+          if [ ! -d android ]; then
             flutter create --platforms=android --org com.example .
           fi
-          if [ -f "google-services.json" ]; then
+
+          if [ -f google-services.json ]; then
             cp google-services.json android/app/google-services.json
           fi
 
-      - name: Install dependencies & Generate Drift DB code
+      - name: Install dependencies and generate code
         working-directory: ./flutter_app
         run: |
           flutter pub get
