@@ -151,7 +151,7 @@ class RichProfileModel {
       socialLinks: rawLinks.map((k, v) => MapEntry(k, v.toString())),
       favoriteArtists: List<String>.from(map['favoriteArtists'] as List? ?? const []),
       favoriteSongs: rawSongs
-          .whereType>()
+          .whereType<Map<String, dynamic>>()
           .map(FavoriteSong.fromJson)
           .toList(),
       favoriteBooks: List<String>.from(map['favoriteBooks'] as List? ?? const []),

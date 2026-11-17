@@ -426,7 +426,7 @@ class NotesTray extends ConsumerWidget {
         final contacts = contactSnap.data ?? [];
         final contactMap = {for (final c in contacts) c.peerUid: c};
 
-        return StreamBuilder<QuerySnapshot>>(
+        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: fs
               .collection('notes')
               .where('expiresAt', isGreaterThan: Timestamp.now())
@@ -449,7 +449,7 @@ class NotesTray extends ConsumerWidget {
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                itemCount: 1 + friendNotes.length,
+                itemCount: friendNotes.length + 1,
                 separatorBuilder: (_, __) => const SizedBox(width: 8),
                 itemBuilder: (context, index) {
                   if (index == 0) {
@@ -517,7 +517,7 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
   String _songArtist = '';
   String _songUrl = '';
   bool _searchingMusic = false;
-  List> _musicResults = [];
+  List<Map<String, dynamic>> _musicResults = [];
   bool _saving = false;
 
   static const _colorPresets = [
@@ -896,11 +896,15 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
             ],
           ),
           const SizedBox(height: 14),
-          FlatSurfaceCard(
+          SizedBox(
             width: double.infinity,
+            child: FlatSurfaceCard(
             color: _parseHexColor(n.bgColorHex, theme.colorScheme.surfaceContainerLow),
             child: Column(
-              children: [
+              children: [      ],
+    ),
+  ),
+),
                 if (n.hasMusic)
                   InkWell(
                     onTap: () {
@@ -1107,7 +1111,7 @@ class ProfileNoteAvatar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final db = ref.watch(appDatabaseProvider);
 
-    return StreamBuilder<DocumentSnapshot>>(
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: FirebaseFirestore.instance.collection('notes').doc(me.uid).snapshots(),
       builder: (context, snap) {
         SocialNoteModel? activeNote;
@@ -1123,6 +1127,7 @@ class ProfileNoteAvatar extends ConsumerWidget {
           isOwnEmptyPlaceholder: activeNote == null,
           avatarRadius: 42,
           onTap: () async {
+            final note = activeNote;
             if (activeNote == null) {
               await NoteComposerSheet.show(context, ref, me);
             } else {
