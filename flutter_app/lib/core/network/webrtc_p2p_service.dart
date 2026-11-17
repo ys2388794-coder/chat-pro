@@ -10,12 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
-/// Zero-Cost WebRTC P2P Service using Google's free public STUN servers
-/// and transient Firestore signaling (`signals/{uid}/inbox`).
-/// Handles:
-///  1. Direct P2P encrypted text/typing/presence (0 Firestore message ops when online).
-///  2. Chunked (16 KB) binary transfer for large videos, APKs, ZIPs, PDFs, voice & circular video notes.
-///  3. Real-time Screen Sharing via `navigator.mediaDevices.getDisplayMedia`.
+/// WebRTC P2P service using public STUN servers and Firestore signaling.
 class WebRtcP2pService {
   WebRtcP2pService({required FirebaseFirestore firestore}) : _fs = firestore;
 
@@ -29,21 +24,19 @@ class WebRtcP2pService {
     ]
   };
 
-  static const int _chunkSize = 16 * 1024; // 16 KB chunks for reliable SCTP data channels
+  static const int _chunkSize = 16 * 1024;
 
   final Map<String, RTCPeerConnection> _peers = {};
   final Map<String, RTCDataChannel> _channels = {};
   final Map<String, _IncomingFileBuffer> _incomingFiles = {};
 
-  StreamSubscription<QuerySnapshot>>? _signalSub;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _signalSub;
 
   final _p2pEventController = StreamController<P2pEvent>.broadcast();
   Stream<P2pEvent> get events => _p2pEventController.stream;
 
   MediaStream? _localScreenStream;
   MediaStream? get localScreenStream => _localScreenStream;
-
-  // ─────────────────────────── SIGNALING LISTENER ───────────────────────────
 
   void startSignaling(String myUid) {
     stopSignaling();
@@ -69,14 +62,19 @@ class WebRtcP2pService {
           final payload = jsonDecode(payloadStr) as Map<String, dynamic>;
           await _handleSignal(myUid, fromUid, kind, payload);
         } catch (_) {
-          // Ignore malformed signal
+          // Ignore malformed signals.
         }
       }
       await batch.commit();
     });
   }
 
-  Future<void> _sendSignal(String myUid, String toUid, String kind, Map<String, dynamic> payload) async {
+  Future<void> _sendSignal(
+    String myUid,
+    String toUid,
+    String kind,
+    Map<String, dynamic> payload,
+  ) async {
     await _fs.collection('signals').doc(toUid).collection('inbox').add({
       'from': myUid,
       'kind': kind,
@@ -104,7 +102,6 @@ class WebRtcP2pService {
           'type': answer.type,
         });
         break;
-
       case 'answer':
         final pc = _peers[fromUid];
         if (pc != null) {
@@ -113,7 +110,6 @@ class WebRtcP2pService {
           );
         }
         break;
-
       case 'ice':
         final pc = _peers[fromUid];
         if (pc != null) {
@@ -126,7 +122,6 @@ class WebRtcP2pService {
           );
         }
         break;
-
       case 'bye':
         await closePeer(fromUid);
         break;
@@ -149,9 +144,7 @@ class WebRtcP2pService {
       }
     };
 
-    pc.onDataChannel = (channel) {
-      _attachDataChannel(peerUid, channel);
-    };
+    pc.onDataChannel = (channel) => _attachDataChannel(peerUid, channel);
 
     pc.onTrack = (event) {
       if (event.streams.isNotEmpty) {
@@ -191,13 +184,14 @@ class WebRtcP2pService {
     };
   }
 
-  /// Initiates a P2P connection and data channel with [peerUid].
   Future<bool> connectToPeer(String myUid, String peerUid) async {
-    if (_channels[peerUid]?.state == RTCDataChannelState.RTCDataChannelOpen) {
-      return true;
-    }
+    if (_channels[peerUid]?.state == RTCDataChannelState.RTCDataChannelOpen) return true;
+
     final pc = await _ensurePeerConnection(myUid, peerUid);
-    final dc = await pc.createDataChannel('chatpro-data', RTCDataChannelInit()..ordered = true);
+    final dc = await pc.createDataChannel(
+      'chatpro-data',
+      RTCDataChannelInit()..ordered = true,
+    );
     _attachDataChannel(peerUid, dc);
 
     final offer = await pc.createOffer();
@@ -212,28 +206,25 @@ class WebRtcP2pService {
   bool isPeerConnected(String peerUid) =>
       _channels[peerUid]?.state == RTCDataChannelState.RTCDataChannelOpen;
 
-  // ─────────────────────────── P2P CONTROL & FILE CHUNKING ───────────────────────────
-
   Future<void> sendControlPacket(String peerUid, Map<String, dynamic> packet) async {
-    final ch = _channels[peerUid];
-    if (ch == null || ch.state != RTCDataChannelState.RTCDataChannelOpen) {
+    final channel = _channels[peerUid];
+    if (channel == null || channel.state != RTCDataChannelState.RTCDataChannelOpen) {
       throw StateError('Peer $peerUid not connected via WebRTC.');
     }
-    await ch.send(RTCDataChannelMessage(jsonEncode(packet)));
+    await channel.send(RTCDataChannelMessage(jsonEncode(packet)));
   }
 
-  /// Streams any file (APK, ZIP, PDF, long MP4 video, voice note) in 16 KB chunks over WebRTC.
   Future<String> sendFileOverP2p({
     required String myUid,
     required String peerUid,
     required File file,
-    required String mediaType, // file | video | image | voice | video_note
+    required String mediaType,
     int maxViews = 0,
     void Function(double progress)? onProgress,
   }) async {
     await connectToPeer(myUid, peerUid);
-    final ch = _channels[peerUid];
-    if (ch == null || ch.state != RTCDataChannelState.RTCDataChannelOpen) {
+    final channel = _channels[peerUid];
+    if (channel == null || channel.state != RTCDataChannelState.RTCDataChannelOpen) {
       throw StateError('WebRTC channel not open yet. Wait for peer connection.');
     }
 
@@ -255,12 +246,13 @@ class WebRtcP2pService {
     try {
       while (sentBytes < totalBytes) {
         final remaining = totalBytes - sentBytes;
-        final readLen = remaining < _chunkSize ? remaining : _chunkSize;
-        final chunk = await raf.read(readLen);
-        await ch.send(RTCDataChannelMessage.fromBinary(Uint8List.fromList(chunk)));
+        final readLength = remaining < _chunkSize ? remaining : _chunkSize;
+        final chunk = await raf.read(readLength);
+        await channel.send(
+          RTCDataChannelMessage.fromBinary(Uint8List.fromList(chunk)),
+        );
         sentBytes += chunk.length;
         onProgress?.call(sentBytes / totalBytes);
-        // Yield briefly every 256 KB to prevent SCTP buffer saturation on low-end devices
         if (sentBytes % (256 * 1024) == 0) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
         }
@@ -300,18 +292,18 @@ class WebRtcP2pService {
         maxViews: map['maxViews'] as int? ?? 0,
       );
     } else if (kind == 'file_complete') {
-      final buf = _incomingFiles.remove(peerUid);
-      if (buf != null) {
-        await buf.sink.flush();
-        await buf.sink.close();
+      final buffer = _incomingFiles.remove(peerUid);
+      if (buffer != null) {
+        await buffer.sink.flush();
+        await buffer.sink.close();
         _p2pEventController.add(
           P2pFileReceivedEvent(
             peerUid: peerUid,
-            transferId: buf.transferId,
-            filePath: buf.file.path,
-            fileName: p.basename(buf.file.path),
-            mediaType: buf.mediaType,
-            maxViews: buf.maxViews,
+            transferId: buffer.transferId,
+            filePath: buffer.file.path,
+            fileName: p.basename(buffer.file.path),
+            mediaType: buffer.mediaType,
+            maxViews: buffer.maxViews,
           ),
         );
       }
@@ -327,22 +319,21 @@ class WebRtcP2pService {
   }
 
   Future<void> _handleBinaryChunk(String peerUid, Uint8List bytes) async {
-    final buf = _incomingFiles[peerUid];
-    if (buf == null) return;
-    buf.sink.add(bytes);
-    buf.receivedBytes += bytes.length;
-    if (buf.totalBytes > 0) {
+    final buffer = _incomingFiles[peerUid];
+    if (buffer == null) return;
+
+    buffer.sink.add(bytes);
+    buffer.receivedBytes += bytes.length;
+    if (buffer.totalBytes > 0) {
       _p2pEventController.add(
         P2pTransferProgressEvent(
           peerUid: peerUid,
-          transferId: buf.transferId,
-          progress: (buf.receivedBytes / buf.totalBytes).clamp(0.0, 1.0),
+          transferId: buffer.transferId,
+          progress: (buffer.receivedBytes / buffer.totalBytes).clamp(0.0, 1.0),
         ),
       );
     }
   }
-
-  // ─────────────────────────── REAL-TIME SCREEN SHARING ───────────────────────────
 
   Future<MediaStream> startScreenShare(String myUid, String peerUid) async {
     final pc = await _ensurePeerConnection(myUid, peerUid);
@@ -351,15 +342,18 @@ class WebRtcP2pService {
       'audio': false,
     });
     _localScreenStream = stream;
+
     for (final track in stream.getTracks()) {
       await pc.addTrack(track, stream);
     }
+
     final offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     await _sendSignal(myUid, peerUid, 'offer', {
       'sdp': offer.sdp,
       'type': offer.type,
     });
+
     return stream;
   }
 
@@ -386,11 +380,11 @@ class WebRtcP2pService {
 
   Future<void> dispose() async {
     stopSignaling();
-    for (final ch in _channels.values) {
-      await ch.close();
+    for (final channel in _channels.values) {
+      await channel.close();
     }
-    for (final pc in _peers.values) {
-      await pc.close();
+    for (final peer in _peers.values) {
+      await peer.close();
     }
     _channels.clear();
     _peers.clear();
