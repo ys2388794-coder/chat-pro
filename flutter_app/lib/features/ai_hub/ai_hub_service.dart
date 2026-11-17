@@ -109,7 +109,7 @@ class AiHubService {
       'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey',
     );
 
-    final contents = >[
+    final contents = [
       for (final h in history.take(10))
         {
           'role': h.role == 'assistant' ? 'model' : 'user',
@@ -150,7 +150,7 @@ class AiHubService {
     required List<AiChatMessage> history,
     Map<String, String> extraHeaders = const {},
   }) async {
-    final messages = >[
+    final messages = [
       {'role': 'system', 'content': 'You are Chat Pro AI Assistant. Be helpful, clear, and concise.'},
       for (final h in history.take(10)) {'role': h.role, 'content': h.text},
       {'role': 'user', 'content': prompt},
