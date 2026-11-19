@@ -224,14 +224,18 @@ def force_plugin_compile_sdk():
     if root_build.suffix == ".kts":
         workaround = '''
 // Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 35
-// so it matches the app module pinned to compileSdk = 35.
-subprojects {
-    afterEvaluate {
-        extensions.findByType(com.android.build.api.dsl.LibraryExtension::class.java)?.let {
-            it.compileSdk = 35
-        }
-        extensions.findByType(com.android.build.api.dsl.ApplicationExtension::class.java)?.let {
-            it.compileSdk = 35
+// so it matches the app module pinned to compileSdk = 35. Registered via
+// gradle.beforeProject because subprojects may already be evaluated by the
+// time a plain subprojects { afterEvaluate {} } block would run.
+gradle.beforeProject {
+    if (project != rootProject) {
+        afterEvaluate {
+            extensions.findByType(com.android.build.api.dsl.LibraryExtension::class.java)?.let {
+                it.compileSdk = 35
+            }
+            extensions.findByType(com.android.build.api.dsl.ApplicationExtension::class.java)?.let {
+                it.compileSdk = 35
+            }
         }
     }
 }
@@ -239,16 +243,20 @@ subprojects {
     else:
         workaround = '''
 // Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 35
-// so it matches the app module pinned to compileSdk = 35.
-subprojects {
-    afterEvaluate {
-        def libraryExtension = extensions.findByType(com.android.build.api.dsl.LibraryExtension)
-        if (libraryExtension != null) {
-            libraryExtension.compileSdk = 35
-        }
-        def applicationExtension = extensions.findByType(com.android.build.api.dsl.ApplicationExtension)
-        if (applicationExtension != null) {
-            applicationExtension.compileSdk = 35
+// so it matches the app module pinned to compileSdk = 35. Registered via
+// gradle.beforeProject because subprojects may already be evaluated by the
+// time a plain subprojects { afterEvaluate {} } block would run.
+gradle.beforeProject { project ->
+    if (project != rootProject) {
+        project.afterEvaluate {
+            def libraryExtension = project.extensions.findByType(com.android.build.api.dsl.LibraryExtension)
+            if (libraryExtension != null) {
+                libraryExtension.compileSdk = 35
+            }
+            def applicationExtension = project.extensions.findByType(com.android.build.api.dsl.ApplicationExtension)
+            if (applicationExtension != null) {
+                applicationExtension.compileSdk = 35
+            }
         }
     }
 }
