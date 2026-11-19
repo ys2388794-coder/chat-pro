@@ -67,8 +67,15 @@ jobs:
 
       - name: Install dependencies and generate code
         working-directory: ./flutter_app
+        shell: bash
         run: |
-          flutter pub get
+          if ! flutter pub get > /tmp/flutter-pub-get.log 2>&1; then
+            tail -n 12 /tmp/flutter-pub-get.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
+          cat /tmp/flutter-pub-get.log
           flutter gen-l10n
           dart run build_runner build --delete-conflicting-outputs
 
