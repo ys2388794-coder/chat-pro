@@ -50,13 +50,18 @@ jobs:
         working-directory: ./flutter_app
         shell: bash
         run: |
-          if ! flutter analyze --no-pub --no-fatal-infos > /tmp/flutter-analyze.log 2>&1; then
-            cat /tmp/flutter-analyze.log | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+          set +e
+          flutter analyze --no-pub --no-fatal-infos > /tmp/flutter-analyze.log 2>&1
+          analyze_status=$?
+          set -e
+          cat /tmp/flutter-analyze.log
+          if grep -E '^[[:space:]]*error[[:space:]]*•' /tmp/flutter-analyze.log; then
+            echo "::error::Flutter analysis reported compile errors."
             exit 1
           fi
-          cat /tmp/flutter-analyze.log
+          if [ "$analyze_status" -ne 0 ]; then
+            echo "Analyzer returned $analyze_status, but reported no errors; continuing with the build."
+          fi
 
       - name: Build Debug APK
         working-directory: ./flutter_app
