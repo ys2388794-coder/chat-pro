@@ -37,14 +37,15 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
   // ─────────────────────────── WHATSAPP .TXT IMPORTER ───────────────────────────
 
   Future<void> _importWhatsAppTxt(LocalAccount me) async {
-    final picked = await FilePicker.platform.pickFiles(
+    final picked = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['txt'],
+      allowMultiple: false,
     );
-    if (picked == null || picked.files.single.path == null) return;
+    if (picked.isEmpty || picked.single.path == null) return;
 
     setState(() => _status = 'Parsing WhatsApp export...');
-    final file = File(picked.files.single.path!);
+    final file = File(picked.single.path!);
     final lines = await file.readAsLines();
     final chatTitle = p.basenameWithoutExtension(file.path).replaceFirst('WhatsApp Chat with ', '');
     final convId = 'wa_${chatTitle.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
