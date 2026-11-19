@@ -42,9 +42,37 @@ jobs:
             flutter create --platforms=android --org com.example --no-pub .
           fi
 
-      - name: Configure Android Firebase, release signing, and memory
+      - name: Configure Android Firebase, SDK versions, release signing, and memory
         working-directory: ./flutter_app
         run: python3 tool/configure_android_release.py
+
+      # Fail fast if the generated Gradle config does not contain the pinned
+      # SDK versions or if R8/ProGuard minification/shrinking got re-enabled
+      # (they stripped native/reflection classes and crashed release builds).
+      - name: Verify Android SDK and release build settings
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          if [ -f android/app/build.gradle.kts ]; then
+            app_gradle="android/app/build.gradle.kts"
+          elif [ -f android/app/build.gradle ]; then
+            app_gradle="android/app/build.gradle"
+          else
+            echo "::error::No Android app Gradle file found"
+            exit 1
+          fi
+          echo "Verifying $app_gradle"
+          cat "$app_gradle"
+          grep -Eq 'compileSdk(Version)?[[:space:]]*=?[[:space:]]*35([^0-9]|$)' "$app_gradle"
+          grep -Eq 'targetSdk(Version)?[[:space:]]*=?[[:space:]]*35([^0-9]|$)' "$app_gradle"
+          grep -Eq 'minSdk(Version)?[[:space:]]*=?[[:space:]]*23([^0-9]|$)' "$app_gradle"
+          grep -Eq '(isMinifyEnabled[[:space:]]*=[[:space:]]*false|minifyEnabled[[:space:]]+false)' "$app_gradle"
+          grep -Eq '(isShrinkResources[[:space:]]*=[[:space:]]*false|shrinkResources[[:space:]]+false)' "$app_gradle"
+          if grep -Eq '(isMinifyEnabled[[:space:]]*=[[:space:]]*true|minifyEnabled[[:space:]]+true|isShrinkResources[[:space:]]*=[[:space:]]*true|shrinkResources[[:space:]]+true)' "$app_gradle"; then
+            echo "::error::Release minifyEnabled/shrinkResources must stay disabled"
+            exit 1
+          fi
+          echo "Android Gradle release settings verified: compileSdk 35, targetSdk 35, minSdk 23, minify/shrink disabled"
 
       - name: Install dependencies and generate branded assets/code
         working-directory: ./flutter_app
