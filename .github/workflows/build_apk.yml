@@ -84,8 +84,11 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/share/chromium
           sudo rm -rf /usr/local/lib/android/sdk/system-images /usr/local/lib/android/sdk/sources
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/local/lib/android/sdk/ndk-bundle
+          sudo rm -rf /usr/local/lib/android/sdk/cmake
           sudo apt-get clean
           df -h /
+          free -h
 
       - name: Build optimized split release APKs
         working-directory: ./flutter_app
@@ -96,10 +99,14 @@ jobs:
             exit 0
           else
             build_status=$?
-            echo "::error::Release APK build failed; trailing Gradle/Flutter diagnostics follow."
-            tail -n 60 /tmp/flutter-build-release.log | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+            echo "::error::Release APK build failed (exit $build_status). Relevant Gradle/Flutter diagnostics:"
+            if grep -iE 'FAILURE:|What went wrong:|Exception|error:|No space left|Could not |failed|R8|OutOfMemory|Killed|terminated' /tmp/flutter-build-release.log | tail -n 25 > /tmp/flutter-build-errors.log; then
+              while IFS= read -r line; do
+                echo "::error::$line"
+              done < /tmp/flutter-build-errors.log
+            else
+              tail -n 20 /tmp/flutter-build-release.log
+            fi
             exit "$build_status"
           fi
 
