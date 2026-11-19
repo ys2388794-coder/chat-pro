@@ -1,5 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -90,7 +90,7 @@ class _InstantsFeedScreenState extends ConsumerState<InstantsFeedScreen> {
                 ),
               ),
               Expanded(
-                child: StreamBuilder<QuerySnapshot>>(
+                child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                   stream: FirebaseFirestore.instance
                       .collection('instants')
                       .orderBy('createdAt', descending: true)

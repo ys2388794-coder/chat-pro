@@ -1,6 +1,6 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -22,9 +22,6 @@ class ChatScreen extends ConsumerStatefulWidget {
   final String? title;
   final String? avatar;
   final String? kind;
-  final String conversationId;
-  final String? peerUid;
-  final String? title;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();

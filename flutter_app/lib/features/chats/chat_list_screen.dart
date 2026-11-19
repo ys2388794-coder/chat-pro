@@ -1,5 +1,5 @@
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -26,7 +26,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   bool _searchingUsers = false;
   bool _loadingRemote = false;
   bool _showLockedVault = false;
-  List> _remoteUsers = [];
+  List<Map<String, dynamic>> _remoteUsers = [];
 
   @override
   void dispose() {

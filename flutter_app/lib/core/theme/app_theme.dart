@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 /// High-performance Material 3 Flat Adaptive Theme (60/120fps on 32/64-bit devices).
@@ -32,7 +32,8 @@ class AppTheme {
       splashFactory: InkSparkle.splashFactory,
     );
 
-    final textTheme = GoogleFonts.interTextTheme(base.textTheme).apply(
+    final textTheme = base.textTheme.apply(
+      fontFamily: GoogleFonts.inter().fontFamily,
       bodyColor: scheme.onSurface,
       displayColor: scheme.onSurface,
     );

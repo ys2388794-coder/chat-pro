@@ -1,11 +1,11 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:drift/drift.dart' show Value;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/db/app_database.dart';
-import '../../core/theme/app_theme.dart';
-import '../chats/chat_screen.dart';
+import '../../../core/db/app_database.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../chats/chat_screen.dart';
 
 /// Groups (up to 256 members) with Admin roles, Group Settings, and single-doc queue fan-out.
 class GroupsScreen extends ConsumerStatefulWidget {
@@ -108,7 +108,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     descCtrl.dispose();
   }
 
-  Future<void> _openGroupAdminSettings(LocalAccount me, DocumentSnapshot> doc) async {
+  Future<void> _openGroupAdminSettings(LocalAccount me, DocumentSnapshot<Map<String, dynamic>> doc) async {
     final data = doc.data() ?? {};
     final admins = List<String>.from(data['admins'] as List? ?? []);
     final members = List<String>.from(data['members'] as List? ?? []);
@@ -201,7 +201,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
               ),
             ],
           ),
-          body: StreamBuilder<QuerySnapshot>>(
+          body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
             stream: FirebaseFirestore.instance
                 .collection('groups')
                 .where('members', arrayContains: me.uid)
