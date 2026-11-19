@@ -23,11 +23,19 @@ def find_block(text: str, name: str, start: int = 0):
 
 def configure_google_services():
     source = Path("google-services.json")
+    destination = ANDROID / "app" / "google-services.json"
     if not source.is_file():
-        print("google-services.json absent; skipping Google Services Gradle plugin")
-        return
+        if destination.is_file():
+            source = destination
+        else:
+            raise RuntimeError(
+                "google-services.json is missing. Commit flutter_app/google-services.json "
+                "or provide the GOOGLE_SERVICES_JSON repository secret so CI can place it "
+                "before building the APK."
+            )
 
-    shutil.copy2(source, ANDROID / "app" / "google-services.json")
+    if source != destination:
+        shutil.copy2(source, destination)
     settings = next(
         (path for path in (ANDROID / "settings.gradle.kts", ANDROID / "settings.gradle") if path.exists()),
         None,
@@ -64,6 +72,13 @@ def configure_google_services():
         )
         app_text = app_text[: block[0] + 1] + insertion + app_text[block[0] + 1 :]
         app.write_text(app_text)
+
+    if "com.google.gms.google-services" not in settings.read_text():
+        raise RuntimeError(f"Google Services plugin was not applied in {settings}")
+    if "com.google.gms.google-services" not in app.read_text():
+        raise RuntimeError(f"Google Services plugin was not applied in {app}")
+    if not destination.is_file():
+        raise RuntimeError(f"google-services.json was not placed at {destination}")
     print("Enabled Google Services Gradle plugin for google-services.json")
 
 
@@ -158,18 +173,22 @@ subprojects {
 def configure_sdk_versions(text: str, kotlin: bool) -> str:
     """Pin SDK versions explicitly so release APKs target current Android.
 
-    compileSdk = 35, targetSdk = 35, minSdk = 23 regardless of the Flutter
-    SDK defaults baked into the generated Gradle files.
+    targetSdk = 35 and minSdk = 23 exactly; targetSdk controls the
+    "made for an older Android version" install warning. compileSdk is
+    pinned to 36 (matching current Flutter): plugin AARs and AndroidX Core
+    1.17+ declare minCompileSdk 36, so compileSdk 35 fails
+    checkReleaseAarMetadata / javac in CI (verified). compileSdk only
+    selects the API surface compiled against, not runtime targeting.
     """
     if kotlin:
         assignments = {
-            "compileSdk": "compileSdk = 35",
+            "compileSdk": "compileSdk = 36",
             "targetSdk": "targetSdk = 35",
             "minSdk": "minSdk = 23",
         }
     else:
         assignments = {
-            "compileSdk": "compileSdk 35",
+            "compileSdk": "compileSdk 36",
             "targetSdk": "targetSdk 35",
             "minSdk": "minSdk 23",
         }
@@ -199,6 +218,61 @@ def configure_sdk_versions(text: str, kotlin: bool) -> str:
             else:
                 text = text[: block[0] + 1] + f"\n        {replacement}" + text[block[0] + 1 :]
     return text
+
+
+def force_plugin_compile_sdk():
+    """Compile plugin subprojects against SDK 36 as well, so their AAR
+    metadata (minCompileSdk) matches the app module and
+    checkReleaseAarMetadata passes. Registered via gradle.beforeProject
+    because subprojects may already be evaluated by the time a plain
+    subprojects { afterEvaluate {} } block would run."""
+    root_build = next(
+        (path for path in (ANDROID / "build.gradle.kts", ANDROID / "build.gradle") if path.exists()),
+        None,
+    )
+    if root_build is None:
+        raise RuntimeError("Could not find generated Android root Gradle file")
+    text = root_build.read_text()
+    marker = "Chat Pro plugin compileSdk pin"
+    if marker in text:
+        return
+    if root_build.suffix == ".kts":
+        workaround = '''
+// Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 36
+// so it matches the app module pinned to compileSdk = 36.
+gradle.beforeProject {
+    if (project != rootProject) {
+        afterEvaluate {
+            extensions.findByType(com.android.build.api.dsl.LibraryExtension::class.java)?.let {
+                it.compileSdk = 36
+            }
+            extensions.findByType(com.android.build.api.dsl.ApplicationExtension::class.java)?.let {
+                it.compileSdk = 36
+            }
+        }
+    }
+}
+'''
+    else:
+        workaround = '''
+// Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 36
+// so it matches the app module pinned to compileSdk = 36.
+gradle.beforeProject { project ->
+    if (project != rootProject) {
+        project.afterEvaluate {
+            def libraryExtension = project.extensions.findByType(com.android.build.api.dsl.LibraryExtension)
+            if (libraryExtension != null) {
+                libraryExtension.compileSdk = 36
+            }
+            def applicationExtension = project.extensions.findByType(com.android.build.api.dsl.ApplicationExtension)
+            if (applicationExtension != null) {
+                applicationExtension.compileSdk = 36
+            }
+        }
+    }
+}
+'''
+    root_build.write_text(text + workaround)
 
 
 def configure_release_build():
@@ -258,8 +332,8 @@ def configure_release_build():
 
     shutil.copy2(Path("tool/proguard-rules.pro"), ANDROID / "app/proguard-rules.pro")
     print(
-        f"Configured release signing, SDK 35/35/23, minify/shrink disabled, "
-        f"ProGuard rules and desugaring in {app}"
+        f"Configured release signing, SDK compile 36/target 35/min 23, "
+        f"minify/shrink disabled, ProGuard rules and desugaring in {app}"
     )
 
 
@@ -268,6 +342,7 @@ def main():
     configure_gradle_memory()
     configure_release_build()
     disable_broken_release_lint()
+    force_plugin_compile_sdk()
 
 
 if __name__ == "__main__":

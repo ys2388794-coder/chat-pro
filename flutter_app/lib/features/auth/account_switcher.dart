@@ -1,8 +1,8 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/firebase/firebase_bootstrap.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -149,7 +149,8 @@ class AccountSwitcherSheet extends ConsumerWidget {
                 }
                 ref.read(relayRepositoryProvider).stopInboxListener();
                 ref.read(webRtcP2pServiceProvider).stopSignaling();
-                await FirebaseAuth.instance.signOut();
+                // No-op for Local Accounts / when Firebase never started.
+                await signOutFirebaseIfAvailable();
                 if (context.mounted) Navigator.of(context).pop();
               },
               icon: const Icon(Icons.power_settings_new_rounded),

@@ -1,10 +1,10 @@
 import 'package:drift/drift.dart' show Value;
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/firebase/firebase_bootstrap.dart';
 import '../../core/network/relay_repository.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
@@ -50,7 +50,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final text = _textController.text.trim();
     if (text.isEmpty || _sending) return;
 
-    final myUser = FirebaseAuth.instance.currentUser;
+    // Null in Local Account mode (Firebase may not be running) — never throws.
+    final myUser = currentFirebaseUserOrNull;
     if (myUser == null || _targetUid.isEmpty) return;
 
     setState(() => _sending = true);
@@ -113,7 +114,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final myUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final myUid = currentFirebaseUserOrNull?.uid ?? '';
     final theme = Theme.of(context);
 
     return Scaffold(

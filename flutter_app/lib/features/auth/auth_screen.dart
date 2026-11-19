@@ -1,14 +1,18 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 
+import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
+import '../../core/firebase/firebase_bootstrap.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
+import 'auth_service.dart';
+import 'local_account_service.dart';
 
 class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key, this.isAddingAnotherAccount = false});
@@ -58,8 +62,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       if (!mounted) return;
       final verified = await _promptTotpDialog(totpSecret);
       if (!verified) {
-        await FirebaseAuth.instance.signOut();
-        throw StateError('2FA verification cancelled or invalid.');
+        await signOutFirebaseIfAvailable();
+        throw const UserFacingException(
+          english: 'Two-factor verification was cancelled or the code was incorrect.',
+          arabic: 'تم إلغاء التحقق بخطوتين أو أن الرمز غير صحيح.',
+        );
       }
     }
 
@@ -72,13 +79,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
         ? desiredDisplayName!.trim()
         : (user.displayName?.isNotEmpty == true ? user.displayName! : finalHandle);
 
-    await relay.publishUserStub(
-      uid: user.uid,
-      username: finalHandle,
-      displayName: displayName,
-      identityKey: pubKey,
-      avatar: _selectedAvatar,
-    );
+    // Cloud profile sync is best-effort. If Firestore rules refuse it
+    // (permission-denied) or the network is down, the account is still valid:
+    // keep going with the encrypted local profile instead of failing sign-in.
+    try {
+      await relay.publishUserStub(
+        uid: user.uid,
+        username: finalHandle,
+        displayName: displayName,
+        identityKey: pubKey,
+        avatar: _selectedAvatar,
+      );
+    } catch (error) {
+      debugPrint('Profile cloud sync unavailable; continuing offline: $error');
+    }
 
     await db.accountsDao.upsertAndActivate(
       LocalAccountsCompanion(
@@ -91,8 +105,12 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       ),
     );
 
-    relay.startInboxListener(user.uid);
-    p2p.startSignaling(user.uid);
+    try {
+      relay.startInboxListener(user.uid);
+      p2p.startSignaling(user.uid);
+    } catch (error) {
+      debugPrint('Relay listeners unavailable; continuing offline: $error');
+    }
 
     if (mounted && widget.isAddingAnotherAccount) {
       Navigator.of(context).pop(true);
@@ -151,6 +169,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     return result ?? false;
   }
 
+  bool get _isArabic =>
+      mounted && Localizations.localeOf(context).languageCode == 'ar';
+
+  /// The only way errors reach the screen: always friendly, never raw codes.
+  String _friendly(Object error) =>
+      friendlyErrorMessage(error, isArabic: _isArabic);
+
   Future<void> _submitEmailAuth() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() {
@@ -159,17 +184,27 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     });
 
     try {
-      final auth = FirebaseAuth.instance;
-      final relay = ref.read(relayRepositoryProvider);
+      final authService = ref.read(authServiceProvider);
       UserCredential cred;
 
       if (_isRegister) {
         final desiredUser = _usernameCtrl.text.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
-        final available = await relay.isUsernameAvailable(desiredUser);
-        if (!available) {
-          throw StateError('Username @$desiredUser is already taken.');
+        // Username availability lives in the cloud; if the cloud cannot be
+        // reached we do not block registration — profile sync runs later.
+        try {
+          final available = await ref.read(relayRepositoryProvider).isUsernameAvailable(desiredUser);
+          if (!available) {
+            throw UserFacingException(
+              english: 'Username @$desiredUser is already taken. Please choose another one.',
+              arabic: 'اسم المستخدم @$desiredUser مستخدم بالفعل. اختر اسماً آخر.',
+            );
+          }
+        } on UserFacingException {
+          rethrow;
+        } catch (error) {
+          debugPrint('Username availability check skipped (cloud unavailable): $error');
         }
-        cred = await auth.createUserWithEmailAndPassword(
+        cred = await authService.registerWithEmail(
           email: _emailCtrl.text.trim(),
           password: _passwordCtrl.text,
         );
@@ -180,16 +215,21 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
           desiredDisplayName: _displayNameCtrl.text.trim(),
         );
       } else {
-        cred = await auth.signInWithEmailAndPassword(
+        cred = await authService.signInWithEmail(
           email: _emailCtrl.text.trim(),
           password: _passwordCtrl.text,
         );
         await _completePostSignIn(cred.user!);
       }
     } on FirebaseAuthException catch (e) {
-      setState(() => _error = e.message ?? e.code);
+      if (!mounted) return;
+      setState(() {
+        // Guide returning users straight to the sign-in form.
+        if (e.code == 'email-already-in-use') _isRegister = false;
+        _error = _friendly(e);
+      });
     } catch (e) {
-      setState(() => _error = e.toString().replaceFirst('Bad state: ', ''));
+      if (mounted) setState(() => _error = _friendly(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -201,20 +241,44 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       _error = null;
     });
     try {
-      final googleUser = await GoogleSignIn().signIn();
-      if (googleUser == null) {
-        setState(() => _busy = false);
-        return;
-      }
-      final googleAuth = await googleUser.authentication;
-      final cred = GoogleAuthProvider.credential(
-        accessToken: googleAuth.accessToken,
-        idToken: googleAuth.idToken,
-      );
-      final userCred = await FirebaseAuth.instance.signInWithCredential(cred);
+      final userCred = await ref.read(authServiceProvider).signInWithGoogle();
+      if (userCred == null) return; // User closed the Google account picker.
       await _completePostSignIn(userCred.user!);
     } catch (e) {
-      setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = _friendly(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Local-First entry: creates/re-enters an encrypted on-device profile.
+  /// No server, no account, no waiting — the user is inside the app at once.
+  Future<void> _continueWithLocalAccount() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final displayName = _displayNameCtrl.text.trim().isNotEmpty
+          ? _displayNameCtrl.text.trim()
+          : (_emailCtrl.text.contains('@')
+              ? _emailCtrl.text.split('@').first.trim()
+              : (_isArabic ? 'مستخدم محلي' : 'Local User'));
+      final username = _usernameCtrl.text.trim().isNotEmpty
+          ? _usernameCtrl.text.trim()
+          : displayName;
+      await ref.read(localAccountServiceProvider).createOrEnterLocalAccount(
+            displayName: displayName,
+            username: username,
+            avatar: _selectedAvatar,
+          );
+      if (mounted && widget.isAddingAnotherAccount) {
+        Navigator.of(context).pop(true);
+      }
+      // Otherwise the root gate sees the new active local account and
+      // automatically routes into the app.
+    } catch (e) {
+      if (mounted) setState(() => _error = _friendly(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -359,7 +423,26 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       OutlinedButton.icon(
                         onPressed: _busy ? null : _signInWithGoogle,
                         icon: const Icon(Icons.g_mobiledata_rounded, size: 26),
-                        label: const Text('Continue with Google'),
+                        label: Text(_isArabic ? 'المتابعة عبر جوجل' : 'Continue with Google'),
+                      ),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _continueWithLocalAccount,
+                        icon: const Icon(Icons.offline_bolt_rounded, size: 22),
+                        label: Text(
+                          _isArabic
+                              ? 'الدخول بحساب محلي'
+                              : 'Continue Offline / Local Account',
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _isArabic
+                            ? 'الحساب المحلي يعمل فوراً دون إنترنت، وتبقى بياناتك مشفرة على جهازك.'
+                            : 'Local Account works instantly with no internet. Your data stays encrypted on this device.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                       ),
                       const SizedBox(height: 12),
                       TextButton(
