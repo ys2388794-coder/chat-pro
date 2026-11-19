@@ -39,6 +39,32 @@ jobs:
           mkdir -p android/app
           cp google-services.json android/app/google-services.json
 
+      - name: Enable Android core library desugaring
+        working-directory: ./flutter_app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          kotlin_dsl = Path('android/app/build.gradle.kts')
+          groovy_dsl = Path('android/app/build.gradle')
+          gradle_file = kotlin_dsl if kotlin_dsl.exists() else groovy_dsl
+          content = gradle_file.read_text()
+          if 'isCoreLibraryDesugaringEnabled' not in content and 'coreLibraryDesugaringEnabled' not in content:
+              marker = '    compileOptions {\n'
+              if marker not in content:
+                  raise SystemExit(f'Could not find compileOptions in {gradle_file}')
+              option = '        isCoreLibraryDesugaringEnabled = true\n' if gradle_file == kotlin_dsl else '        coreLibraryDesugaringEnabled true\n'
+              content = content.replace(marker, marker + option, 1)
+          if 'desugar_jdk_libs' not in content:
+              dependency = (
+                  '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+                  if gradle_file == kotlin_dsl
+                  else "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
+              )
+              content += dependency
+          gradle_file.write_text(content)
+          PY
+
       - name: Install dependencies and generate code
         working-directory: ./flutter_app
         run: |
