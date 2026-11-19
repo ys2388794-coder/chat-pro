@@ -239,6 +239,16 @@ gradle.beforeProject {
         }
     }
 }
+
+// AndroidX Core 1.17+ AARs declare minCompileSdk 36, which checkReleaseAarMetadata
+// rejects for a compileSdk 35 build; 1.16.0 is the last Core line built on API 35.
+subprojects {
+    configurations.all {
+        resolutionStrategy {
+            force("androidx.core:core:1.16.0", "androidx.core:core-ktx:1.16.0")
+        }
+    }
+}
 '''
     else:
         workaround = '''
@@ -257,6 +267,16 @@ gradle.beforeProject { project ->
             if (applicationExtension != null) {
                 applicationExtension.compileSdk = 35
             }
+        }
+    }
+}
+
+// AndroidX Core 1.17+ AARs declare minCompileSdk 36, which checkReleaseAarMetadata
+// rejects for a compileSdk 35 build; 1.16.0 is the last Core line built on API 35.
+subprojects {
+    configurations.all {
+        resolutionStrategy {
+            force 'androidx.core:core:1.16.0', 'androidx.core:core-ktx:1.16.0'
         }
     }
 }
