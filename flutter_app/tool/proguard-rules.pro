@@ -1,0 +1,13 @@
+# Keep runtime-discovered Android integrations used by Chat Pro.
+-keepattributes *Annotation*,Signature,EnclosingMethod,InnerClasses
+-keep class com.google.firebase.** { *; }
+-keep class com.google.android.gms.** { *; }
+-keep class com.cloudwebrtc.webrtc.** { *; }
+-keep class org.webrtc.** { *; }
+-keep class org.sqlite.** { *; }
+-keep class androidx.sqlite.** { *; }
+-keep class com.it_nomads.fluttersecurestorage.** { *; }
+-keep class com.dexterous.flutterlocalnotifications.** { *; }
+-keep class io.flutter.plugins.** { *; }
+-dontwarn org.webrtc.**
+-dontwarn com.cloudwebrtc.webrtc.**

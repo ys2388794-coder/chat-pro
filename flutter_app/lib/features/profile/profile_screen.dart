@@ -47,6 +47,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
   bool get _isOwnProfile => widget.peerUid == null || widget.peerUid == _me?.uid;
 
+  IconData _platformIcon(String key) => switch (key) {
+        'instagram' => Icons.camera_alt_rounded,
+        'facebook' => Icons.groups_rounded,
+        'whatsapp' => Icons.chat_rounded,
+        'tiktok' => Icons.music_note_rounded,
+        'youtube' => Icons.smart_display_rounded,
+        'youtube_music' => Icons.library_music_rounded,
+        'spotify' => Icons.graphic_eq_rounded,
+        'netflix' => Icons.movie_rounded,
+        'lark_player' => Icons.play_circle_rounded,
+        _ => Icons.link_rounded,
+      };
+
   @override
   void initState() {
     super.initState();
@@ -306,7 +319,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     decoration: InputDecoration(
                       labelText: spec.label,
                       hintText: spec.placeholder,
-                      prefixIcon: Icon(IconData(spec.iconCode, fontFamily: 'MaterialIcons')),
+                      prefixIcon: Icon(_platformIcon(spec.key)),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -570,7 +583,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 children: activeLinks.map((spec) {
                   final rawVal = _profile.socialLinks[spec.key]!;
                   return ActionChip(
-                    avatar: Icon(IconData(spec.iconCode, fontFamily: 'MaterialIcons'), size: 18),
+                    avatar: Icon(_platformIcon(spec.key), size: 18),
                     label: Text(spec.label),
                     onPressed: () => _openUrl(rawVal, spec.prefixUrl),
                   );

@@ -6,10 +6,13 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - name: Checkout repository
@@ -26,10 +29,12 @@ jobs:
         with:
           channel: stable
 
-      - name: Prepare Flutter assets
+      - name: Prepare Flutter asset directories
         working-directory: ./flutter_app
         run: mkdir -p assets/images assets/stickers assets/avatars
 
+      # Generate platform files first; subsequent icon, splash and Firebase Gradle
+      # configuration must modify these generated files rather than get overwritten.
       - name: Generate Android platform if missing
         working-directory: ./flutter_app
         run: |
@@ -37,110 +42,23 @@ jobs:
             flutter create --platforms=android --org com.example --no-pub .
           fi
 
-          mkdir -p android/app
-          if [ -f google-services.json ]; then
-            cp google-services.json android/app/google-services.json
-            python3 - <<'PY'
-          from pathlib import Path
-          import re
-
-          settings = next((p for p in (Path('android/settings.gradle.kts'), Path('android/settings.gradle')) if p.exists()), None)
-          app = next((p for p in (Path('android/app/build.gradle.kts'), Path('android/app/build.gradle')) if p.exists()), None)
-          if settings is None or app is None:
-              raise SystemExit('Generated Android Gradle files were not found')
-
-          settings_text = settings.read_text()
-          if 'com.google.gms.google-services' not in settings_text:
-              match = re.search(r'plugins\s*\{', settings_text)
-              if not match:
-                  raise SystemExit(f'Could not find plugins block in {settings}')
-              insertion = ('\n    id("com.google.gms.google-services") version "4.4.2" apply false\n'
-                           if settings.suffix == '.kts' else
-                           "\n    id 'com.google.gms.google-services' version '4.4.2' apply false\n")
-              settings_text = settings_text[:match.end()] + insertion + settings_text[match.end():]
-              settings.write_text(settings_text)
-
-          app_text = app.read_text()
-          if 'com.google.gms.google-services' not in app_text:
-              match = re.search(r'plugins\s*\{', app_text)
-              if not match:
-                  raise SystemExit(f'Could not find plugins block in {app}')
-              insertion = ('\n    id("com.google.gms.google-services")\n'
-                           if app.suffix == '.kts' else
-                           "\n    id 'com.google.gms.google-services'\n")
-              app_text = app_text[:match.end()] + insertion + app_text[match.end():]
-              app.write_text(app_text)
-          PY
-          else
-            echo 'google-services.json not found; Google Services plugin remains disabled.'
-          fi
-
-      - name: Configure Gradle memory limits
+      - name: Configure Android Firebase, release signing, and memory
         working-directory: ./flutter_app
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
+        run: python3 tool/configure_android_release.py
 
-          properties = Path('android/gradle.properties')
-          lines = properties.read_text().splitlines() if properties.exists() else []
-          managed = (
-              'org.gradle.jvmargs=',
-              'org.gradle.daemon=',
-              'org.gradle.workers.max=',
-              'org.gradle.parallel=',
-              'kotlin.compiler.execution.strategy=',
-          )
-          lines = [line for line in lines if not line.startswith(managed)]
-          lines.extend([
-              'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8',
-              'org.gradle.daemon=false',
-              'org.gradle.workers.max=2',
-              'org.gradle.parallel=false',
-              'kotlin.compiler.execution.strategy=in-process',
-          ])
-          properties.write_text('\n'.join(lines) + '\n')
-          print(f'Configured bounded Gradle memory in {properties}')
-          PY
-
-      - name: Enable Android core library desugaring
-        working-directory: ./flutter_app
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          kotlin_dsl = Path('android/app/build.gradle.kts')
-          groovy_dsl = Path('android/app/build.gradle')
-          gradle_file = kotlin_dsl if kotlin_dsl.exists() else groovy_dsl
-          content = gradle_file.read_text()
-          if 'isCoreLibraryDesugaringEnabled' not in content and 'coreLibraryDesugaringEnabled' not in content:
-              marker = '    compileOptions {\n'
-              if marker not in content:
-                  raise SystemExit(f'Could not find compileOptions in {gradle_file}')
-              option = '        isCoreLibraryDesugaringEnabled = true\n' if gradle_file == kotlin_dsl else '        coreLibraryDesugaringEnabled true\n'
-              content = content.replace(marker, marker + option, 1)
-          if 'desugar_jdk_libs' not in content:
-              dependency = (
-                  '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
-                  if gradle_file == kotlin_dsl
-                  else "\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
-              )
-              content += dependency
-          gradle_file.write_text(content)
-          PY
-
-      - name: Install dependencies and generate code
+      - name: Install dependencies and generate branded assets/code
         working-directory: ./flutter_app
         shell: bash
         run: |
           if ! flutter pub get > /tmp/flutter-pub-get.log 2>&1; then
-            tail -n 12 /tmp/flutter-pub-get.log | while IFS= read -r line; do
-              echo "::error::$line"
-            done
+            tail -n 20 /tmp/flutter-pub-get.log
             exit 1
           fi
           cat /tmp/flutter-pub-get.log
           flutter gen-l10n
           dart run build_runner build --delete-conflicting-outputs
+          dart run flutter_launcher_icons
+          dart run flutter_native_splash:create
 
       - name: Analyze Flutter app
         working-directory: ./flutter_app
@@ -159,22 +77,72 @@ jobs:
             exit 1
           fi
           if [ "$analyze_status" -ne 0 ]; then
-            echo "Analyzer returned $analyze_status, but reported no errors; continuing with the build."
+            echo "Analyzer returned $analyze_status, but reported no errors; continuing with the release build."
           fi
 
       - name: Free runner disk space for Android build
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/share/chromium
           sudo rm -rf /usr/local/lib/android/sdk/system-images /usr/local/lib/android/sdk/sources
+          sudo rm -rf /usr/local/lib/android/sdk/ndk /usr/local/lib/android/sdk/ndk-bundle
+          sudo rm -rf /usr/local/lib/android/sdk/cmake
           sudo apt-get clean
           df -h /
+          free -h
 
-      - name: Build Debug APK
+      - name: Build optimized split release APKs
         working-directory: ./flutter_app
-        run: flutter build apk --debug
+        shell: bash
+        run: |
+          set -o pipefail
+          if flutter build apk --release --split-per-abi 2>&1 | tee /tmp/flutter-build-release.log; then
+            exit 0
+          else
+            build_status=$?
+            echo "::error::Release APK build failed (exit $build_status). Relevant Gradle/Flutter diagnostics:"
+            python3 - <<'PY' > /tmp/flutter-build-errors.log
+          from pathlib import Path
+          import re
 
-      - name: Upload APK artifact
+          lines = Path('/tmp/flutter-build-release.log').read_text(errors='replace').splitlines()
+          output = []
+          for index, line in enumerate(lines):
+              if 'What went wrong:' in line:
+                  output.extend(lines[index:index + 18])
+              elif re.search(r'Caused by:|No space left|Already watching path|OutOfMemory|NoSuchMethodError|R8:|Execution failed for task', line, re.I):
+                  output.append(line)
+          if not output:
+              output = lines[-24:]
+          seen = set()
+          for line in output:
+              clean = line.strip()
+              if clean and clean not in seen:
+                  print(clean[:1800])
+                  seen.add(clean)
+          PY
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < /tmp/flutter-build-errors.log
+            exit "$build_status"
+          fi
+
+      - name: Upload arm APKs as Actions artifact
         uses: actions/upload-artifact@v4
         with:
-          name: chat-pro-apk
-          path: flutter_app/build/app/outputs/flutter-apk/app-debug.apk
+          name: chat-pro-release-apk
+          if-no-files-found: error
+          path: |
+            flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            flutter_app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+
+      - name: Publish Android APKs as GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: chat-pro-build-${{ github.run_number }}
+          name: Chat Pro Android build ${{ github.run_number }}
+          make_latest: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
+          files: |
+            flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+            flutter_app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk

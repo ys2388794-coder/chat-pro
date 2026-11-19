@@ -169,12 +169,27 @@ class SessionLockNotifier extends StateNotifier<SessionLockState> {
   final SecurityService _security;
 
   Future<void> _init() async {
-    final hasPin = await _security.hasMasterPin();
-    state = SessionLockState(
-      isChecking: false,
-      isAppLocked: hasPin,
-      unlockedChatIds: const {},
-    );
+    try {
+      final hasPin = await _security
+          .hasMasterPin()
+          .timeout(const Duration(seconds: 6));
+      state = SessionLockState(
+        isChecking: false,
+        isAppLocked: hasPin,
+        unlockedChatIds: const {},
+      );
+    } catch (error) {
+      state = SessionLockState(
+        isChecking: false,
+        isAppLocked: true,
+        initializationError: 'Secure storage could not be opened: $error',
+      );
+    }
+  }
+
+  Future<void> retryInitialization() async {
+    state = const SessionLockState(isChecking: true);
+    await _init();
   }
 
   Future<bool> unlockAppWithPin(String pin) async {
@@ -213,21 +228,28 @@ class SessionLockState {
     this.isChecking = false,
     this.isAppLocked = false,
     this.unlockedChatIds = const {},
+    this.initializationError,
   });
 
   final bool isChecking;
   final bool isAppLocked;
   final Set<String> unlockedChatIds;
+  final String? initializationError;
 
   SessionLockState copyWith({
     bool? isChecking,
     bool? isAppLocked,
     Set<String>? unlockedChatIds,
+    String? initializationError,
+    bool clearInitializationError = false,
   }) {
     return SessionLockState(
       isChecking: isChecking ?? this.isChecking,
       isAppLocked: isAppLocked ?? this.isAppLocked,
       unlockedChatIds: unlockedChatIds ?? this.unlockedChatIds,
+      initializationError: clearInitializationError
+          ? null
+          : initializationError ?? this.initializationError,
     );
   }
 }
