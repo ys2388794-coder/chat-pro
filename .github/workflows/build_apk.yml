@@ -33,7 +33,7 @@ jobs:
         working-directory: ./flutter_app
         run: |
           if [ ! -d android ]; then
-            flutter create --platforms=android --org com.example .
+            flutter create --platforms=android --org com.example --no-pub .
           fi
 
           mkdir -p android/app
