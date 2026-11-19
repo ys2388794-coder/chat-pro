@@ -55,7 +55,10 @@ jobs:
           analyze_status=$?
           set -e
           cat /tmp/flutter-analyze.log
-          if grep -E '^[[:space:]]*error[[:space:]]*•' /tmp/flutter-analyze.log; then
+          if grep -E '^[[:space:]]*error[[:space:]]*•' /tmp/flutter-analyze.log > /tmp/flutter-analysis-errors.log; then
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < /tmp/flutter-analysis-errors.log
             echo "::error::Flutter analysis reported compile errors."
             exit 1
           fi
