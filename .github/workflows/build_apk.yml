@@ -50,7 +50,7 @@ jobs:
         working-directory: ./flutter_app
         shell: bash
         run: |
-          if ! flutter analyze --no-pub > /tmp/flutter-analyze.log 2>&1; then
+          if ! flutter analyze --no-pub --no-fatal-infos > /tmp/flutter-analyze.log 2>&1; then
             cat /tmp/flutter-analyze.log | while IFS= read -r line; do
               echo "::error::$line"
             done

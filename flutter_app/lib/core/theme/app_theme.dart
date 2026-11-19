@@ -32,7 +32,8 @@ class AppTheme {
       splashFactory: InkSparkle.splashFactory,
     );
 
-    final textTheme = GoogleFonts.interTextTheme(base.textTheme).apply(
+    final textTheme = base.textTheme.apply(
+      fontFamily: GoogleFonts.inter().fontFamily,
       bodyColor: scheme.onSurface,
       displayColor: scheme.onSurface,
     );
