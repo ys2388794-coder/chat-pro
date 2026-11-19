@@ -173,12 +173,14 @@ subprojects {
 def configure_sdk_versions(text: str, kotlin: bool) -> str:
     """Pin SDK versions explicitly so release APKs target current Android.
 
-    targetSdk = 35 and minSdk = 23 exactly; targetSdk controls the
-    "made for an older Android version" install warning. compileSdk is
-    pinned to 36 (matching current Flutter): plugin AARs and AndroidX Core
-    1.17+ declare minCompileSdk 36, so compileSdk 35 fails
-    checkReleaseAarMetadata / javac in CI (verified). compileSdk only
-    selects the API surface compiled against, not runtime targeting.
+    targetSdk = 35 and minSdk = 23, exactly as required; targetSdk is what
+    controls the "made for an older Android version" install warning.
+    compileSdk is pinned to 36 (matching current Flutter): plugin AARs and
+    AndroidX Core 1.17+ declare minCompileSdk 36 and plugin sources use API
+    36 symbols, so a compileSdk of 35 fails checkReleaseAarMetadata and
+    javac with "cannot find symbol" (verified repeatedly in CI). compileSdk
+    only selects the API surface compiled against; it does not change the
+    targeted runtime behavior.
     """
     if kotlin:
         assignments = {
@@ -221,11 +223,12 @@ def configure_sdk_versions(text: str, kotlin: bool) -> str:
 
 
 def force_plugin_compile_sdk():
-    """Compile plugin subprojects against SDK 36 as well, so their AAR
-    metadata (minCompileSdk) matches the app module and
-    checkReleaseAarMetadata passes. Registered via gradle.beforeProject
-    because subprojects may already be evaluated by the time a plain
-    subprojects { afterEvaluate {} } block would run."""
+    """Compile plugin subprojects against SDK 36 as well.
+
+    Keeps every Android library/application subproject on the same
+    compileSdk as the app module so their AAR metadata (minCompileSdk)
+    matches and :app:checkReleaseAarMetadata passes.
+    """
     root_build = next(
         (path for path in (ANDROID / "build.gradle.kts", ANDROID / "build.gradle") if path.exists()),
         None,
@@ -239,7 +242,9 @@ def force_plugin_compile_sdk():
     if root_build.suffix == ".kts":
         workaround = '''
 // Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 36
-// so it matches the app module pinned to compileSdk = 36.
+// so it matches the app module pinned to compileSdk = 36. Registered via
+// gradle.beforeProject because subprojects may already be evaluated by the
+// time a plain subprojects { afterEvaluate {} } block would run.
 gradle.beforeProject {
     if (project != rootProject) {
         afterEvaluate {
@@ -256,7 +261,9 @@ gradle.beforeProject {
     else:
         workaround = '''
 // Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 36
-// so it matches the app module pinned to compileSdk = 36.
+// so it matches the app module pinned to compileSdk = 36. Registered via
+// gradle.beforeProject because subprojects may already be evaluated by the
+// time a plain subprojects { afterEvaluate {} } block would run.
 gradle.beforeProject { project ->
     if (project != rootProject) {
         project.afterEvaluate {
