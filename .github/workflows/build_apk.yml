@@ -63,7 +63,7 @@ jobs:
           fi
           echo "Verifying $app_gradle"
           cat "$app_gradle"
-          grep -Eq 'compileSdk(Version)?[[:space:]]*=?[[:space:]]*35([^0-9]|$)' "$app_gradle"
+          grep -Eq 'compileSdk(Version)?[[:space:]]*=?[[:space:]]*36([^0-9]|$)' "$app_gradle"
           grep -Eq 'targetSdk(Version)?[[:space:]]*=?[[:space:]]*35([^0-9]|$)' "$app_gradle"
           grep -Eq 'minSdk(Version)?[[:space:]]*=?[[:space:]]*23([^0-9]|$)' "$app_gradle"
           grep -Eq '(isMinifyEnabled[[:space:]]*=[[:space:]]*false|minifyEnabled[[:space:]]+false)' "$app_gradle"
@@ -72,7 +72,7 @@ jobs:
             echo "::error::Release minifyEnabled/shrinkResources must stay disabled"
             exit 1
           fi
-          echo "Android Gradle release settings verified: compileSdk 35, targetSdk 35, minSdk 23, minify/shrink disabled"
+          echo "Android Gradle release settings verified: compileSdk 36, targetSdk 35, minSdk 23, minify/shrink disabled"
 
       - name: Install dependencies and generate branded assets/code
         working-directory: ./flutter_app
@@ -137,6 +137,8 @@ jobs:
           for index, line in enumerate(lines):
               if 'What went wrong:' in line:
                   output.extend(lines[index:index + 18])
+              elif re.search(r': error:|cannot find symbol|symbol:|location:', line):
+                  output.extend(lines[index:index + 3])
               elif re.search(r'Caused by:|No space left|Already watching path|OutOfMemory|NoSuchMethodError|R8:|Execution failed for task', line, re.I):
                   output.append(line)
           if not output:

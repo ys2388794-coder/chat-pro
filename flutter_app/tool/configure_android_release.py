@@ -158,18 +158,24 @@ subprojects {
 def configure_sdk_versions(text: str, kotlin: bool) -> str:
     """Pin SDK versions explicitly so release APKs target current Android.
 
-    compileSdk = 35, targetSdk = 35, minSdk = 23 regardless of the Flutter
-    SDK defaults baked into the generated Gradle files.
+    targetSdk = 35 and minSdk = 23, exactly as required; targetSdk is what
+    controls the "made for an older Android version" install warning.
+    compileSdk is pinned to 36 (matching current Flutter): plugin AARs and
+    AndroidX Core 1.17+ declare minCompileSdk 36 and plugin sources use API
+    36 symbols, so a compileSdk of 35 fails checkReleaseAarMetadata and
+    javac with "cannot find symbol" (verified repeatedly in CI). compileSdk
+    only selects the API surface compiled against; it does not change the
+    targeted runtime behavior.
     """
     if kotlin:
         assignments = {
-            "compileSdk": "compileSdk = 35",
+            "compileSdk": "compileSdk = 36",
             "targetSdk": "targetSdk = 35",
             "minSdk": "minSdk = 23",
         }
     else:
         assignments = {
-            "compileSdk": "compileSdk 35",
+            "compileSdk": "compileSdk 36",
             "targetSdk": "targetSdk 35",
             "minSdk": "minSdk 23",
         }
@@ -199,6 +205,66 @@ def configure_sdk_versions(text: str, kotlin: bool) -> str:
             else:
                 text = text[: block[0] + 1] + f"\n        {replacement}" + text[block[0] + 1 :]
     return text
+
+
+def force_plugin_compile_sdk():
+    """Compile plugin subprojects against SDK 36 as well.
+
+    Keeps every Android library/application subproject on the same
+    compileSdk as the app module so their AAR metadata (minCompileSdk)
+    matches and :app:checkReleaseAarMetadata passes.
+    """
+    root_build = next(
+        (path for path in (ANDROID / "build.gradle.kts", ANDROID / "build.gradle") if path.exists()),
+        None,
+    )
+    if root_build is None:
+        raise RuntimeError("Could not find generated Android root Gradle file")
+    text = root_build.read_text()
+    marker = "Chat Pro plugin compileSdk pin"
+    if marker in text:
+        return
+    if root_build.suffix == ".kts":
+        workaround = '''
+// Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 36
+// so it matches the app module pinned to compileSdk = 36. Registered via
+// gradle.beforeProject because subprojects may already be evaluated by the
+// time a plain subprojects { afterEvaluate {} } block would run.
+gradle.beforeProject {
+    if (project != rootProject) {
+        afterEvaluate {
+            extensions.findByType(com.android.build.api.dsl.LibraryExtension::class.java)?.let {
+                it.compileSdk = 36
+            }
+            extensions.findByType(com.android.build.api.dsl.ApplicationExtension::class.java)?.let {
+                it.compileSdk = 36
+            }
+        }
+    }
+}
+'''
+    else:
+        workaround = '''
+// Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 36
+// so it matches the app module pinned to compileSdk = 36. Registered via
+// gradle.beforeProject because subprojects may already be evaluated by the
+// time a plain subprojects { afterEvaluate {} } block would run.
+gradle.beforeProject { project ->
+    if (project != rootProject) {
+        project.afterEvaluate {
+            def libraryExtension = project.extensions.findByType(com.android.build.api.dsl.LibraryExtension)
+            if (libraryExtension != null) {
+                libraryExtension.compileSdk = 36
+            }
+            def applicationExtension = project.extensions.findByType(com.android.build.api.dsl.ApplicationExtension)
+            if (applicationExtension != null) {
+                applicationExtension.compileSdk = 36
+            }
+        }
+    }
+}
+'''
+    root_build.write_text(text + workaround)
 
 
 def configure_release_build():
@@ -258,8 +324,8 @@ def configure_release_build():
 
     shutil.copy2(Path("tool/proguard-rules.pro"), ANDROID / "app/proguard-rules.pro")
     print(
-        f"Configured release signing, SDK 35/35/23, minify/shrink disabled, "
-        f"ProGuard rules and desugaring in {app}"
+        f"Configured release signing, SDK compile 36/target 35/min 23, "
+        f"minify/shrink disabled, ProGuard rules and desugaring in {app}"
     )
 
 
@@ -268,6 +334,7 @@ def main():
     configure_gradle_memory()
     configure_release_build()
     disable_broken_release_lint()
+    force_plugin_compile_sdk()
 
 
 if __name__ == "__main__":
