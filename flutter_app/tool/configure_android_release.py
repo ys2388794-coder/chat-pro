@@ -155,6 +155,52 @@ subprojects {
     root_build.write_text(text + workaround)
 
 
+def configure_sdk_versions(text: str, kotlin: bool) -> str:
+    """Pin SDK versions explicitly so release APKs target current Android.
+
+    compileSdk = 35, targetSdk = 35, minSdk = 23 regardless of the Flutter
+    SDK defaults baked into the generated Gradle files.
+    """
+    if kotlin:
+        assignments = {
+            "compileSdk": "compileSdk = 35",
+            "targetSdk": "targetSdk = 35",
+            "minSdk": "minSdk = 23",
+        }
+    else:
+        assignments = {
+            "compileSdk": "compileSdk 35",
+            "targetSdk": "targetSdk 35",
+            "minSdk": "minSdk 23",
+        }
+
+    for name, replacement in assignments.items():
+        pattern = re.compile(
+            r"(?m)^(\s*)" + name + r"(?:Version)?\b\s*(?:=)?\s*[^\n]*$"
+        )
+        text, count = pattern.subn(lambda m: m.group(1) + replacement, text, count=1)
+        if count:
+            continue
+        # Not present: insert it in the most specific enclosing block.
+        if name == "compileSdk":
+            block = find_block(text, "android")
+            if block is None:
+                raise RuntimeError("Could not find android block to set compileSdk")
+            indent = "    "
+            text = text[: block[0] + 1] + f"\n{indent}{replacement}" + text[block[0] + 1 :]
+        else:
+            block = find_block(text, "defaultConfig")
+            if block is None:
+                android_block = find_block(text, "android")
+                if android_block is None:
+                    raise RuntimeError("Could not find android block to set SDK versions")
+                insertion = f"\n    defaultConfig {{\n        {replacement}\n    }}\n"
+                text = text[: android_block[1]] + insertion + text[android_block[1] :]
+            else:
+                text = text[: block[0] + 1] + f"\n        {replacement}" + text[block[0] + 1 :]
+    return text
+
+
 def configure_release_build():
     app = next(
         (path for path in (ANDROID / "app/build.gradle.kts", ANDROID / "app/build.gradle") if path.exists()),
@@ -164,6 +210,7 @@ def configure_release_build():
         raise RuntimeError("Could not find generated Android app Gradle file")
     kotlin = app.suffix == ".kts"
     text = enable_desugaring(app.read_text(), kotlin)
+    text = configure_sdk_versions(text, kotlin)
 
     build_types = find_block(text, "buildTypes")
     if build_types is None:
@@ -189,25 +236,31 @@ def configure_release_build():
         "",
         body,
     )
+    # Minification/shrinking stay OFF: R8/ProGuard stripping broke native and
+    # reflection-based classes (Firebase, Drift/SQLite, WebRTC) and crashed the
+    # release APK on launch. --split-per-abi alone keeps the arm64 APK ~45-50 MB.
     if kotlin:
         config = (
             "\n            signingConfig = signingConfigs.getByName(\"debug\")\n"
-            "            isMinifyEnabled = true\n"
-            "            isShrinkResources = true\n"
+            "            isMinifyEnabled = false\n"
+            "            isShrinkResources = false\n"
             "            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")\n"
         )
     else:
         config = (
             "\n            signingConfig signingConfigs.debug\n"
-            "            minifyEnabled true\n"
-            "            shrinkResources true\n"
+            "            minifyEnabled false\n"
+            "            shrinkResources false\n"
             "            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'\n"
         )
     text = text[: release[0] + 1] + config + body + text[release[1] :]
     app.write_text(text)
 
     shutil.copy2(Path("tool/proguard-rules.pro"), ANDROID / "app/proguard-rules.pro")
-    print(f"Configured release signing, minification, shrinking, ProGuard and desugaring in {app}")
+    print(
+        f"Configured release signing, SDK 35/35/23, minify/shrink disabled, "
+        f"ProGuard rules and desugaring in {app}"
+    )
 
 
 def main():
