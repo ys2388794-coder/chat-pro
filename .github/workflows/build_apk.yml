@@ -71,9 +71,14 @@ jobs:
         shell: bash
         run: |
           if ! flutter build apk --debug > /tmp/flutter-build.log 2>&1; then
-            grep -E -A 6 -B 2 'What went wrong|Execution failed|Could not |error:|Caused by:|NDK|failed with an exception' /tmp/flutter-build.log | tail -n 20 | while IFS= read -r line; do
+            awk '/What went wrong:/ { capture = 1; remaining = 12 } capture && remaining-- > 0 { print }' /tmp/flutter-build.log | while IFS= read -r line; do
               echo "::error::$line"
             done
+            if ! grep -q 'What went wrong:' /tmp/flutter-build.log; then
+              grep -iE 'Could not |error:|Caused by:|failed with an exception|BUILD FAILED|exception' /tmp/flutter-build.log | tail -n 8 | while IFS= read -r line; do
+                echo "::error::$line"
+              done
+            fi
             tail -n 3 /tmp/flutter-build.log | while IFS= read -r line; do
               echo "::error::$line"
             done
