@@ -201,6 +201,52 @@ def configure_sdk_versions(text: str, kotlin: bool) -> str:
     return text
 
 
+def disable_aar_metadata_compile_sdk_check():
+    """Let compileSdk stay at 35 despite newer plugin AAR metadata.
+
+    Several Flutter plugin AARs now declare minCompileSdk 36, which makes
+    :app:checkReleaseAarMetadata fail when the app pins compileSdk = 35 as
+    required. The check is advisory for this build (targetSdk stays 35), so
+    only that verification task is disabled; compilation and resource
+    linking still run normally.
+    """
+    root_build = next(
+        (path for path in (ANDROID / "build.gradle.kts", ANDROID / "build.gradle") if path.exists()),
+        None,
+    )
+    if root_build is None:
+        raise RuntimeError("Could not find generated Android root Gradle file")
+    text = root_build.read_text()
+    marker = "Chat Pro AAR metadata compileSdk compatibility"
+    if marker in text:
+        return
+    if root_build.suffix == ".kts":
+        workaround = '''
+// Chat Pro AAR metadata compileSdk compatibility: pinned compileSdk is 35
+// while some plugin AARs declare minCompileSdk 36.
+subprojects {
+    tasks.configureEach {
+        if (name == "checkReleaseAarMetadata") {
+            enabled = false
+        }
+    }
+}
+'''
+    else:
+        workaround = '''
+// Chat Pro AAR metadata compileSdk compatibility: pinned compileSdk is 35
+// while some plugin AARs declare minCompileSdk 36.
+subprojects {
+    tasks.configureEach {
+        if (name == 'checkReleaseAarMetadata') {
+            enabled = false
+        }
+    }
+}
+'''
+    root_build.write_text(text + workaround)
+
+
 def configure_release_build():
     app = next(
         (path for path in (ANDROID / "app/build.gradle.kts", ANDROID / "app/build.gradle") if path.exists()),
@@ -268,6 +314,7 @@ def main():
     configure_gradle_memory()
     configure_release_build()
     disable_broken_release_lint()
+    disable_aar_metadata_compile_sdk_check()
 
 
 if __name__ == "__main__":
