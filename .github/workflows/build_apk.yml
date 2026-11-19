@@ -89,7 +89,19 @@ jobs:
 
       - name: Build optimized split release APKs
         working-directory: ./flutter_app
-        run: flutter build apk --release --split-per-abi
+        shell: bash
+        run: |
+          set -o pipefail
+          if flutter build apk --release --split-per-abi 2>&1 | tee /tmp/flutter-build-release.log; then
+            exit 0
+          else
+            build_status=$?
+            echo "::error::Release APK build failed; trailing Gradle/Flutter diagnostics follow."
+            tail -n 60 /tmp/flutter-build-release.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit "$build_status"
+          fi
 
       - name: Upload arm APKs as Actions artifact
         uses: actions/upload-artifact@v4
