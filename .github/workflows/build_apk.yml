@@ -136,7 +136,6 @@ jobs:
             flutter_app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
 
       - name: Publish Android APKs as GitHub Release
-        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: chat-pro-build-${{ github.run_number }}
