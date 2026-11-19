@@ -121,16 +121,18 @@ def disable_broken_release_lint():
     if root_build is None:
         raise RuntimeError("Could not find generated Android root Gradle file")
     text = root_build.read_text()
-    marker = "Chat Pro release lint compatibility"
+    marker = "Chat Pro release lint compatibility v2"
     if marker in text:
         return
     if root_build.suffix == ".kts":
         workaround = '''
-// Chat Pro release lint compatibility: Android Lint in camera_x_android currently
+// Chat Pro release lint compatibility v2: Android Lint in camera_x_android currently
 // crashes in its JavaDoc parser on this runner; Flutter analyze remains enabled.
+// Disable every lintVital task, including the aggregate lintVitalRelease task,
+// so Gradle does not validate missing lint output files.
 subprojects {
     tasks.configureEach {
-        if (name == "lintVitalAnalyzeRelease" || name == "lintVitalReportRelease") {
+        if (name.startsWith("lintVital")) {
             enabled = false
         }
     }
@@ -138,11 +140,13 @@ subprojects {
 '''
     else:
         workaround = '''
-// Chat Pro release lint compatibility: Android Lint in camera_x_android currently
+// Chat Pro release lint compatibility v2: Android Lint in camera_x_android currently
 // crashes in its JavaDoc parser on this runner; Flutter analyze remains enabled.
+// Disable every lintVital task, including the aggregate lintVitalRelease task,
+// so Gradle does not validate missing lint output files.
 subprojects {
     tasks.configureEach {
-        if (name == 'lintVitalAnalyzeRelease' || name == 'lintVitalReportRelease') {
+        if (name.startsWith('lintVital')) {
             enabled = false
         }
     }
