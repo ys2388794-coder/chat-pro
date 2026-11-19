@@ -75,6 +75,7 @@ def configure_gradle_memory():
         "org.gradle.daemon=",
         "org.gradle.workers.max=",
         "org.gradle.parallel=",
+        "org.gradle.vfs.watch=",
         "kotlin.compiler.execution.strategy=",
     )
     lines = [line for line in lines if not line.startswith(managed_keys)]
@@ -84,6 +85,7 @@ def configure_gradle_memory():
             "org.gradle.daemon=false",
             "org.gradle.workers.max=2",
             "org.gradle.parallel=false",
+            "org.gradle.vfs.watch=false",
             "kotlin.compiler.execution.strategy=in-process",
         ]
     )
