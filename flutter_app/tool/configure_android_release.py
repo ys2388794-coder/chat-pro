@@ -111,6 +111,44 @@ def enable_desugaring(text: str, kotlin: bool) -> str:
     return text
 
 
+def disable_broken_release_lint():
+    root_build = next(
+        (path for path in (ANDROID / "build.gradle.kts", ANDROID / "build.gradle") if path.exists()),
+        None,
+    )
+    if root_build is None:
+        raise RuntimeError("Could not find generated Android root Gradle file")
+    text = root_build.read_text()
+    marker = "Chat Pro release lint compatibility"
+    if marker in text:
+        return
+    if root_build.suffix == ".kts":
+        workaround = '''
+// Chat Pro release lint compatibility: Android Lint in camera_x_android currently
+// crashes in its JavaDoc parser on this runner; Flutter analyze remains enabled.
+subprojects {
+    tasks.configureEach {
+        if (name == "lintVitalAnalyzeRelease" || name == "lintVitalReportRelease") {
+            enabled = false
+        }
+    }
+}
+'''
+    else:
+        workaround = '''
+// Chat Pro release lint compatibility: Android Lint in camera_x_android currently
+// crashes in its JavaDoc parser on this runner; Flutter analyze remains enabled.
+subprojects {
+    tasks.configureEach {
+        if (name == 'lintVitalAnalyzeRelease' || name == 'lintVitalReportRelease') {
+            enabled = false
+        }
+    }
+}
+'''
+    root_build.write_text(text + workaround)
+
+
 def configure_release_build():
     app = next(
         (path for path in (ANDROID / "app/build.gradle.kts", ANDROID / "app/build.gradle") if path.exists()),
@@ -170,6 +208,7 @@ def main():
     configure_google_services()
     configure_gradle_memory()
     configure_release_build()
+    disable_broken_release_lint()
 
 
 if __name__ == "__main__":
