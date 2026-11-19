@@ -53,7 +53,14 @@ jobs:
         working-directory: ./flutter_app
         shell: bash
         run: |
-          app_gradle="$(ls android/app/build.gradle.kts android/app/build.gradle 2>/dev/null | head -n 1)"
+          if [ -f android/app/build.gradle.kts ]; then
+            app_gradle="android/app/build.gradle.kts"
+          elif [ -f android/app/build.gradle ]; then
+            app_gradle="android/app/build.gradle"
+          else
+            echo "::error::No Android app Gradle file found"
+            exit 1
+          fi
           echo "Verifying $app_gradle"
           cat "$app_gradle"
           grep -Eq 'compileSdk(Version)?[[:space:]]*=?[[:space:]]*35([^0-9]|$)' "$app_gradle"
