@@ -9,6 +9,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
@@ -37,7 +38,69 @@ jobs:
           fi
 
           mkdir -p android/app
-          cp google-services.json android/app/google-services.json
+          if [ -f google-services.json ]; then
+            cp google-services.json android/app/google-services.json
+            python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          settings = next((p for p in (Path('android/settings.gradle.kts'), Path('android/settings.gradle')) if p.exists()), None)
+          app = next((p for p in (Path('android/app/build.gradle.kts'), Path('android/app/build.gradle')) if p.exists()), None)
+          if settings is None or app is None:
+              raise SystemExit('Generated Android Gradle files were not found')
+
+          settings_text = settings.read_text()
+          if 'com.google.gms.google-services' not in settings_text:
+              match = re.search(r'plugins\s*\{', settings_text)
+              if not match:
+                  raise SystemExit(f'Could not find plugins block in {settings}')
+              insertion = ('\n    id("com.google.gms.google-services") version "4.4.2" apply false\n'
+                           if settings.suffix == '.kts' else
+                           "\n    id 'com.google.gms.google-services' version '4.4.2' apply false\n")
+              settings_text = settings_text[:match.end()] + insertion + settings_text[match.end():]
+              settings.write_text(settings_text)
+
+          app_text = app.read_text()
+          if 'com.google.gms.google-services' not in app_text:
+              match = re.search(r'plugins\s*\{', app_text)
+              if not match:
+                  raise SystemExit(f'Could not find plugins block in {app}')
+              insertion = ('\n    id("com.google.gms.google-services")\n'
+                           if app.suffix == '.kts' else
+                           "\n    id 'com.google.gms.google-services'\n")
+              app_text = app_text[:match.end()] + insertion + app_text[match.end():]
+              app.write_text(app_text)
+          PY
+          else
+            echo 'google-services.json not found; Google Services plugin remains disabled.'
+          fi
+
+      - name: Configure Gradle memory limits
+        working-directory: ./flutter_app
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          properties = Path('android/gradle.properties')
+          lines = properties.read_text().splitlines() if properties.exists() else []
+          managed = (
+              'org.gradle.jvmargs=',
+              'org.gradle.daemon=',
+              'org.gradle.workers.max=',
+              'org.gradle.parallel=',
+              'kotlin.compiler.execution.strategy=',
+          )
+          lines = [line for line in lines if not line.startswith(managed)]
+          lines.extend([
+              'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8',
+              'org.gradle.daemon=false',
+              'org.gradle.workers.max=2',
+              'org.gradle.parallel=false',
+              'kotlin.compiler.execution.strategy=in-process',
+          ])
+          properties.write_text('\n'.join(lines) + '\n')
+          print(f'Configured bounded Gradle memory in {properties}')
+          PY
 
       - name: Enable Android core library desugaring
         working-directory: ./flutter_app
@@ -108,23 +171,7 @@ jobs:
 
       - name: Build Debug APK
         working-directory: ./flutter_app
-        shell: bash
-        run: |
-          if ! flutter build apk --debug > /tmp/flutter-build.log 2>&1; then
-            awk '/What went wrong:/ { capture = 1; remaining = 12 } capture && remaining-- > 0 { print }' /tmp/flutter-build.log | while IFS= read -r line; do
-              echo "::error::$line"
-            done
-            if ! grep -q 'What went wrong:' /tmp/flutter-build.log; then
-              grep -iE 'Could not |error:|Caused by:|failed with an exception|BUILD FAILED|exception' /tmp/flutter-build.log | tail -n 8 | while IFS= read -r line; do
-                echo "::error::$line"
-              done
-            fi
-            tail -n 3 /tmp/flutter-build.log | while IFS= read -r line; do
-              echo "::error::$line"
-            done
-            exit 1
-          fi
-          cat /tmp/flutter-build.log
+        run: flutter build apk --debug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
