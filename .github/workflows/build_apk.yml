@@ -92,6 +92,13 @@ jobs:
             echo "Analyzer returned $analyze_status, but reported no errors; continuing with the build."
           fi
 
+      - name: Free runner disk space for Android build
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/share/chromium
+          sudo rm -rf /usr/local/lib/android/sdk/system-images /usr/local/lib/android/sdk/sources
+          sudo apt-get clean
+          df -h /
+
       - name: Build Debug APK
         working-directory: ./flutter_app
         shell: bash
