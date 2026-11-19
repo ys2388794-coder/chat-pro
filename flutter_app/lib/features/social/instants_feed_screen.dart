@@ -90,7 +90,7 @@ class _InstantsFeedScreenState extends ConsumerState<InstantsFeedScreen> {
                 ),
               ),
               Expanded(
-                child: StreamBuilder<QuerySnapshot>>(
+                child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                   stream: FirebaseFirestore.instance
                       .collection('instants')
                       .orderBy('createdAt', descending: true)

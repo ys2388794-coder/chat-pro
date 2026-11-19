@@ -36,9 +36,8 @@ jobs:
             flutter create --platforms=android --org com.example .
           fi
 
-          if [ -f google-services.json ]; then
-            cp google-services.json android/app/google-services.json
-          fi
+          mkdir -p android/app
+          cp google-services.json android/app/google-services.json
 
       - name: Install dependencies and generate code
         working-directory: ./flutter_app

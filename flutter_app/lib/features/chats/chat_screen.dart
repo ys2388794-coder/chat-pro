@@ -22,9 +22,6 @@ class ChatScreen extends ConsumerStatefulWidget {
   final String? title;
   final String? avatar;
   final String? kind;
-  final String conversationId;
-  final String? peerUid;
-  final String? title;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();

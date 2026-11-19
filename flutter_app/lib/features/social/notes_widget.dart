@@ -899,58 +899,56 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
-           child: FlatSurfaceCard(
-           color: _parseHexColor(n.bgColorHex, theme.colorScheme.surfaceContainerLow),
-           child: Column(
-           children: [
-           ];
-    ),
-  ),
-),
-                if (n.hasMusic)
-                  InkWell(
-                    onTap: () {
-                      if (n.songUrl.isNotEmpty) {
-                        launchUrl(Uri.parse(n.songUrl), mode: LaunchMode.externalApplication);
-                      }
-                    },
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        AnimatedAudioWaveform(
-                          color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            '${n.songTitle} — ${n.songArtist}',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+            child: FlatSurfaceCard(
+              color: _parseHexColor(n.bgColorHex, theme.colorScheme.surfaceContainerLow),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (n.hasMusic)
+                    InkWell(
+                      onTap: () {
+                        if (n.songUrl.isNotEmpty) {
+                          launchUrl(Uri.parse(n.songUrl), mode: LaunchMode.externalApplication);
+                        }
+                      },
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          AnimatedAudioWaveform(
+                            color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '${n.songTitle} — ${n.songArtist}',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.open_in_new_rounded,
-                          size: 14,
-                          color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
-                        ),
-                      ],
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.open_in_new_rounded,
+                            size: 14,
+                            color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                if (n.hasMusic && n.text.isNotEmpty) const SizedBox(height: 8),
-                if (n.text.isNotEmpty)
-                  Text(
-                    n.text,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                  if (n.hasMusic && n.text.isNotEmpty) const SizedBox(height: 8),
+                  if (n.text.isNotEmpty)
+                    Text(
+                      n.text,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 12),

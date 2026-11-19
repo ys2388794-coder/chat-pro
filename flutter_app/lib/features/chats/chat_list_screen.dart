@@ -26,7 +26,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   bool _searchingUsers = false;
   bool _loadingRemote = false;
   bool _showLockedVault = false;
-  List> _remoteUsers = [];
+  List<Map<String, dynamic>> _remoteUsers = [];
 
   @override
   void dispose() {

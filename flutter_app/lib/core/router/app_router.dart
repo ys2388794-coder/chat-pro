@@ -5,7 +5,7 @@ import '../../features/ai_hub/ai_hub_screen.dart';
 import '../../features/auth/auth_screen.dart';
 import '../../features/chats/chat_list_screen.dart';
 import '../../features/communities/communities_screen.dart';
-import '../../features/groups/groups_screen.dart';
+import '../../features/social/groups/groups_screen.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/social/instants_feed_screen.dart';
 import '../../features/social/stories_screen.dart';
