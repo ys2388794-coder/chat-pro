@@ -1128,13 +1128,13 @@ class ProfileNoteAvatar extends ConsumerWidget {
           avatarRadius: 42,
           onTap: () async {
             final note = activeNote;
-            if (activeNote == null) {
+            if (note == null) {
               await NoteComposerSheet.show(context, ref, me);
             } else {
               final contacts = await db.contactsDao.watchContacts(me.uid).first;
               final map = {for (final c in contacts) c.peerUid: c};
               if (context.mounted) {
-                await OwnNoteSheet.show(context, ref, me, activeNote, map);
+                await OwnNoteSheet.show(context, ref, me, note, map);
               }
             }
           },
