@@ -201,14 +201,15 @@ def configure_sdk_versions(text: str, kotlin: bool) -> str:
     return text
 
 
-def disable_aar_metadata_compile_sdk_check():
-    """Let compileSdk stay at 35 despite newer plugin AAR metadata.
+def force_plugin_compile_sdk():
+    """Compile plugin subprojects against SDK 35 as well.
 
-    Several Flutter plugin AARs now declare minCompileSdk 36, which makes
-    :app:checkReleaseAarMetadata fail when the app pins compileSdk = 35 as
-    required. The check is advisory for this build (targetSdk stays 35), so
-    only that verification task is disabled; compilation and resource
-    linking still run normally.
+    Several Flutter plugin projects default to compileSdk 36, so their AAR
+    metadata declares minCompileSdk 36 and :app:checkReleaseAarMetadata
+    rejects an app pinned to compileSdk = 35. Disabling that check is not an
+    option (bundleReleaseAar consumes its output), so instead every Android
+    library/application subproject is forced to compileSdk 35 after its own
+    evaluation, which regenerates matching AAR metadata.
     """
     root_build = next(
         (path for path in (ANDROID / "build.gradle.kts", ANDROID / "build.gradle") if path.exists()),
@@ -217,29 +218,37 @@ def disable_aar_metadata_compile_sdk_check():
     if root_build is None:
         raise RuntimeError("Could not find generated Android root Gradle file")
     text = root_build.read_text()
-    marker = "Chat Pro AAR metadata compileSdk compatibility"
+    marker = "Chat Pro plugin compileSdk pin"
     if marker in text:
         return
     if root_build.suffix == ".kts":
         workaround = '''
-// Chat Pro AAR metadata compileSdk compatibility: pinned compileSdk is 35
-// while some plugin AARs declare minCompileSdk 36.
+// Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 35
+// so it matches the app module pinned to compileSdk = 35.
 subprojects {
-    tasks.configureEach {
-        if (name == "checkReleaseAarMetadata") {
-            enabled = false
+    afterEvaluate {
+        extensions.findByType(com.android.build.api.dsl.LibraryExtension::class.java)?.let {
+            it.compileSdk = 35
+        }
+        extensions.findByType(com.android.build.api.dsl.ApplicationExtension::class.java)?.let {
+            it.compileSdk = 35
         }
     }
 }
 '''
     else:
         workaround = '''
-// Chat Pro AAR metadata compileSdk compatibility: pinned compileSdk is 35
-// while some plugin AARs declare minCompileSdk 36.
+// Chat Pro plugin compileSdk pin: keep plugin AAR metadata at minCompileSdk 35
+// so it matches the app module pinned to compileSdk = 35.
 subprojects {
-    tasks.configureEach {
-        if (name == 'checkReleaseAarMetadata') {
-            enabled = false
+    afterEvaluate {
+        def libraryExtension = extensions.findByType(com.android.build.api.dsl.LibraryExtension)
+        if (libraryExtension != null) {
+            libraryExtension.compileSdk = 35
+        }
+        def applicationExtension = extensions.findByType(com.android.build.api.dsl.ApplicationExtension)
+        if (applicationExtension != null) {
+            applicationExtension.compileSdk = 35
         }
     }
 }
@@ -314,7 +323,7 @@ def main():
     configure_gradle_memory()
     configure_release_build()
     disable_broken_release_lint()
-    disable_aar_metadata_compile_sdk_check()
+    force_plugin_compile_sdk()
 
 
 if __name__ == "__main__":
