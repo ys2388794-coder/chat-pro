@@ -72,6 +72,8 @@ dev_dependencies:
   flutter_lints: ^4.0.0
   build_runner: ^2.4.12
   drift_dev: ^2.20.0
+  flutter_launcher_icons: ^0.14.4
+  flutter_native_splash: ^2.4.6
 
 flutter:
   uses-material-design: true
@@ -80,3 +82,21 @@ flutter:
     - assets/images/
     - assets/stickers/
     - assets/avatars/
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: assets/images/app_icon.png
+  adaptive_icon_background: "#08111D"
+  adaptive_icon_foreground: assets/images/app_icon.png
+  min_sdk_android: 23
+  remove_alpha_ios: true
+
+flutter_native_splash:
+  color: "#08111D"
+  image: assets/images/app_logo.png
+  android_12:
+    color: "#08111D"
+    image: assets/images/app_icon.png
+  android: true
+  ios: false
+  web: false

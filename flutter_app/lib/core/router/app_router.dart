@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -13,6 +15,7 @@ import '../db/app_database.dart';
 import '../network/relay_repository.dart';
 import '../network/webrtc_p2p_service.dart';
 import '../security/security_service.dart';
+import '../widgets/startup_screen.dart';
 
 final themeModeProvider = StateProvider<ThemeMode>((_) => ThemeMode.system);
 final localeProvider = StateProvider<Locale?>((_) => null);
@@ -49,18 +52,48 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
     final db = ref.watch(appDatabaseProvider);
 
     if (lockState.isChecking) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+      return const StartupSplashScreen(message: 'Checking secure storage');
+    }
+
+    if (lockState.initializationError != null) {
+      return StartupErrorScreen(
+        title: 'Secure storage is unavailable',
+        error: lockState.initializationError!,
+        onRetry: () => ref.read(sessionLockProvider.notifier).retryInitialization(),
+      );
     }
 
     if (lockState.isAppLocked) {
       return const _AppLockScreen();
     }
 
+    var receivedAccounts = false;
+    var initialTimeoutShown = false;
+    final accountStream = db.accountsDao.watchAllAccounts().map((accounts) {
+      receivedAccounts = true;
+      return accounts;
+    }).timeout(
+      const Duration(seconds: 12),
+      onTimeout: (sink) {
+        if (!receivedAccounts && !initialTimeoutShown) {
+          initialTimeoutShown = true;
+          sink.addError(TimeoutException('The local account database did not respond in 12 seconds.'));
+        }
+      },
+    );
+
     return StreamBuilder<List<LocalAccount>>(
-      stream: db.accountsDao.watchAllAccounts(),
+      stream: accountStream,
       builder: (context, snap) {
+        if (snap.hasError) {
+          return StartupErrorScreen(
+            title: 'Local database is unavailable',
+            error: snap.error!,
+            onRetry: () => ref.invalidate(appDatabaseProvider),
+          );
+        }
         if (!snap.hasData) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          return const StartupSplashScreen(message: 'Opening your conversations');
         }
         final accounts = snap.data!;
         final active = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
@@ -72,8 +105,14 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
         if (!_listenersStartedForUid) {
           _listenersStartedForUid = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            ref.read(relayRepositoryProvider).startInboxListener(active.uid);
-            ref.read(webRtcP2pServiceProvider).startSignaling(active.uid);
+            try {
+              ref.read(relayRepositoryProvider).startInboxListener(active.uid);
+              ref.read(webRtcP2pServiceProvider).startSignaling(active.uid);
+            } catch (error, stackTrace) {
+              // Firebase is optional during the first frame; local chats remain
+              // accessible while a remote relay is unavailable.
+              debugPrint('Optional relay startup skipped: $error\n$stackTrace');
+            }
           });
         }
 
