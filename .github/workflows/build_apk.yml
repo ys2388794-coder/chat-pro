@@ -100,13 +100,29 @@ jobs:
           else
             build_status=$?
             echo "::error::Release APK build failed (exit $build_status). Relevant Gradle/Flutter diagnostics:"
-            if grep -iE 'FAILURE:|What went wrong:|Exception|error:|No space left|Could not |failed|R8|OutOfMemory|Killed|terminated' /tmp/flutter-build-release.log | tail -n 25 > /tmp/flutter-build-errors.log; then
-              while IFS= read -r line; do
-                echo "::error::$line"
-              done < /tmp/flutter-build-errors.log
-            else
-              tail -n 20 /tmp/flutter-build-release.log
-            fi
+            python3 - <<'PY' > /tmp/flutter-build-errors.log
+          from pathlib import Path
+          import re
+
+          lines = Path('/tmp/flutter-build-release.log').read_text(errors='replace').splitlines()
+          output = []
+          for index, line in enumerate(lines):
+              if 'What went wrong:' in line:
+                  output.extend(lines[index:index + 18])
+              elif re.search(r'Caused by:|No space left|Already watching path|OutOfMemory|NoSuchMethodError|R8:|Execution failed for task', line, re.I):
+                  output.append(line)
+          if not output:
+              output = lines[-24:]
+          seen = set()
+          for line in output:
+              clean = line.strip()
+              if clean and clean not in seen:
+                  print(clean[:1800])
+                  seen.add(clean)
+          PY
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < /tmp/flutter-build-errors.log
             exit "$build_status"
           fi
 
