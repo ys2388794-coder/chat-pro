@@ -48,7 +48,15 @@ jobs:
 
       - name: Analyze Flutter app
         working-directory: ./flutter_app
-        run: flutter analyze --no-pub
+        shell: bash
+        run: |
+          if ! flutter analyze --no-pub > /tmp/flutter-analyze.log 2>&1; then
+            cat /tmp/flutter-analyze.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit 1
+          fi
+          cat /tmp/flutter-analyze.log
 
       - name: Build Debug APK
         working-directory: ./flutter_app
