@@ -11,7 +11,9 @@ import '../../core/widgets/home_widget_service.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
 import '../settings/settings_screen.dart';
+import '../ai/gemini_chat_screen.dart';
 import '../social/notes_widget.dart';
+import '../social/stories_screen.dart';
 import 'chat_screen.dart';
 
 class ChatListScreen extends ConsumerStatefulWidget {
@@ -26,6 +28,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   bool _searchingUsers = false;
   bool _loadingRemote = false;
   bool _showLockedVault = false;
+  String _filter = 'all'; // all | unread | favorites | groups
+  bool _showArchived = false;
   List<Map<String, dynamic>> _remoteUsers = [];
 
   @override
@@ -295,6 +299,13 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
             ),
             actions: [
               IconButton(
+                tooltip: 'Camera',
+                icon: const Icon(Icons.camera_alt_outlined),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
+                ),
+              ),
+              IconButton(
                 tooltip: 'Starred Messages',
                 icon: const Icon(Icons.star_outline_rounded),
                 onPressed: () => _openStarredMessages(me),
@@ -327,8 +338,18 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                 child: TextField(
                   controller: _searchCtrl,
                   onChanged: (q) => _onSearchChanged(q, me.uid),
+                  onSubmitted: (q) {
+                    final query = q.trim();
+                    if (query.isNotEmpty && !query.startsWith('@')) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => GeminiChatScreen(initialPrompt: query),
+                        ),
+                      );
+                    }
+                  },
                   decoration: InputDecoration(
-                    hintText: 'Search @username or conversations...',
+                    hintText: 'Search or ask Gemini...',
                     prefixIcon: const Icon(Icons.search_rounded),
                     suffixIcon: _searchCtrl.text.isNotEmpty
                         ? IconButton(
@@ -342,6 +363,41 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                   ),
                 ),
               ),
+
+              // Pinned Gemini assistant entry (single built-in AI).
+              if (!_searchingUsers) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(builder: (_) => const GeminiChatScreen()),
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF3390EC), Color(0xFF9B72F2)],
+                        ),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 20),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'Ask Gemini — search or ask anything',
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          Icon(Icons.arrow_outward_rounded, color: Colors.white70, size: 18),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
 
               // Prominent Instagram-Style 24h Notes Tray ("Your note" + Friends' active notes)
               if (!_searchingUsers) ...[
@@ -403,6 +459,57 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                 const Divider(height: 16),
               ],
 
+              // WhatsApp-style filter chips + Archived row
+              if (!_searchingUsers) ...[
+                SizedBox(
+                  height: 40,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    children: [
+                      for (final chip in const [
+                        ('all', 'All'),
+                        ('unread', 'Unread'),
+                        ('favorites', 'Favorites'),
+                        ('groups', 'Groups'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(chip.$2),
+                            selected: _filter == chip.$1 && !_showArchived,
+                            selectedColor: AppTheme.accentGreen,
+                            labelStyle: TextStyle(
+                              color: _filter == chip.$1 && !_showArchived ? Colors.white : null,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            onSelected: (_) => setState(() {
+                              _filter = chip.$1;
+                              _showArchived = false;
+                            }),
+                          ),
+                        ),
+                      ActionChip(
+                        avatar: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('New'),
+                        onPressed: () => _searchCtrl.text = '',
+                      ),
+                    ],
+                  ),
+                ),
+                ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                  leading: Icon(
+                    _showArchived ? Icons.unarchive_rounded : Icons.archive_outlined,
+                    size: 20,
+                    color: AppTheme.accentGreen,
+                  ),
+                  title: Text(_showArchived ? 'Archived (tap to go back)' : 'Archived'),
+                  onTap: () => setState(() => _showArchived = !_showArchived),
+                ),
+              ],
+
               // Active / Pinned / Locked Conversations List
               Expanded(
                 child: StreamBuilder<List<Contact>>(
@@ -417,7 +524,18 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           ? db.chatsDao.watchLockedConversations(me.uid)
                           : db.chatsDao.watchConversations(me.uid, includeLocked: false),
                       builder: (context, chatSnap) {
-                        final chats = chatSnap.data ?? [];
+                        final allChats = chatSnap.data ?? [];
+                        final chats = allChats.where((c) {
+                          if (_showLockedVault) return true;
+                          if (_showArchived) return c.isMuted;
+                          if (c.isMuted) return false;
+                          return switch (_filter) {
+                            'unread' => c.unreadCount > 0,
+                            'favorites' => contactMap[c.id]?.isCloseFriend ?? false,
+                            'groups' => c.kind != 'direct',
+                            _ => true,
+                          };
+                        }).toList();
                         if (chats.isEmpty) {
                           return Center(
                             child: Padding(
@@ -471,10 +589,20 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                               onTap: () => _openConversation(me, conv),
                               child: Row(
                                 children: [
-                                  CircleAvatar(
-                                    radius: 24,
-                                    backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                                    child: Text(conv.avatar, style: const TextStyle(fontSize: 22)),
+                                  Stack(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 24,
+                                        backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                                        child: Text(conv.avatar, style: const TextStyle(fontSize: 22)),
+                                      ),
+                                      if (conv.kind == 'direct')
+                                        Positioned(
+                                          right: 0,
+                                          bottom: 0,
+                                          child: _PresenceDot(peerUid: conv.id),
+                                        ),
+                                    ],
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -579,6 +707,46 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Small green presence dot; loads peer presence once (Supabase last_seen).
+class _PresenceDot extends ConsumerStatefulWidget {
+  const _PresenceDot({required this.peerUid});
+  final String peerUid;
+
+  @override
+  ConsumerState<_PresenceDot> createState() => _PresenceDotState();
+}
+
+class _PresenceDotState extends ConsumerState<_PresenceDot> {
+  bool _online = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final online = await ref.read(relayRepositoryProvider).isPeerOnline(widget.peerUid);
+      if (mounted) setState(() => _online = online);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_online) return const SizedBox.shrink();
+    return Container(
+      width: 13,
+      height: 13,
+      decoration: BoxDecoration(
+        color: AppTheme.accentGreen,
+        shape: BoxShape.circle,
+        border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
+      ),
     );
   }
 }

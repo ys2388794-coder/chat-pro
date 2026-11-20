@@ -1,10 +1,10 @@
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:home_widget/home_widget.dart';
 
 import '../db/app_database.dart';
+import '../supabase/supabase_service.dart';
 
 /// Syncs Pinned Chats, Live 24h Notes, and Top Chat Streaks from local SQLite
 /// to Android Glance/AppWidget and iOS WidgetKit via `home_widget`.
@@ -57,10 +57,14 @@ class HomeWidgetService {
 
       String liveNoteText = 'No active note';
       try {
-        final noteDoc = await FirebaseFirestore.instance.collection('notes').doc(active.uid).get();
-        if (noteDoc.exists && noteDoc.data() != null) {
-          final d = noteDoc.data()!;
-          final song = d['songTitle'] as String? ?? '';
+        await supabaseService.ensureInitialized();
+        final d = await supabaseService.client
+            .from('notes')
+            .select('text, song_title')
+            .eq('author_id', active.uid)
+            .maybeSingle();
+        if (d != null) {
+          final song = d['song_title'] as String? ?? '';
           final txt = d['text'] as String? ?? '';
           liveNoteText = song.isNotEmpty ? '🎵 $song ${txt.isNotEmpty ? "· $txt" : ""}' : txt;
         }

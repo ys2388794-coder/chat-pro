@@ -14,7 +14,6 @@ import '../../core/router/app_router.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/home_widget_service.dart';
-import '../ai_hub/ai_hub_service.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
 import '../profile/profile_screen.dart';
@@ -542,30 +541,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
               const SizedBox(height: 18),
 
-              // ───────── CATEGORY 6: AI HUB & BYO FREE API KEYS ─────────
-              _SectionHeader(icon: Icons.auto_awesome_outlined, title: '6. AI Hub & Free BYO API Keys'),
+              // ───────── CATEGORY 6: GEMINI ASSISTANT (SERVER-SIDE KEY) ─────────
+              _SectionHeader(icon: Icons.auto_awesome_outlined, title: '6. Gemini Assistant'),
               FlatSurfaceCard(
                 padding: EdgeInsets.zero,
                 child: Column(
                   children: [
-                    for (final provider in AiProviderId.values) ...[
-                      ListTile(
-                        leading: const Icon(Icons.key_rounded),
-                        title: Text(provider.displayName),
-                        subtitle: Text('Default model: ${provider.defaultModel}'),
-                        trailing: const Icon(Icons.edit_outlined, size: 18),
-                        onTap: () async {
-                          final ai = ref.read(aiHubServiceProvider);
-                          final existing = await ai.getApiKey(provider) ?? '';
-                          await _editApiKeyDialog(
-                            title: provider.displayName,
-                            currentVal: existing,
-                            onSave: (val) => ai.saveApiKey(provider, val),
-                          );
-                        },
+                    const ListTile(
+                      leading: Icon(Icons.auto_awesome_rounded),
+                      title: Text('Google Gemini'),
+                      subtitle: Text(
+                        'Built-in assistant pinned in Chats ("Search or ask Gemini"). '
+                        'The API key lives only on the server — never in the app.',
                       ),
-                      const Divider(height: 1),
-                    ],
+                    ),
+                    const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.gif_box_outlined),
                       title: const Text('GIPHY Free Beta API Key'),

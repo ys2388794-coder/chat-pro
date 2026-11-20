@@ -1,30 +1,44 @@
 import 'dart:async';
 
-import 'package:firebase_core/firebase_core.dart';
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 
+import 'core/config/app_config.dart';
 import 'core/db/app_database.dart';
 import 'core/router/app_router.dart';
-import 'core/security/security_service.dart';
+import 'core/supabase/supabase_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/widgets/home_widget_service.dart';
 import 'core/widgets/startup_screen.dart';
+import 'features/auth/clerk_auth_service.dart';
 import 'features/chats/chat_service.dart';
-import 'firebase_options.dart';
 import 'l10n/app_localizations.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ErrorWidget.builder = (details) => const StartupFatalErrorWidget();
-  runApp(const ChatProBootstrap());
+
+  const app = ChatProBootstrap();
+  if (AppConfig.isSentryConfigured) {
+    await SentryFlutter.init(
+      (options) {
+        options.dsn = AppConfig.sentryDsn;
+        options.tracesSampleRate = 0.2;
+        options.attachScreenshot = false;
+      },
+      appRunner: () => runApp(app),
+    );
+  } else {
+    runApp(app);
+  }
 }
 
-/// Renders Flutter's branded first frame synchronously. Platform services are
-/// initialized afterward and are deliberately best-effort so none can hold the
-/// native splash screen or prevent the first Flutter frame from appearing.
+/// Renders Flutter's branded first frame synchronously. Platform services
+/// (Supabase, Clerk session restore, notifications) initialize afterward
+/// and are deliberately best-effort so none can hold the native splash
+/// screen or prevent the first Flutter frame from appearing.
 class ChatProBootstrap extends StatefulWidget {
   const ChatProBootstrap({super.key});
 
@@ -42,7 +56,7 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
     try {
       final container = ProviderContainer();
       _container = container;
-      unawaited(_initializeOptionalServices(container));
+      unawaited(_initializeServices(container));
     } catch (error, stackTrace) {
       debugPrint('Chat Pro bootstrap failed: $error\n$stackTrace');
       _containerError = error;
@@ -55,14 +69,33 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
     super.dispose();
   }
 
-  Future<void> _initializeOptionalServices(ProviderContainer container) async {
-    // Preferences are cosmetic; the app starts with system theme and language if
-    // the local database is slow or unavailable. Do not wait for them to render.
+  Future<void> _initializeServices(ProviderContainer container) async {
+    // Preferences are cosmetic; the app starts with system theme and language
+    // if the local database is slow or unavailable.
     unawaited(_restorePreferences(container));
 
-    // Firebase is needed for relay/auth features but local-first chat and startup
-    // should remain available if configuration or the network is missing.
-    unawaited(_initializeFirebase());
+    // Supabase (PostgreSQL + Realtime) — awaited with a bounded timeout so
+    // auth-gated sync can start immediately, without blocking first frame.
+    try {
+      await container
+          .read(supabaseServiceProvider)
+          .ensureInitialized()
+          .timeout(const Duration(seconds: 12));
+    } catch (error, stackTrace) {
+      debugPrint('Supabase will initialize on demand: $error\n$stackTrace');
+    }
+
+    // Restore the persisted Clerk session (identity only — users must
+    // authenticate online with Clerk; there is no offline bypass).
+    try {
+      await container
+          .read(clerkAuthServiceProvider)
+          .restoreSession()
+          .timeout(const Duration(seconds: 6));
+    } catch (error, stackTrace) {
+      debugPrint('Clerk session restore skipped: $error\n$stackTrace');
+    }
+
     unawaited(_initializeNotifications());
 
     try {
@@ -74,6 +107,7 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
     }
 
     try {
+      // Starts the scheduled-message processor + P2P event bridge.
       container.read(chatServiceProvider);
     } catch (error, stackTrace) {
       debugPrint('Optional chat-service setup skipped: $error\n$stackTrace');
@@ -98,25 +132,6 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
       }
     } catch (error, stackTrace) {
       debugPrint('Local preferences unavailable; using system defaults: $error\n$stackTrace');
-    }
-  }
-
-  Future<void> _initializeFirebase() async {
-    try {
-      if (Firebase.apps.isNotEmpty) return;
-      if (DefaultFirebaseOptions.isConfigured) {
-        await Firebase.initializeApp(
-          options: DefaultFirebaseOptions.currentPlatform,
-        ).timeout(const Duration(seconds: 12));
-      } else if (defaultTargetPlatform == TargetPlatform.android) {
-        // Uses resources generated by the Google Services Gradle plugin when a
-        // google-services.json is present.
-        await Firebase.initializeApp().timeout(const Duration(seconds: 12));
-      } else {
-        debugPrint('Firebase is not configured; continuing in local-first mode.');
-      }
-    } catch (error, stackTrace) {
-      debugPrint('Optional Firebase initialization skipped: $error\n$stackTrace');
     }
   }
 
@@ -152,7 +167,7 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
             try {
               final retryContainer = ProviderContainer();
               _container = retryContainer;
-              unawaited(_initializeOptionalServices(retryContainer));
+              unawaited(_initializeServices(retryContainer));
             } catch (error) {
               _containerError = error;
             }

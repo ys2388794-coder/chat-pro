@@ -118,30 +118,12 @@ class StartupErrorScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 10),
+                    // Deliberately no raw error text here: everyday users only
+                    // ever see a calm explanation, never developer details.
                     const Text(
-                      'Chat Pro detected a startup problem instead of leaving you on a blank screen. Check the details and retry.',
+                      'Chat Pro hit a small problem while starting instead of leaving you on a blank screen. Please tap “Retry startup”, or close and reopen the app.\n\nواجه التطبيق مشكلة صغيرة أثناء بدء التشغيل. اضغط «إعادة المحاولة» أو أغلق التطبيق وافتحه مجدداً.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Color(0xFFAFBDC7), height: 1.45),
-                    ),
-                    const SizedBox(height: 18),
-                    Container(
-                      width: double.infinity,
-                      constraints: const BoxConstraints(maxHeight: 180),
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0A1420),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: SingleChildScrollView(
-                        child: SelectableText(
-                          error.toString(),
-                          style: const TextStyle(
-                            color: Color(0xFFFFC1B8),
-                            fontSize: 12,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
                     ),
                     if (onRetry != null) ...[
                       const SizedBox(height: 20),

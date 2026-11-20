@@ -1,12 +1,22 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-/// High-performance Material 3 Flat Adaptive Theme (60/120fps on 32/64-bit devices).
-/// Replaces Liquid Glass completely: zero BackdropFilter, zero expensive shaders.
+/// Chat Pro bespoke design system — handcrafted dark-first theme blending
+/// WhatsApp (#0B141A canvas), Telegram (#3390EC accents, capsule nav) and
+/// Instagram/Facebook profile patterns. Zero blur/shader overhead.
 class AppTheme {
-  static const Color primarySeed = Color(0xFF5B4BDB);
-  static const Color secondaryAccent = Color(0xFF00A884);
+  // Brand palette
+  static const Color whatsappBg = Color(0xFF0B141A); // deep slate canvas
+  static const Color panelBg = Color(0xFF0F1418); // app bars / composer
+  static const Color elevatedCard = Color(0xFF161E24); // cards, bubbles (incoming)
+  static const Color accentGreen = Color(0xFF25D366); // WhatsApp green
+  static const Color accentBlue = Color(0xFF3390EC); // Telegram blue
+  static const Color outgoingBubble = Color(0xFF005C4B); // sender tint
+  static const Color tickBlue = Color(0xFF53BDEB); // read receipts
   static const Color streakOrange = Color(0xFFFF6D00);
+
+  static const Color primarySeed = accentBlue;
+  static const Color secondaryAccent = accentGreen;
 
   static ThemeData light() => _buildTheme(Brightness.light);
   static ThemeData dark() => _buildTheme(Brightness.dark);
@@ -16,11 +26,13 @@ class AppTheme {
     final scheme = ColorScheme.fromSeed(
       seedColor: primarySeed,
       brightness: brightness,
-      surface: isDark ? const Color(0xFF0E1117) : const Color(0xFFF7F8FA),
-      surfaceContainerLowest: isDark ? const Color(0xFF090B0F) : const Color(0xFFFFFFFF),
-      surfaceContainerLow: isDark ? const Color(0xFF151922) : const Color(0xFFF0F2F5),
-      surfaceContainer: isDark ? const Color(0xFF1C212E) : const Color(0xFFE8ECF2),
-      surfaceContainerHigh: isDark ? const Color(0xFF242B3B) : const Color(0xFFDFE4EC),
+      primary: isDark ? accentGreen : const Color(0xFF128C7E),
+      secondary: accentBlue,
+      surface: isDark ? whatsappBg : const Color(0xFFF0F2F5),
+      surfaceContainerLowest: isDark ? panelBg : const Color(0xFFFFFFFF),
+      surfaceContainerLow: isDark ? elevatedCard : const Color(0xFFE9EDEF),
+      surfaceContainer: isDark ? const Color(0xFF1F2A31) : const Color(0xFFDFE4EA),
+      surfaceContainerHigh: isDark ? const Color(0xFF27343C) : const Color(0xFFD2D9E2),
     );
 
     final base = ThemeData(
@@ -28,7 +40,7 @@ class AppTheme {
       brightness: brightness,
       colorScheme: scheme,
       scaffoldBackgroundColor: scheme.surface,
-      dividerColor: isDark ? const Color(0xFF262D3D) : const Color(0xFFE0E4EB),
+      dividerColor: isDark ? const Color(0xFF222D34) : const Color(0xFFE0E4EB),
       splashFactory: InkSparkle.splashFactory,
     );
 
@@ -41,7 +53,7 @@ class AppTheme {
     return base.copyWith(
       textTheme: textTheme,
       appBarTheme: AppBarTheme(
-        backgroundColor: scheme.surface,
+        backgroundColor: isDark ? panelBg : scheme.surface,
         foregroundColor: scheme.onSurface,
         elevation: 0,
         scrolledUnderElevation: 0.5,
@@ -58,7 +70,7 @@ class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(
-            color: isDark ? const Color(0xFF262D3D) : const Color(0xFFE2E6EE),
+            color: isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE),
             width: 1,
           ),
         ),
@@ -68,17 +80,17 @@ class AppTheme {
         fillColor: scheme.surfaceContainerLow,
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(24),
           borderSide: BorderSide.none,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(24),
           borderSide: BorderSide(
-            color: isDark ? const Color(0xFF262D3D) : const Color(0xFFE2E6EE),
+            color: isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE),
           ),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(24),
           borderSide: BorderSide(color: scheme.primary, width: 1.5),
         ),
       ),
@@ -86,38 +98,38 @@ class AppTheme {
         style: FilledButton.styleFrom(
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           textStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-          side: BorderSide(color: isDark ? const Color(0xFF2F374A) : const Color(0xFFD0D6E2)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          side: BorderSide(color: isDark ? const Color(0xFF2A383F) : const Color(0xFFD0D6E2)),
         ),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: scheme.surfaceContainerLow,
-        selectedColor: scheme.primaryContainer,
+        selectedColor: scheme.primary,
         side: BorderSide.none,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: scheme.surfaceContainerLowest,
-        indicatorColor: scheme.primaryContainer,
+        backgroundColor: Colors.transparent,
+        indicatorColor: scheme.primary.withValues(alpha: 0.22),
         elevation: 0,
-        height: 68,
+        height: 62,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: scheme.surfaceContainerLowest,
+        backgroundColor: isDark ? panelBg : scheme.surfaceContainerLowest,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: scheme.surfaceContainerLowest,
+        backgroundColor: isDark ? elevatedCard : scheme.surfaceContainerLowest,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
       extensions: [
@@ -148,11 +160,11 @@ class ChatBubbleColors extends ThemeExtension<ChatBubbleColors> {
   factory ChatBubbleColors.forBrightness(Brightness b, ColorScheme scheme) {
     final isDark = b == Brightness.dark;
     return ChatBubbleColors(
-      outgoingBg: isDark ? const Color(0xFF4B3EC4) : const Color(0xFF5B4BDB),
-      outgoingFg: Colors.white,
-      incomingBg: isDark ? const Color(0xFF1C212E) : const Color(0xFFFFFFFF),
+      outgoingBg: isDark ? AppTheme.outgoingBubble : const Color(0xFFD9FDD3),
+      outgoingFg: isDark ? Colors.white : const Color(0xFF111B21),
+      incomingBg: isDark ? AppTheme.elevatedCard : const Color(0xFFFFFFFF),
       incomingFg: scheme.onSurface,
-      replyBarColor: isDark ? const Color(0xFF00C49A) : const Color(0xFF00A884),
+      replyBarColor: AppTheme.accentGreen,
       ephemeralBadge: const Color(0xFFE53935),
     );
   }
@@ -212,7 +224,7 @@ class FlatSurfaceCard extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final bg = color ?? theme.colorScheme.surfaceContainerLowest;
-    final border = isDark ? const Color(0xFF262D3D) : const Color(0xFFE2E6EE);
+    final border = isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE);
 
     final content = Container(
       padding: padding,

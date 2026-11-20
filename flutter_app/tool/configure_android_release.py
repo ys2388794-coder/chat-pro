@@ -21,50 +21,25 @@ def find_block(text: str, name: str, start: int = 0):
     raise RuntimeError(f"Unclosed {name} block in generated Gradle file")
 
 
-def configure_google_services():
-    source = Path("google-services.json")
-    if not source.is_file():
-        print("google-services.json absent; skipping Google Services Gradle plugin")
-        return
-
-    shutil.copy2(source, ANDROID / "app" / "google-services.json")
-    settings = next(
-        (path for path in (ANDROID / "settings.gradle.kts", ANDROID / "settings.gradle") if path.exists()),
-        None,
-    )
-    app = next(
-        (path for path in (ANDROID / "app/build.gradle.kts", ANDROID / "app/build.gradle") if path.exists()),
-        None,
-    )
-    if settings is None or app is None:
-        raise RuntimeError("Flutter did not generate the expected Android Gradle files")
-
-    settings_text = settings.read_text()
-    if "com.google.gms.google-services" not in settings_text:
-        block = find_block(settings_text, "plugins")
-        if block is None:
-            raise RuntimeError(f"Could not find a plugins block in {settings}")
-        insertion = (
-            '\n    id("com.google.gms.google-services") version "4.4.2" apply false\n'
-            if settings.suffix == ".kts"
-            else "\n    id 'com.google.gms.google-services' version '4.4.2' apply false\n"
-        )
-        settings_text = settings_text[: block[0] + 1] + insertion + settings_text[block[0] + 1 :]
-        settings.write_text(settings_text)
-
-    app_text = app.read_text()
-    if "com.google.gms.google-services" not in app_text:
-        block = find_block(app_text, "plugins")
-        if block is None:
-            raise RuntimeError(f"Could not find a plugins block in {app}")
-        insertion = (
-            '\n    id("com.google.gms.google-services")\n'
-            if app.suffix == ".kts"
-            else "\n    id 'com.google.gms.google-services'\n"
-        )
-        app_text = app_text[: block[0] + 1] + insertion + app_text[block[0] + 1 :]
-        app.write_text(app_text)
-    print("Enabled Google Services Gradle plugin for google-services.json")
+def remove_google_services():
+    """Firebase has been removed: strip the Google Services Gradle plugin
+    and any legacy google-services.json from the generated Android project."""
+    for path in (ANDROID / "app" / "google-services.json", Path("google-services.json")):
+        if path.is_file():
+            path.unlink()
+    for gradle in (
+        ANDROID / "settings.gradle.kts",
+        ANDROID / "settings.gradle",
+        ANDROID / "app/build.gradle.kts",
+        ANDROID / "app/build.gradle",
+    ):
+        if not gradle.is_file():
+            continue
+        lines = gradle.read_text().splitlines()
+        kept = [line for line in lines if "com.google.gms.google-services" not in line]
+        if len(kept) != len(lines):
+            gradle.write_text("\n".join(kept) + "\n")
+    print("Removed Google Services Gradle plugin / google-services.json (Firebase removed)")
 
 
 def configure_gradle_memory():
@@ -221,7 +196,7 @@ def force_plugin_compile_sdk():
     if root_build is None:
         raise RuntimeError("Could not find generated Android root Gradle file")
     text = root_build.read_text()
-    marker = "Chat Pro plugin compileSdk pin"
+    marker = "Chat Pro plugin compileSdk pin"  # also forces Kotlin language 2.0
     if marker in text:
         return
     if root_build.suffix == ".kts":
@@ -238,6 +213,12 @@ gradle.beforeProject {
             }
             extensions.findByType(com.android.build.api.dsl.ApplicationExtension::class.java)?.let {
                 it.compileSdk = 36
+            }
+            // Some plugins (e.g. sentry_flutter) pin Kotlin languageVersion 1.6,
+            // which modern Kotlin compilers reject; force 2.0 for plugin compiles.
+            tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class.java).configureEach {
+                compilerOptions.languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
+                compilerOptions.apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
             }
         }
     }
@@ -259,6 +240,12 @@ gradle.beforeProject { project ->
             def applicationExtension = project.extensions.findByType(com.android.build.api.dsl.ApplicationExtension)
             if (applicationExtension != null) {
                 applicationExtension.compileSdk = 36
+            }
+            // Some plugins (e.g. sentry_flutter) pin Kotlin languageVersion 1.6,
+            // which modern Kotlin compilers reject; force 2.0 for plugin compiles.
+            project.tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+                compilerOptions.languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
+                compilerOptions.apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
             }
         }
     }
@@ -330,7 +317,7 @@ def configure_release_build():
 
 
 def main():
-    configure_google_services()
+    remove_google_services()
     configure_gradle_memory()
     configure_release_build()
     disable_broken_release_lint()

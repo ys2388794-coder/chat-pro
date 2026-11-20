@@ -1,17 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../chats/chat_service.dart';
 
-/// Data model representing a 24-hour Instagram-style Note stored in Firestore `/notes/{uid}`.
+/// Data model representing a 24-hour Instagram-style Note stored in Supabase `notes` (one row per author).
 class SocialNoteModel {
   SocialNoteModel({
     required this.uid,
@@ -52,33 +52,28 @@ class SocialNoteModel {
   bool get hasMusic => songTitle.trim().isNotEmpty;
   bool get isExpired => DateTime.now().isAfter(expiresAt);
 
- factory SocialNoteModel.fromDoc(
-  DocumentSnapshot<Map<String, dynamic>> doc,
-) {
-
-    final d = doc.data() ?? {};
-    final createdTs = d['createdAt'] as Timestamp?;
-    final expiresTs = d['expiresAt'] as Timestamp?;
-    final created = createdTs?.toDate() ?? DateTime.now();
-    final expires = expiresTs?.toDate() ?? created.add(const Duration(hours: 24));
+ factory SocialNoteModel.fromRow(Map<String, dynamic> row) {
+    final created = DateTime.tryParse(row['created_at'] as String? ?? '') ?? DateTime.now();
+    final expires = DateTime.tryParse(row['expires_at'] as String? ?? '') ??
+        created.add(const Duration(hours: 24));
 
     return SocialNoteModel(
-      uid: doc.id,
-      username: d['username'] as String? ?? 'user',
-      displayName: d['displayName'] as String? ?? 'User',
-      avatar: d['avatar'] as String? ?? '🦊',
-      text: d['text'] as String? ?? '',
-      bgColorHex: d['bgColorHex'] as String? ?? '#FFFFFF',
-      textColorHex: d['textColorHex'] as String? ?? '#111827',
-      audience: d['audience'] as String? ?? 'mutual',
-      closeFriendUids: List<String>.from(d['closeFriendUids'] as List? ?? const []),
-      likedBy: List<String>.from(d['likedBy'] as List? ?? const []),
-      viewedBy: List<String>.from(d['viewedBy'] as List? ?? const []),
+      uid: row['author_id'] as String? ?? '',
+      username: row['username'] as String? ?? 'user',
+      displayName: row['display_name'] as String? ?? 'User',
+      avatar: row['avatar_url'] as String? ?? '🦊',
+      text: row['text'] as String? ?? '',
+      bgColorHex: row['bg_hex'] as String? ?? '#FFFFFF',
+      textColorHex: row['text_hex'] as String? ?? '#111827',
+      audience: row['audience'] as String? ?? 'mutual',
+      closeFriendUids: List<String>.from(row['close_friend_uids'] as List? ?? const []),
+      likedBy: List<String>.from(row['liked_by'] as List? ?? const []),
+      viewedBy: List<String>.from(row['viewed_by'] as List? ?? const []),
       createdAt: created,
       expiresAt: expires,
-      songTitle: d['songTitle'] as String? ?? '',
-      songArtist: d['songArtist'] as String? ?? '',
-      songUrl: d['songUrl'] as String? ?? '',
+      songTitle: row['song_title'] as String? ?? '',
+      songArtist: row['song_artist'] as String? ?? '',
+      songUrl: row['music_url'] as String? ?? '',
     );
   }
 }
@@ -417,9 +412,26 @@ class NotesTray extends ConsumerWidget {
   final LocalAccount me;
 
   @override
+  Future<List<SocialNoteModel>> _loadNotes() async {
+    try {
+      await supabaseService.ensureInitialized();
+      final rows = await supabaseService.client
+          .from('notes')
+          .select()
+          .gt('expires_at', DateTime.now().toUtc().toIso8601String())
+          .limit(40);
+      return (rows as List)
+          .map((r) => SocialNoteModel.fromRow(Map<String, dynamic>.from(r as Map)))
+          .where((n) => !n.isExpired)
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
   Widget build(BuildContext context, WidgetRef ref) {
     final db = ref.watch(appDatabaseProvider);
-    final fs = FirebaseFirestore.instance;
 
     return StreamBuilder<List<Contact>>(
       stream: db.contactsDao.watchContacts(me.uid),
@@ -427,15 +439,10 @@ class NotesTray extends ConsumerWidget {
         final contacts = contactSnap.data ?? [];
         final contactMap = {for (final c in contacts) c.peerUid: c};
 
-        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-          stream: fs
-              .collection('notes')
-              .where('expiresAt', isGreaterThan: Timestamp.now())
-              .limit(40)
-              .snapshots(),
+        return FutureBuilder<List<SocialNoteModel>>(
+          future: _loadNotes(),
           builder: (context, notesSnap) {
-            final allDocs = notesSnap.data?.docs ?? [];
-            final parsed = allDocs.map(SocialNoteModel.fromDoc).where((n) => !n.isExpired).toList();
+            final parsed = notesSnap.data ?? [];
 
             final myNote = parsed.where((n) => n.uid == me.uid).firstOrNull;
             final friendNotes = parsed.where((n) {
@@ -474,7 +481,7 @@ class NotesTray extends ConsumerWidget {
                   final label = c?.privateNickname ?? c?.displayName ?? fNote.displayName;
 
                   return NoteThoughtBubble(
-                    avatar: fNote.avatar,
+                    avatar: c?.avatar ?? fNote.avatar,
                     labelBelow: label,
                     note: fNote,
                     onTap: () => FriendNoteSheet.show(context, ref, me, fNote, label),
@@ -594,22 +601,22 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
       final now = DateTime.now();
       final expires = now.add(const Duration(hours: 24));
 
-      await FirebaseFirestore.instance.collection('notes').doc(widget.me.uid).set({
-        'username': widget.me.username,
-        'displayName': widget.me.displayName,
-        'avatar': widget.me.avatar,
+      await supabaseService.ensureInitialized();
+      await supabaseService.client.from('notes').upsert({
+        'author_id': widget.me.uid,
         'text': _textCtrl.text.trim(),
-        'bgColorHex': _bgColorHex,
-        'textColorHex': _textColorHex,
+        'bg_hex': _bgColorHex,
+        'text_hex': _textColorHex,
         'audience': _audience,
-        'closeFriendUids': closeFriends,
-        'songTitle': _songTitle,
-        'songArtist': _songArtist,
-        'songUrl': _songUrl,
-        'likedBy': <String>[],
-        'viewedBy': <String>[],
-        'createdAt': Timestamp.fromDate(now),
-        'expiresAt': Timestamp.fromDate(expires),
+        'close_friend_uids': closeFriends,
+        'song_title': _songTitle,
+        'song_artist': _songArtist,
+        'music_url': _songUrl,
+        'liked_by': <String>[],
+        'viewed_by': <String>[],
+        'created_at': now.toUtc().toIso8601String(),
+        'expires_at': expires.toUtc().toIso8601String(),
+        'updated_at': now.toUtc().toIso8601String(),
       });
 
       if (mounted) Navigator.of(context).pop();
@@ -770,6 +777,22 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
   }
 }
 
+/// Read-modify-write helper for the notes array columns (liked_by/viewed_by).
+Future<void> _appendNoteArray(String authorId, String column, String uid, {required bool add}) async {
+  try {
+    await supabaseService.ensureInitialized();
+    final row = await supabaseService.client
+        .from('notes')
+        .select(column)
+        .eq('author_id', authorId)
+        .maybeSingle();
+    final current = List<String>.from((row?[column] as List?) ?? const []);
+    if (add && !current.contains(uid)) current.add(uid);
+    if (!add) current.remove(uid);
+    await supabaseService.client.from('notes').update({column: current}).eq('author_id', authorId);
+  } catch (_) {}
+}
+
 /// Bottom Sheet when tapping a Friend's Note: shows note, music link, quick emoji reactions, Heart toggle & direct E2EE reply.
 class FriendNoteSheet extends ConsumerStatefulWidget {
   const FriendNoteSheet({
@@ -790,10 +813,8 @@ class FriendNoteSheet extends ConsumerStatefulWidget {
     SocialNoteModel note,
     String displayName,
   ) {
-    // Record view
-    FirebaseFirestore.instance.collection('notes').doc(note.uid).update({
-      'viewedBy': FieldValue.arrayUnion([me.uid]),
-    }).catchError((_) {});
+    // Record view (best-effort).
+    unawaited(_appendNoteArray(note.uid, 'viewed_by', me.uid, add: true));
 
     return showModalBottomSheet<void>(
       context: context,
@@ -826,11 +847,7 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
 
   Future<void> _toggleLike() async {
     setState(() => _liked = !_liked);
-    await FirebaseFirestore.instance.collection('notes').doc(widget.note.uid).update({
-      'likedBy': _liked
-          ? FieldValue.arrayUnion([widget.me.uid])
-          : FieldValue.arrayRemove([widget.me.uid]),
-    });
+    await _appendNoteArray(widget.note.uid, 'liked_by', widget.me.uid, add: _liked);
   }
 
   Future<void> _sendReply(String text) async {
@@ -1090,7 +1107,10 @@ class OwnNoteSheet extends ConsumerWidget {
             TextButton(
               style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
               onPressed: () async {
-                await FirebaseFirestore.instance.collection('notes').doc(me.uid).delete();
+                try {
+                  await supabaseService.ensureInitialized();
+                  await supabaseService.client.from('notes').delete().eq('author_id', me.uid);
+                } catch (_) {}
                 if (context.mounted) Navigator.of(context).pop();
               },
               child: const Text('Delete note'),
@@ -1108,17 +1128,30 @@ class ProfileNoteAvatar extends ConsumerWidget {
   final LocalAccount me;
 
   @override
+  Future<SocialNoteModel?> _loadMyNote() async {
+    try {
+      await supabaseService.ensureInitialized();
+      final row = await supabaseService.client
+          .from('notes')
+          .select()
+          .eq('author_id', me.uid)
+          .maybeSingle();
+      if (row == null) return null;
+      final parsed = SocialNoteModel.fromRow(Map<String, dynamic>.from(row));
+      return parsed.isExpired ? null : parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context, WidgetRef ref) {
     final db = ref.watch(appDatabaseProvider);
 
-    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance.collection('notes').doc(me.uid).snapshots(),
+    return FutureBuilder<SocialNoteModel?>(
+      future: _loadMyNote(),
       builder: (context, snap) {
-        SocialNoteModel? activeNote;
-        if (snap.hasData && snap.data!.exists) {
-          final parsed = SocialNoteModel.fromDoc(snap.data!);
-          if (!parsed.isExpired) activeNote = parsed;
-        }
+        final activeNote = snap.data;
 
         return NoteThoughtBubble(
           avatar: me.avatar,

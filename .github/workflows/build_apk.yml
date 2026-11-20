@@ -42,7 +42,27 @@ jobs:
             flutter create --platforms=android --org com.example --no-pub .
           fi
 
-      - name: Configure Android Firebase, SDK versions, release signing, and memory
+      # Backend configuration (Clerk + Supabase + Sentry) is injected at build
+      # time via --dart-define from GitHub Secrets. Empty fallbacks are safe:
+      # the app shows polite "service unavailable" messages when a backend is
+      # not configured, and never bundles Gemini/R2 server secrets.
+      - name: Report backend configuration (Clerk / Supabase / Sentry)
+        shell: bash
+        env:
+          CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        run: |
+          report() {
+            if [ -n "$2" ]; then echo "$1: configured"; else echo "::warning::$1 secret is not set — app will run with this backend unavailable."; fi
+          }
+          report "CLERK_PUBLISHABLE_KEY" "$CLERK_PUBLISHABLE_KEY"
+          report "SUPABASE_URL" "$SUPABASE_URL"
+          report "SUPABASE_ANON_KEY" "$SUPABASE_ANON_KEY"
+          report "SENTRY_DSN" "$SENTRY_DSN"
+
+      - name: Configure Android SDK versions, release signing, and memory
         working-directory: ./flutter_app
         run: python3 tool/configure_android_release.py
 
@@ -63,6 +83,14 @@ jobs:
           fi
           echo "Verifying $app_gradle"
           cat "$app_gradle"
+          if [ -f android/settings.gradle.kts ]; then
+            settings_gradle="android/settings.gradle.kts"
+          elif [ -f android/settings.gradle ]; then
+            settings_gradle="android/settings.gradle"
+          else
+            echo "::error::No Android settings Gradle file found"
+            exit 1
+          fi
           grep -Eq 'compileSdk(Version)?[[:space:]]*=?[[:space:]]*36([^0-9]|$)' "$app_gradle"
           grep -Eq 'targetSdk(Version)?[[:space:]]*=?[[:space:]]*35([^0-9]|$)' "$app_gradle"
           grep -Eq 'minSdk(Version)?[[:space:]]*=?[[:space:]]*23([^0-9]|$)' "$app_gradle"
@@ -72,7 +100,7 @@ jobs:
             echo "::error::Release minifyEnabled/shrinkResources must stay disabled"
             exit 1
           fi
-          echo "Android Gradle release settings verified: compileSdk 36, targetSdk 35, minSdk 23, minify/shrink disabled"
+          echo "Android Gradle release settings verified: compileSdk 36, targetSdk 35, minSdk 23, minify/shrink disabled (Firebase removed; Clerk+Supabase via --dart-define)"
 
       - name: Install dependencies and generate branded assets/code
         working-directory: ./flutter_app
@@ -108,6 +136,10 @@ jobs:
             echo "Analyzer returned $analyze_status, but reported no errors; continuing with the release build."
           fi
 
+      - name: Run unit tests
+        working-directory: ./flutter_app
+        run: flutter test
+
       - name: Free runner disk space for Android build
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/share/chromium
@@ -121,9 +153,18 @@ jobs:
       - name: Build optimized split release APKs
         working-directory: ./flutter_app
         shell: bash
+        env:
+          CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: |
           set -o pipefail
-          if flutter build apk --release --split-per-abi 2>&1 | tee /tmp/flutter-build-release.log; then
+          if flutter build apk --release --split-per-abi \
+            --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} \
+            --dart-define=SUPABASE_URL=${SUPABASE_URL:-} \
+            --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} \
+            --dart-define=SENTRY_DSN=${SENTRY_DSN:-} 2>&1 | tee /tmp/flutter-build-release.log; then
             exit 0
           else
             build_status=$?
@@ -139,6 +180,8 @@ jobs:
                   output.extend(lines[index:index + 18])
               elif re.search(r': error:|cannot find symbol|symbol:|location:', line):
                   output.extend(lines[index:index + 3])
+              elif re.match(r'\s*e: ', line) or '.kt:' in line or 'Compilation error' in line:
+                  output.extend(lines[index:index + 2])
               elif re.search(r'Caused by:|No space left|Already watching path|OutOfMemory|NoSuchMethodError|R8:|Execution failed for task', line, re.I):
                   output.append(line)
           if not output:
@@ -155,6 +198,49 @@ jobs:
             done < /tmp/flutter-build-errors.log
             exit "$build_status"
           fi
+
+      # Print the release signing fingerprints (useful when enabling native
+      # Google OAuth in the Clerk dashboard for release builds).
+      - name: Print APK signing fingerprints
+        shell: bash
+        run: |
+          APK="flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Release APK not found at $APK"
+            exit 1
+          fi
+          CERTS_FILE="/tmp/apk-certs.txt"
+          APKSIGNER=""
+          for sdk_root in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" "/usr/local/lib/android/sdk"; do
+            if [ -n "$sdk_root" ] && [ -d "$sdk_root/build-tools" ]; then
+              APKSIGNER="$(find "$sdk_root/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+              [ -n "$APKSIGNER" ] && break
+            fi
+          done
+          if [ -n "$APKSIGNER" ]; then
+            echo "Using apksigner: $APKSIGNER"
+            "$APKSIGNER" verify --print-certs "$APK" | tee "$CERTS_FILE"
+          else
+            echo "apksigner not found; falling back to keytool"
+            keytool -printcert -jarfile "$APK" | tee "$CERTS_FILE"
+          fi
+          SHA1="$(grep -iE 'SHA-1|SHA1' "$CERTS_FILE" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*//')"
+          SHA256="$(grep -iE 'SHA-256|SHA256' "$CERTS_FILE" | head -n 1 | sed -E 's/^[^:]*:[[:space:]]*//')"
+          if [ -z "$SHA1" ] || [ -z "$SHA256" ]; then
+            echo "::error::Could not extract SHA-1/SHA-256 fingerprints from the APK signing certificate"
+            exit 1
+          fi
+          {
+            echo "## APK signing fingerprints"
+            echo ""
+            echo "- APK: \`app-arm64-v8a-release.apk\`"
+            echo "- SHA-1: \`$SHA1\`"
+            echo "- SHA-256: \`$SHA256\`"
+            echo ""
+            echo "If native Google sign-in is enabled in Clerk, register the release SHA-1 in the Clerk dashboard / Google Cloud OAuth client."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "APK SHA-1 fingerprint: $SHA1"
+          echo "APK SHA-256 fingerprint: $SHA256"
 
       - name: Upload arm APKs as Actions artifact
         uses: actions/upload-artifact@v4

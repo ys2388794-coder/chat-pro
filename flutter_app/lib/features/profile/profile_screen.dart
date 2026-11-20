@@ -1,12 +1,14 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../settings/settings_screen.dart';
 import '../social/notes_widget.dart';
+import '../social/stories_screen.dart';
 import 'profile_model.dart';
 
 /// Rich User Profile Screen (supports viewing/editing own profile or viewing a peer's profile).
@@ -44,6 +46,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   String _username = '';
   String _avatar = '🦊';
   RichProfileModel _profile = const RichProfileModel();
+  String _sectionFilter = 'all'; // all | media | about
+  String _coverHex = '#3390EC';
+  String _work = '';
+  String _education = '';
+  String _location = '';
+  String _phone = '';
 
   bool get _isOwnProfile => widget.peerUid == null || widget.peerUid == _me?.uid;
 
@@ -83,14 +91,22 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
 
       try {
-        final doc = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(active.uid)
-            .collection('profile')
-            .doc('details')
-            .get();
-        if (doc.exists && doc.data() != null) {
-          _profile = RichProfileModel.fromJson(doc.data()!);
+        await supabaseService.ensureInitialized();
+        final row = await supabaseService.client
+            .from('profiles')
+            .select('details, cover_url')
+            .eq('id', active.uid)
+            .maybeSingle();
+        if (row != null) {
+          final details = Map<String, dynamic>.from(row['details'] as Map? ?? {});
+          _profile = RichProfileModel.fromJson(details);
+          _coverHex = (row['cover_url'] as String?)?.isNotEmpty == true
+              ? row['cover_url'] as String
+              : _coverHex;
+          _work = details['work'] as String? ?? '';
+          _education = details['education'] as String? ?? '';
+          _location = details['location'] as String? ?? '';
+          _phone = details['phone'] as String? ?? '';
           await db.settingsDao.setString('rich_profile_${active.uid}', _profile.toJsonString());
         }
       } catch (_) {}
@@ -105,14 +121,23 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       }
 
       try {
-        final doc = await FirebaseFirestore.instance
-            .collection('users')
-            .doc(peerUid)
-            .collection('profile')
-            .doc('details')
-            .get();
-        if (doc.exists && doc.data() != null) {
-          _profile = RichProfileModel.fromJson(doc.data()!);
+        await supabaseService.ensureInitialized();
+        final row = await supabaseService.client
+            .from('profiles')
+            .select('details, cover_url, display_name, username, avatar_url, bio')
+            .eq('id', peerUid)
+            .maybeSingle();
+        if (row != null) {
+          final details = Map<String, dynamic>.from(row['details'] as Map? ?? {});
+          _profile = RichProfileModel.fromJson(details);
+          _displayName = row['display_name'] as String? ?? _displayName;
+          _username = row['username'] as String? ?? _username;
+          _avatar = (row['avatar_url'] as String?)?.isNotEmpty == true ? row['avatar_url'] as String : _avatar;
+          _coverHex = (row['cover_url'] as String?)?.isNotEmpty == true ? row['cover_url'] as String : _coverHex;
+          _work = details['work'] as String? ?? '';
+          _education = details['education'] as String? ?? '';
+          _location = details['location'] as String? ?? '';
+          _phone = details['phone'] as String? ?? '';
           if (_peerContact != null) {
             await db.contactsDao.upsertContact(
               ContactsCompanion(
@@ -158,6 +183,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         spec.key: TextEditingController(text: _profile.socialLinks[spec.key] ?? ''),
     };
 
+    final workCtrl = TextEditingController(text: _work);
+    final educationCtrl = TextEditingController(text: _education);
+    final locationCtrl = TextEditingController(text: _location);
+    final phoneCtrl = TextEditingController(text: _phone);
+    var coverHexLocal = _coverHex;
+
     final songs = List<FavoriteSong>.from(_profile.favoriteSongs);
     var selectedAvatar = _avatar;
     var selectedMoodEmoji = _profile.moodEmoji;
@@ -187,6 +218,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           ? null
                           : () async {
                               setState(() => _saving = true);
+                              _work = workCtrl.text.trim();
+                              _education = educationCtrl.text.trim();
+                              _location = locationCtrl.text.trim();
+                              _phone = phoneCtrl.text.trim();
+                              _coverHex = coverHexLocal;
                               final updatedLinks = <String, String>{};
                               for (final entry in linkControllers.entries) {
                                 if (entry.value.text.trim().isNotEmpty) {
@@ -227,17 +263,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 ),
                               );
 
-                              final fs = FirebaseFirestore.instance;
-                              await fs.collection('users').doc(me.uid).update({
-                                'displayName': nameCtrl.text.trim().isEmpty ? me.displayName : nameCtrl.text.trim(),
-                                'avatar': selectedAvatar,
-                              });
-                              await fs
-                                  .collection('users')
-                                  .doc(me.uid)
-                                  .collection('profile')
-                                  .doc('details')
-                                  .set(updatedProfile.toJson());
+                              try {
+                                await supabaseService.ensureInitialized();
+                                await supabaseService.client.from('profiles').update({
+                                  'display_name': nameCtrl.text.trim().isEmpty ? me.displayName : nameCtrl.text.trim(),
+                                  'avatar_url': selectedAvatar,
+                                  'bio': updatedProfile.bio,
+                                  'cover_url': _coverHex,
+                                  'details': {
+                                    ...updatedProfile.toJson(),
+                                    'work': _work,
+                                    'education': _education,
+                                    'location': _location,
+                                    'phone': _phone,
+                                  },
+                                }).eq('id', me.uid);
+                              } catch (_) {
+                                // Cached locally above; will sync next sign-in.
+                              }
 
                               setState(() {
                                 _displayName = nameCtrl.text.trim().isEmpty ? me.displayName : nameCtrl.text.trim();
@@ -247,6 +290,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               });
                               if (ctx.mounted) Navigator.of(ctx).pop();
                             },
+                      style: FilledButton.styleFrom(backgroundColor: AppTheme.accentGreen),
                       child: const Text('Save Profile'),
                     ),
                   ],
@@ -287,7 +331,89 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   controller: bioCtrl,
                   maxLines: 2,
                   maxLength: 160,
-                  decoration: const InputDecoration(labelText: 'Bio'),
+                  decoration: const InputDecoration(
+                    labelText: 'Bio',
+                    prefixIcon: Icon(Icons.info_outline_rounded),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: workCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Work',
+                    prefixIcon: Icon(Icons.work_outline_rounded),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: educationCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Education',
+                    prefixIcon: Icon(Icons.school_outlined),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: locationCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Location',
+                    prefixIcon: Icon(Icons.place_outlined),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 96,
+                      child: TextField(
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Code',
+                          hintText: '+20',
+                          prefixIcon: Icon(Icons.flag_outlined),
+                        ),
+                        onChanged: (v) {
+                          final rest = phoneCtrl.text.contains(' ')
+                              ? phoneCtrl.text.split(' ').skip(1).join(' ')
+                              : phoneCtrl.text;
+                          phoneCtrl.text = '${v.trim()} $rest'.trim();
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextField(
+                        controller: phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        decoration: const InputDecoration(
+                          labelText: 'Phone',
+                          prefixIcon: Icon(Icons.phone_outlined),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                const Text('Cover color', style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: ['#3390EC', '#25D366', '#5B4BDB', '#E53935', '#1E2433', '#F59E0B'].map((hex) {
+                    final selected = coverHexLocal == hex;
+                    return GestureDetector(
+                      onTap: () => setSheetState(() => coverHexLocal = hex),
+                      child: Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: _hexToColor(hex),
+                          shape: BoxShape.circle,
+                          border: selected ? Border.all(color: Colors.white, width: 2.5) : null,
+                        ),
+                        child: selected ? const Icon(Icons.check_rounded, size: 16, color: Colors.white) : null,
+                      ),
+                    );
+                  }).toList(),
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -426,6 +552,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     nameCtrl.dispose();
     bioCtrl.dispose();
+    workCtrl.dispose();
+    educationCtrl.dispose();
+    locationCtrl.dispose();
+    phoneCtrl.dispose();
     moodTextCtrl.dispose();
     artistsCtrl.dispose();
     booksCtrl.dispose();
@@ -461,58 +591,173 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         .where((spec) => (_profile.socialLinks[spec.key] ?? '').trim().isNotEmpty)
         .toList();
 
+    final db = ref.watch(appDatabaseProvider);
+    final cover = _hexToColor(_coverHex);
+
     return Scaffold(
       appBar: AppBar(
         title: Text(_isOwnProfile ? 'My Profile' : '@$_username'),
         actions: [
-          if (_isOwnProfile)
+          if (_isOwnProfile) ...[
+            IconButton(
+              tooltip: 'Settings',
+              icon: const Icon(Icons.settings_outlined),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+              ),
+            ),
             IconButton(
               tooltip: 'Edit Profile',
               icon: const Icon(Icons.edit_rounded),
               onPressed: _openEditProfileSheet,
             ),
+          ],
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+        padding: const EdgeInsets.only(bottom: 96),
         children: [
-          // Header Card with Hovering Instagram-Style Note Thought Bubble
-          FlatSurfaceCard(
-            padding: const EdgeInsets.all(20),
+          // ── Facebook-style cover with camera badge ──
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                height: 168,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [cover, cover.withValues(alpha: 0.55)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                ),
+              ),
+              if (_isOwnProfile)
+                Positioned(
+                  right: 12,
+                  bottom: 12,
+                  child: _coverBadge(
+                    icon: Icons.camera_alt_rounded,
+                    onTap: _openEditProfileSheet,
+                  ),
+                ),
+            ],
+          ),
+          // ── Overlapping avatar + identity ──
+          Transform.translate(
+            offset: const Offset(0, -46),
             child: Column(
               children: [
-                if (_isOwnProfile && _me != null)
-                  ProfileNoteAvatar(me: _me!)
-                else
-                  CircleAvatar(
-                    radius: 42,
-                    backgroundColor: theme.colorScheme.primaryContainer,
-                    child: Text(_avatar, style: const TextStyle(fontSize: 40)),
-                  ),
-                const SizedBox(height: 10),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: theme.scaffoldBackgroundColor, width: 4),
+                      ),
+                      child: _isOwnProfile && _me != null
+                          ? ProfileNoteAvatar(me: _me!)
+                          : CircleAvatar(
+                              radius: 46,
+                              backgroundColor: theme.colorScheme.primaryContainer,
+                              child: Text(_avatar, style: const TextStyle(fontSize: 42)),
+                            ),
+                    ),
+                    if (_isOwnProfile)
+                      Positioned(
+                        right: -2,
+                        bottom: 2,
+                        child: _coverBadge(
+                          icon: Icons.camera_alt_rounded,
+                          small: true,
+                          onTap: _openEditProfileSheet,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 Text(
                   _peerContact?.privateNickname ?? _displayName,
                   style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 Text(
                   '@$_username',
-                  style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.primary),
+                  style: theme.textTheme.bodyMedium?.copyWith(color: AppTheme.accentBlue),
                 ),
                 if (_profile.moodText.isNotEmpty) ...[
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 8),
                   Chip(
                     avatar: Text(_profile.moodEmoji),
                     label: Text(_profile.moodText),
                   ),
                 ],
+                const SizedBox(height: 12),
+                // ── Counts row (Posts · Friends · Best streak) ──
+                if (_me != null)
+                  StreamBuilder<List<Contact>>(
+                    stream: db.contactsDao.watchContacts(_me!.uid),
+                    builder: (context, contactSnap) {
+                      final contacts = contactSnap.data ?? [];
+                      final bestStreak = contacts.fold<int>(
+                        0,
+                        (best, c) => c.streakCount > best ? c.streakCount : best,
+                      );
+                      return StreamBuilder<List<LocalStory>>(
+                        stream: db.socialDao.watchActiveStories(),
+                        builder: (context, storySnap) {
+                          final myStories = (storySnap.data ?? [])
+                              .where((s) => s.authorUid == _me!.uid)
+                              .length;
+                          return Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                            children: [
+                              _countStat(myStories.toString(), 'Posts'),
+                              _countStat(contacts.length.toString(), 'Friends'),
+                              _countStat('🔥 $bestStreak', 'Streak'),
+                            ],
+                          );
+                        },
+                      );
+                    },
+                  ),
                 if (_profile.bio.isNotEmpty) ...[
                   const SizedBox(height: 10),
-                  Text(
-                    _profile.bio,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodyMedium,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: Text(
+                      _profile.bio,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium,
+                    ),
                   ),
                 ],
+                const SizedBox(height: 14),
+                if (_isOwnProfile)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(backgroundColor: AppTheme.accentGreen),
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
+                            ),
+                            icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                            label: const Text('Add to story'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _openEditProfileSheet,
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            label: const Text('Edit profile'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 if (!_isOwnProfile && _me != null) ...[
                   const SizedBox(height: 12),
                   Row(
@@ -566,12 +811,57 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ],
                   ),
                 ],
+                const SizedBox(height: 16),
+                // ── Filter pills ──
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      for (final pill in const [('all', 'All'), ('media', 'Media'), ('about', 'About')])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(pill.$2),
+                            selected: _sectionFilter == pill.$1,
+                            onSelected: (_) => setState(() => _sectionFilter = pill.$1),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
 
+          // ── Icon-led details (About) ──
+          if (_sectionFilter != 'media') ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: FlatSurfaceCard(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  children: [
+                    if (_work.isNotEmpty)
+                      _detailRow(Icons.work_outline_rounded, 'Works at', _work),
+                    if (_education.isNotEmpty)
+                      _detailRow(Icons.school_outlined, 'Studied at', _education),
+                    if (_location.isNotEmpty)
+                      _detailRow(Icons.place_outlined, 'Lives in', _location),
+                    if (_phone.isNotEmpty)
+                      _detailRow(Icons.phone_outlined, 'Phone', _phone),
+                    if (_me != null && _isOwnProfile)
+                      _detailRow(Icons.email_outlined, 'Email', _me!.email),
+                    _detailRow(Icons.alternate_email_rounded, 'Username', '@$_username'),
+                    _detailRow(Icons.lock_outline_rounded, 'Privacy', 'End-to-end encrypted · Clerk-secured account'),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+
           // 9-Platform Social & Media Links Hub
-          if (activeLinks.isNotEmpty) ...[
+          if (activeLinks.isNotEmpty && _sectionFilter != 'media') ...[
             const SizedBox(height: 16),
             Text('Social & Media Links Hub', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
@@ -593,10 +883,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
 
           // Interactive Favorites Showcase
-          if (_profile.favoriteSongs.isNotEmpty ||
-              _profile.favoriteArtists.isNotEmpty ||
-              _profile.favoriteBooks.isNotEmpty ||
-              _profile.favoriteAuthors.isNotEmpty) ...[
+          if (_sectionFilter != 'about' &&
+              (_profile.favoriteSongs.isNotEmpty ||
+                  _profile.favoriteArtists.isNotEmpty ||
+                  _profile.favoriteBooks.isNotEmpty ||
+                  _profile.favoriteAuthors.isNotEmpty)) ...[
             const SizedBox(height: 16),
             Text('Favorites Showcase', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
@@ -655,6 +946,48 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ],
       ),
+    );
+  }
+
+  Color _hexToColor(String hex) {
+    final clean = hex.replaceAll('#', '').trim();
+    if (clean.length == 6) {
+      final val = int.tryParse('FF$clean', radix: 16);
+      if (val != null) return Color(val);
+    }
+    return AppTheme.accentBlue;
+  }
+
+  Widget _coverBadge({required IconData icon, required VoidCallback onTap, bool small = false}) {
+    return Material(
+      color: AppTheme.elevatedCard,
+      shape: const CircleBorder(side: BorderSide(color: Color(0xFF27343C))),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: EdgeInsets.all(small ? 6 : 8),
+          child: Icon(icon, size: small ? 15 : 18, color: Colors.white),
+        ),
+      ),
+    );
+  }
+
+  Widget _countStat(String value, String label) {
+    return Column(
+      children: [
+        Text(value, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        Text(label, style: const TextStyle(fontSize: 12)),
+      ],
+    );
+  }
+
+  Widget _detailRow(IconData icon, String label, String value) {
+    return ListTile(
+      dense: true,
+      leading: Icon(icon, size: 20),
+      title: Text(value),
+      subtitle: Text(label),
     );
   }
 

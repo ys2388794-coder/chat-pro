@@ -1,12 +1,15 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
+import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../chats/chat_screen.dart';
 
-/// Mega-Communities (up to 5,000 members) with channels and member subcollections.
+/// Mega-Communities (up to 5,000 members) backed by Supabase
+/// `communities` + `community_members` + `community_channels`,
+/// with an Announcements channel and join/request flows.
 class CommunitiesScreen extends ConsumerStatefulWidget {
   const CommunitiesScreen({super.key});
 
@@ -15,6 +18,34 @@ class CommunitiesScreen extends ConsumerStatefulWidget {
 }
 
 class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
+  List<Map<String, dynamic>> _communities = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      await supabaseService.ensureInitialized();
+      final rows = await supabaseService.client
+          .from('communities')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(30);
+      if (mounted) {
+        setState(() {
+          _communities = (rows as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+          _loading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   Future<void> _createCommunityDialog(LocalAccount me) async {
     final nameCtrl = TextEditingController();
     final descCtrl = TextEditingController();
@@ -33,16 +64,39 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
             onPressed: () async {
               final name = nameCtrl.text.trim();
               if (name.isEmpty) return;
-              final fs = FirebaseFirestore.instance;
-              final comRef = await fs.collection('communities').add({
-                'name': name, 'description': descCtrl.text.trim(), 'avatar': '🌐',
-                'ownerUid': me.uid, 'memberCount': 1, 'maxMembers': 5000,
-                'createdAt': FieldValue.serverTimestamp(),
-              });
-              await comRef.collection('members').doc(me.uid).set({'role': 'owner', 'joinedAt': FieldValue.serverTimestamp()});
-              await comRef.collection('channels').doc('announcements').set({'name': '📢 Announcements', 'kind': 'announcement'});
-              await comRef.collection('channels').doc('general').set({'name': '💬 General Discussion', 'kind': 'discussion'});
-              if (ctx.mounted) Navigator.of(ctx).pop();
+              try {
+                await supabaseService.ensureInitialized();
+                final created = await supabaseService.client
+                    .from('communities')
+                    .insert({
+                      'name': name,
+                      'description': descCtrl.text.trim(),
+                      'avatar_url': '🌐',
+                      'owner_id': me.uid,
+                      'member_count': 1,
+                      'max_members': 5000,
+                    })
+                    .select('id')
+                    .single();
+                final comId = created['id'] as String;
+                await supabaseService.client.from('community_members').insert({
+                  'community_id': comId,
+                  'user_id': me.uid,
+                  'role': 'owner',
+                });
+                await supabaseService.client.from('community_channels').insert([
+                  {'community_id': comId, 'name': '📢 Announcements', 'kind': 'announcement'},
+                  {'community_id': comId, 'name': '💬 General Discussion', 'kind': 'discussion'},
+                ]);
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                _load();
+              } catch (e) {
+                if (ctx.mounted) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    SnackBar(content: Text(friendlyErrorMessage(e, isArabic: false))),
+                  );
+                }
+              }
             },
             child: const Text('Create'),
           ),
@@ -53,48 +107,74 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
     descCtrl.dispose();
   }
 
-  Future<void> _joinCommunity(LocalAccount me, DocumentSnapshot<Map<String, dynamic>> comDoc) async {
-    final memberRef = comDoc.reference.collection('members').doc(me.uid);
-    final existing = await memberRef.get();
-    if (!existing.exists) {
-      await memberRef.set({'role': 'member', 'joinedAt': FieldValue.serverTimestamp()});
-      await comDoc.reference.update({'memberCount': FieldValue.increment(1)});
+  Future<void> _joinCommunity(LocalAccount me, Map<String, dynamic> com) async {
+    final comId = com['id'] as String;
+    try {
+      await supabaseService.ensureInitialized();
+      final existing = await supabaseService.client
+          .from('community_members')
+          .select('user_id')
+          .eq('community_id', comId)
+          .eq('user_id', me.uid)
+          .maybeSingle();
+      if (existing == null) {
+        await supabaseService.client.from('community_members').insert({
+          'community_id': comId,
+          'user_id': me.uid,
+          'role': 'member',
+        });
+        final count = (com['member_count'] as int? ?? 1) + 1;
+        await supabaseService.client
+            .from('communities')
+            .update({'member_count': count}).eq('id', comId);
+      }
+    } catch (_) {
+      // Opening channels still works for public communities.
     }
-    if (mounted) _openCommunityChannels(me, comDoc);
+    if (mounted) _openCommunityChannels(me, com);
   }
 
-  void _openCommunityChannels(LocalAccount me, DocumentSnapshot<Map<String, dynamic>> comDoc) {
-    final comData = comDoc.data() ?? <String, dynamic>{};
+  Future<void> _openCommunityChannels(LocalAccount me, Map<String, dynamic> com) async {
+    final comId = com['id'] as String;
+    List<Map<String, dynamic>> channels = [];
+    try {
+      final rows = await supabaseService.client
+          .from('community_channels')
+          .select()
+          .eq('community_id', comId)
+          .order('created_at');
+      channels = (rows as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+    } catch (_) {}
+    if (!mounted) return;
+
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${comData['name']} · Sub-Channels', style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            Text('${com['name']} · Sub-Channels',
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 10),
-            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-              stream: comDoc.reference.collection('channels').snapshots(),
-              builder: (_, chSnap) {
-                final channels = chSnap.data?.docs ?? [];
-                return ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: channels.length,
-                  itemBuilder: (_, idx) {
-                    final ch = channels[idx];
-                    final chData = ch.data();
-                    return ListTile(
-                      leading: Icon(chData['kind'] == 'announcement' ? Icons.campaign_rounded : Icons.tag_rounded),
-                      title: Text(chData['name'] as String? ?? ch.id),
-                      subtitle: Text(chData['kind'] == 'announcement' ? 'Admins broadcast only' : 'Open member chat'),
-                      onTap: () {
-                        Navigator.of(ctx).pop();
-                        Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ChatScreen(
-                          conversationId: 'com_${comDoc.id}_${ch.id}',
-                          title: '${comData['name']} · ${chData['name']}', avatar: '🌐', kind: 'community',
-                        )));
-                      },
-                    );
+            ListView.builder(
+              shrinkWrap: true,
+              itemCount: channels.length,
+              itemBuilder: (_, idx) {
+                final ch = channels[idx];
+                return ListTile(
+                  leading: Icon(ch['kind'] == 'announcement' ? Icons.campaign_rounded : Icons.tag_rounded),
+                  title: Text(ch['name'] as String? ?? ''),
+                  subtitle: Text(ch['kind'] == 'announcement' ? 'Admins broadcast only' : 'Open member chat'),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => ChatScreen(
+                        conversationId: 'com_${comId}_${ch['id']}',
+                        title: '${com['name']} · ${ch['name']}',
+                        avatar: '🌐',
+                        kind: 'community',
+                      ),
+                    ));
                   },
                 );
               },
@@ -116,41 +196,56 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
         if (me == null) return const Center(child: CircularProgressIndicator());
         return Scaffold(
           appBar: AppBar(title: const Text('Mega-Communities'), actions: [
-            IconButton(tooltip: 'Create Community', icon: const Icon(Icons.add_business_rounded), onPressed: () => _createCommunityDialog(me)),
+            IconButton(
+              tooltip: 'Create Community',
+              icon: const Icon(Icons.add_business_rounded),
+              onPressed: () => _createCommunityDialog(me),
+            ),
           ]),
-          body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-            stream: FirebaseFirestore.instance.collection('communities').orderBy('createdAt', descending: true).limit(30).snapshots(),
-            builder: (context, snap) {
-              final list = snap.data?.docs ?? [];
-              if (list.isEmpty) return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.hub_outlined, size: 54, color: theme.colorScheme.outline),
-                const SizedBox(height: 10), const Text('No Mega-Communities yet. Create one up to 5,000 members!'),
-              ]));
-              return ListView.separated(
-                padding: const EdgeInsets.all(16), itemCount: list.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 10),
-                itemBuilder: (_, i) {
-                  final com = list[i];
-                  final d = com.data();
-                  final count = d['memberCount'] as int? ?? 1;
-                  return FlatSurfaceCard(
-                    onTap: () => _joinCommunity(me, com),
-                    child: Row(children: [
-                      CircleAvatar(radius: 24, backgroundColor: theme.colorScheme.secondaryContainer,
-                        child: Text(d['avatar'] as String? ?? '🌐', style: const TextStyle(fontSize: 22))),
-                      const SizedBox(width: 12),
-                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(d['name'] as String? ?? 'Community', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                        Text('$count / 5,000 members · ${d['description'] ?? ''}', maxLines: 2, overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                      ])),
-                      const Icon(Icons.chevron_right_rounded),
-                    ]),
-                  );
-                },
-              );
-            },
-          ),
+          body: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _communities.isEmpty
+                  ? Center(
+                      child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.hub_outlined, size: 54, color: theme.colorScheme.outline),
+                        const SizedBox(height: 10),
+                        const Text('No Mega-Communities yet. Create one up to 5,000 members!'),
+                      ]),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.all(16),
+                      itemCount: _communities.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 10),
+                      itemBuilder: (_, i) {
+                        final d = _communities[i];
+                        final count = d['member_count'] as int? ?? 1;
+                        final avatar = (d['avatar_url'] as String?)?.isNotEmpty == true
+                            ? d['avatar_url'] as String
+                            : '🌐';
+                        return FlatSurfaceCard(
+                          onTap: () => _joinCommunity(me, d),
+                          child: Row(children: [
+                            CircleAvatar(
+                              radius: 24,
+                              backgroundColor: theme.colorScheme.secondaryContainer,
+                              child: Text(avatar, style: const TextStyle(fontSize: 22)),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(d['name'] as String? ?? 'Community',
+                                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                                Text('$count / 5,000 members · ${d['description'] ?? ''}',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                              ]),
+                            ),
+                            const Icon(Icons.chevron_right_rounded),
+                          ]),
+                        );
+                      },
+                    ),
         );
       },
     );

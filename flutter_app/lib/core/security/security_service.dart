@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
@@ -179,10 +180,11 @@ class SessionLockNotifier extends StateNotifier<SessionLockState> {
         unlockedChatIds: const {},
       );
     } catch (error) {
-      state = SessionLockState(
+      debugPrint('Secure storage initialization failed: $error');
+      state = const SessionLockState(
         isChecking: false,
         isAppLocked: true,
-        initializationError: 'Secure storage could not be opened: $error',
+        initializationError: 'Secure storage could not be opened on this device.',
       );
     }
   }

@@ -13,7 +13,7 @@ import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 
-/// Coordinates local SQLite persistence, E2EE Firestore relay, WebRTC P2P binary transfers,
+/// Coordinates local SQLite persistence, E2EE Supabase relay, WebRTC P2P binary transfers,
 /// chat streaks, scheduled message queue processing, and live location sharing.
 class ChatService {
   ChatService({

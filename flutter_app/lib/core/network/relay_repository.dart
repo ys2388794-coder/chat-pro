@@ -1,65 +1,58 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../crypto/e2ee_service.dart';
 import '../db/app_database.dart';
+import '../supabase/supabase_service.dart';
 
-/// Temporary Firestore relay and metadata repository.
+/// Supabase-backed relay + directory repository.
+///
+/// Profiles/usernames live in Postgres (`profiles`), encrypted message
+/// envelopes in `relay_messages` (delivered via Supabase Realtime and
+/// deleted after local processing). The server only ever sees ciphertext.
 class RelayRepository {
   RelayRepository({
-    required FirebaseFirestore firestore,
+    required SupabaseService supabase,
     required AppDatabase db,
     required E2eeService e2ee,
-  })  : _fs = firestore,
+  })  : _supabase = supabase,
         _db = db,
         _e2ee = e2ee;
 
-  final FirebaseFirestore _fs;
+  final SupabaseService _supabase;
   final AppDatabase _db;
   final E2eeService _e2ee;
   final _uuid = const Uuid();
 
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _inboxSub;
+  RealtimeChannel? _inboxChannel;
 
-  static const int _dailyWriteSoftCap = 16000;
+  SupabaseClient get _client => _supabase.client;
 
   Future<void> _recordOp(String kind, [int count = 1]) async {
     final day = DateTime.now().toUtc().toIso8601String().substring(0, 10);
     final key = 'fs_ops_${kind}_$day';
-    final current =
-        int.tryParse(await _db.settingsDao.getString(key) ?? '0') ?? 0;
-
+    final current = int.tryParse(await _db.settingsDao.getString(key) ?? '0') ?? 0;
     await _db.settingsDao.setString(key, '${current + count}');
   }
 
   Future<Map<String, int>> getTodayQuotaUsage() async {
     final day = DateTime.now().toUtc().toIso8601String().substring(0, 10);
-
-    final reads =
-        int.tryParse(await _db.settingsDao.getString('fs_ops_read_$day') ?? '0') ??
-            0;
-    final writes =
-        int.tryParse(await _db.settingsDao.getString('fs_ops_write_$day') ?? '0') ??
-            0;
-    final deletes =
-        int.tryParse(await _db.settingsDao.getString('fs_ops_delete_$day') ?? '0') ??
-            0;
-
     return {
-      'reads': reads,
-      'writes': writes,
-      'deletes': deletes,
+      'reads': int.tryParse(await _db.settingsDao.getString('fs_ops_read_$day') ?? '0') ?? 0,
+      'writes': int.tryParse(await _db.settingsDao.getString('fs_ops_write_$day') ?? '0') ?? 0,
+      'deletes': int.tryParse(await _db.settingsDao.getString('fs_ops_delete_$day') ?? '0') ?? 0,
     };
   }
 
   Future<bool> isNearWriteQuota() async {
     final usage = await getTodayQuotaUsage();
-    return (usage['writes'] ?? 0) >= _dailyWriteSoftCap;
+    return (usage['writes'] ?? 0) >= 16000;
   }
 
   Future<void> publishUserStub({
@@ -69,83 +62,73 @@ class RelayRepository {
     required String identityKey,
     String avatar = '🦊',
   }) async {
-    final cleanUser =
-        username.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
-
-    final batch = _fs.batch();
-    final userRef = _fs.collection('users').doc(uid);
-    final handleRef = _fs.collection('usernames').doc(cleanUser);
-
-    batch.set(
-      userRef,
-      {
-        'username': cleanUser,
-        'displayName': displayName.trim(),
-        'identityKey': identityKey,
-        'avatar': avatar,
-        'createdAt': FieldValue.serverTimestamp(),
-      },
-      SetOptions(merge: true),
+    await _supabase.syncClerkProfile(
+      userId: uid,
+      username: username.trim().toLowerCase().replaceAll(RegExp(r'^@'), ''),
+      displayName: displayName.trim(),
+      email: '',
+      avatarUrl: avatar,
+      identityKey: identityKey,
     );
-
-    batch.set(
-      handleRef,
-      {'uid': uid},
-      SetOptions(merge: true),
-    );
-
-    await batch.commit();
-    await _recordOp('write', 2);
+    await _recordOp('write');
   }
 
   Future<bool> isUsernameAvailable(String username) async {
-    final clean =
-        username.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
-
-    final doc = await _fs.collection('usernames').doc(clean).get();
+    await _supabase.ensureInitialized();
+    final clean = username.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
+    final rows = await _client.from('profiles').select('id').eq('username', clean).limit(1);
     await _recordOp('read');
-
-    return !doc.exists;
+    return (rows as List).isEmpty;
   }
 
-  /// Prefix search on usernames, limited to 10 documents.
+  /// Prefix search on usernames, limited to 10 profiles.
   Future<List<Map<String, dynamic>>> searchUsersByHandle(
     String query,
     String myUid,
   ) async {
+    await _supabase.ensureInitialized();
     final clean = query.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
-
     if (clean.isEmpty) return [];
 
-    final snap = await _fs
-        .collection('usernames')
-        .where(
-          FieldPath.documentId,
-          isGreaterThanOrEqualTo: clean,
-        )
-        .where(
-          FieldPath.documentId,
-          isLessThan: '$clean\uf8ff',
-        )
-        .limit(10)
-        .get();
-
-    await _recordOp('read', snap.docs.length);
+    final rows = await _client
+        .from('profiles')
+        .select('id, username, display_name, avatar_url, identity_key, bio')
+        .ilike('username', '$clean%')
+        .limit(10);
+    await _recordOp('read', (rows as List).length);
 
     final results = <Map<String, dynamic>>[];
-
-    for (final doc in snap.docs) {
-      final uid = doc.data()['uid'] as String?;
-
+    for (final row in rows as List<dynamic>) {
+      final data = Map<String, dynamic>.from(row as Map);
+      final uid = data['id'] as String?;
       if (uid == null || uid == myUid) continue;
-
-      final profile = await fetchAndCachePeerProfile(myUid, uid);
-      if (profile != null) {
-        results.add(profile);
-      }
+      results.add({
+        'uid': uid,
+        'username': data['username'] ?? 'user',
+        'displayName': data['display_name'] ?? 'User',
+        'avatar': data['avatar_url'] ?? '🦊',
+        'identityKey': data['identity_key'] ?? '',
+        'bio': data['bio'] ?? '',
+      });
+      unawaited(_cacheProfile(myUid, results.last));
     }
-
     return results;
+  }
+
+  Future<void> _cacheProfile(String myUid, Map<String, dynamic> profile) async {
+    try {
+      await _db.contactsDao.upsertContact(
+        ContactsCompanion(
+          ownerUid: Value(myUid),
+          peerUid: Value(profile['uid'] as String),
+          username: Value(profile['username'] as String? ?? 'user'),
+          displayName: Value(profile['displayName'] as String? ?? 'User'),
+          avatar: Value(profile['avatar'] as String? ?? '🦊'),
+          identityKey: Value(profile['identityKey'] as String? ?? ''),
+          cachedAt: Value(DateTime.now()),
+        ),
+      );
+    } catch (_) {}
   }
 
   Future<Map<String, dynamic>?> fetchAndCachePeerProfile(
@@ -155,9 +138,7 @@ class RelayRepository {
   }) async {
     if (!forceRefresh) {
       final cached = await _db.contactsDao.getContact(myUid, peerUid);
-
-      if (cached != null &&
-          DateTime.now().difference(cached.cachedAt).inHours < 24) {
+      if (cached != null && DateTime.now().difference(cached.cachedAt).inHours < 24) {
         return {
           'uid': cached.peerUid,
           'username': cached.username,
@@ -170,31 +151,38 @@ class RelayRepository {
       }
     }
 
-    final doc = await _fs.collection('users').doc(peerUid).get();
+    await _supabase.ensureInitialized();
+    final data = await _client
+        .from('profiles')
+        .select('id, username, display_name, avatar_url, identity_key, bio, last_seen')
+        .eq('id', peerUid)
+        .maybeSingle();
     await _recordOp('read');
-
-    final data = doc.data();
     if (data == null) return null;
 
-    await _db.contactsDao.upsertContact(
-      ContactsCompanion(
-        ownerUid: Value(myUid),
-        peerUid: Value(peerUid),
-        username: Value(data['username'] as String? ?? 'user'),
-        displayName: Value(data['displayName'] as String? ?? 'User'),
-        avatar: Value(data['avatar'] as String? ?? '🦊'),
-        identityKey: Value(data['identityKey'] as String? ?? ''),
-        cachedAt: Value(DateTime.now()),
-      ),
-    );
-
-    return {
+    final profile = {
       'uid': peerUid,
-      ...data,
+      'username': data['username'] ?? 'user',
+      'displayName': data['display_name'] ?? 'User',
+      'avatar': data['avatar_url'] ?? '🦊',
+      'identityKey': data['identity_key'] ?? '',
+      'bio': data['bio'] ?? '',
+      'lastSeen': data['last_seen'],
     };
+    unawaited(_cacheProfile(myUid, profile));
+    return profile;
   }
 
-  /// Encrypts a message and sends it to the recipient's temporary Firestore inbox.
+  /// Presence: profiles.last_seen older than 90 seconds counts as offline.
+  Future<bool> isPeerOnline(String peerUid) async {
+    final profile = await fetchAndCachePeerProfile('', peerUid, forceRefresh: true);
+    final raw = profile?['lastSeen'] as String?;
+    if (raw == null) return false;
+    final seen = DateTime.tryParse(raw);
+    return seen != null && DateTime.now().difference(seen).inSeconds < 90;
+  }
+
+  /// Encrypts a message and drops it in the recipient's Supabase relay inbox.
   Future<String> sendEncryptedRelayMessage({
     required String myUid,
     required String peerUid,
@@ -203,148 +191,140 @@ class RelayRepository {
     required Map<String, dynamic> payload,
     String? customMessageId,
   }) async {
-    if (await isNearWriteQuota()) {
-      throw StateError(
-        'Daily free Firestore write soft-limit reached. Connect via WebRTC P2P.',
-      );
-    }
-
+    await _supabase.ensureInitialized();
     final msgId = customMessageId ?? _uuid.v4();
-    final jsonClear = jsonEncode({
-      'id': msgId,
-      ...payload,
-    });
-
+    final jsonClear = jsonEncode({'id': msgId, ...payload});
     final encrypted = await _e2ee.encrypt(jsonClear, peerPublicKey);
 
-    await _fs
-        .collection('relay')
-        .doc(peerUid)
-        .collection('inbox')
-        .doc(msgId)
-        .set({
-      'from': myUid,
+    await _client.from('relay_messages').insert({
+      'id': msgId,
+      'to_id': peerUid,
+      'from_id': myUid,
       'ct': encrypted.ct,
       'iv': encrypted.iv,
       'type': relayType,
-      'ts': FieldValue.serverTimestamp(),
     });
-
     await _recordOp('write');
     return msgId;
   }
 
-  /// Listens for incoming relay messages, stores them locally, and acknowledges
-  /// successfully processed documents by deleting them from Firestore.
+  /// Listens (Realtime) for incoming relay envelopes, stores them locally,
+  /// and deletes each envelope from the server after processing.
   void startInboxListener(String myUid) {
     stopInboxListener();
+    unawaited(_startInboxListener(myUid));
+  }
 
-    _inboxSub = _fs
-        .collection('relay')
-        .doc(myUid)
-        .collection('inbox')
-        .orderBy('ts')
-        .limit(100)
-        .snapshots()
-        .listen((snapshot) async {
-      if (snapshot.docs.isEmpty) return;
+  Future<void> _startInboxListener(String myUid) async {
+    try {
+      await _supabase.ensureInitialized();
 
-      await _recordOp('read', snapshot.docs.length);
-
-      final ackBatch = _fs.batch();
-      var deletes = 0;
-
-      for (final doc in snapshot.docs) {
-        final data = doc.data();
-        final senderUid = data['from'] as String?;
-        final ciphertext = data['ct'] as String?;
-        final iv = data['iv'] as String?;
-        final relayType = data['type'] as String? ?? 'text';
-
-        if (senderUid == null || ciphertext == null || iv == null) {
-          ackBatch.delete(doc.reference);
-          deletes++;
-          continue;
-        }
-
-        try {
-          final peer = await fetchAndCachePeerProfile(myUid, senderUid);
-          final peerKey = peer?['identityKey'] as String? ?? '';
-
-          if (peerKey.isEmpty) continue;
-
-          final clearText = await _e2ee.decrypt(
-            EncryptedPayload(ct: ciphertext, iv: iv),
-            peerKey,
-          );
-
-          final decoded = jsonDecode(clearText) as Map<String, dynamic>;
-          final messageId = decoded['id'] as String? ?? doc.id;
-          final messageType = decoded['msgType'] as String? ?? relayType;
-          final body = decoded['body'] as String? ?? '';
-          final now = DateTime.now();
-
-          await _db.messagesDao.insertMessage(
-            MessagesCompanion(
-              id: Value(messageId),
-              ownerUid: Value(myUid),
-              conversationId: Value(senderUid),
-              senderUid: Value(senderUid),
-              senderName: Value(peer?['displayName'] as String? ?? ''),
-              type: Value(messageType),
-              body: Value(body),
-              fileName: Value(decoded['fileName'] as String?),
-              fileSizeBytes: Value(decoded['fileSizeBytes'] as int?),
-              durationMs: Value(decoded['durationMs'] as int?),
-              metadataJson: Value(jsonEncode(decoded['meta'] ?? {})),
-              replyToId: Value(decoded['replyToId'] as String?),
-              mentionsJson: Value(jsonEncode(decoded['mentions'] ?? [])),
-              maxViews: Value(decoded['maxViews'] as int? ?? 0),
-              deliveryStatus: const Value('delivered'),
-              createdAt: Value(now),
-            ),
-          );
-
-          final existingConversation =
-              await _db.chatsDao.getConversation(myUid, senderUid);
-
-          await _db.chatsDao.upsertConversation(
-            ConversationsCompanion(
-              id: Value(senderUid),
-              ownerUid: Value(myUid),
-              kind: const Value('direct'),
-              title: Value(peer?['displayName'] as String? ?? 'User'),
-              avatar: Value(peer?['avatar'] as String? ?? '🦊'),
-              lastMessagePreview: Value(
-                _previewForType(messageType, body),
-              ),
-              lastMessageAt: Value(now),
-              unreadCount: Value(
-                (existingConversation?.unreadCount ?? 0) + 1,
-              ),
-              isPinned: Value(existingConversation?.isPinned ?? false),
-              isLocked: Value(existingConversation?.isLocked ?? false),
-            ),
-          );
-
-          await _db.contactsDao.recordDailyActivity(
-            myUid,
-            senderUid,
-            now,
-          );
-
-          ackBatch.delete(doc.reference);
-          deletes++;
-        } catch (_) {
-          // Keep the relay document so it can be retried later.
-        }
+      final backlog = await _client
+          .from('relay_messages')
+          .select()
+          .eq('to_id', myUid)
+          .order('created_at')
+          .limit(100);
+      for (final row in backlog as List<dynamic>) {
+        await _processRelayRecord(myUid, Map<String, dynamic>.from(row as Map));
       }
 
-      if (deletes > 0) {
-        await ackBatch.commit();
-        await _recordOp('delete', deletes);
-      }
-    });
+      _inboxChannel = _client.channel('relay-inbox-$myUid')
+        ..onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'relay_messages',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'to_id',
+            value: myUid,
+          ),
+          callback: (payload) {
+            unawaited(_processRelayRecord(myUid, payload.newRecord));
+          },
+        )
+        ..subscribe();
+    } catch (error) {
+      debugPrint('Relay inbox listener unavailable: $error');
+    }
+  }
+
+  Future<void> _processRelayRecord(String myUid, Map<String, dynamic> data) async {
+    final recordId = data['id'] as String?;
+    final senderUid = data['from_id'] as String?;
+    final ciphertext = data['ct'] as String?;
+    final iv = data['iv'] as String?;
+    final relayType = data['type'] as String? ?? 'text';
+    if (recordId == null) return;
+
+    Future<void> ack() async {
+      try {
+        await _client.from('relay_messages').delete().eq('id', recordId);
+        await _recordOp('delete');
+      } catch (_) {}
+    }
+
+    if (senderUid == null || ciphertext == null || iv == null) {
+      await ack();
+      return;
+    }
+
+    try {
+      final peer = await fetchAndCachePeerProfile(myUid, senderUid);
+      final peerKey = peer?['identityKey'] as String? ?? '';
+      if (peerKey.isEmpty) return; // Retry later when the key is known.
+
+      final clearText = await _e2ee.decrypt(
+        EncryptedPayload(ct: ciphertext, iv: iv),
+        peerKey,
+      );
+      final decoded = jsonDecode(clearText) as Map<String, dynamic>;
+      final messageId = decoded['id'] as String? ?? recordId;
+      final messageType = decoded['msgType'] as String? ?? relayType;
+      final body = decoded['body'] as String? ?? '';
+      final now = DateTime.now();
+
+      await _db.messagesDao.insertMessage(
+        MessagesCompanion(
+          id: Value(messageId),
+          ownerUid: Value(myUid),
+          conversationId: Value(senderUid),
+          senderUid: Value(senderUid),
+          senderName: Value(peer?['displayName'] as String? ?? ''),
+          type: Value(messageType),
+          body: Value(body),
+          fileName: Value(decoded['fileName'] as String?),
+          fileSizeBytes: Value(decoded['fileSizeBytes'] as int?),
+          durationMs: Value(decoded['durationMs'] as int?),
+          metadataJson: Value(jsonEncode(decoded['meta'] ?? {})),
+          replyToId: Value(decoded['replyToId'] as String?),
+          mentionsJson: Value(jsonEncode(decoded['mentions'] ?? [])),
+          maxViews: Value(decoded['maxViews'] as int? ?? 0),
+          deliveryStatus: const Value('delivered'),
+          createdAt: Value(now),
+        ),
+      );
+
+      final existing = await _db.chatsDao.getConversation(myUid, senderUid);
+      await _db.chatsDao.upsertConversation(
+        ConversationsCompanion(
+          id: Value(senderUid),
+          ownerUid: Value(myUid),
+          kind: const Value('direct'),
+          title: Value(peer?['displayName'] as String? ?? 'User'),
+          avatar: Value(peer?['avatar'] as String? ?? '🦊'),
+          lastMessagePreview: Value(_previewForType(messageType, body)),
+          lastMessageAt: Value(now),
+          unreadCount: Value((existing?.unreadCount ?? 0) + 1),
+          isPinned: Value(existing?.isPinned ?? false),
+          isLocked: Value(existing?.isLocked ?? false),
+        ),
+      );
+      await _db.contactsDao.recordDailyActivity(myUid, senderUid, now);
+      await ack();
+    } catch (_) {
+      // Keep the envelope so it can be retried later.
+    }
   }
 
   String _previewForType(String type, String body) {
@@ -371,24 +351,13 @@ class RelayRepository {
     }
   }
 
-  Future<void> setBlockUser(
-    String myUid,
-    String targetUid,
-    bool block,
-  ) async {
-    final ref =
-        _fs.collection('blocks').doc(myUid).collection('list').doc(targetUid);
-
+  Future<void> setBlockUser(String myUid, String targetUid, bool block) async {
+    await _supabase.ensureInitialized();
     if (block) {
-      await ref.set({
-        'blockedAt': FieldValue.serverTimestamp(),
-      });
-      await _recordOp('write');
+      await _client.from('blocks').upsert({'owner_id': myUid, 'target_id': targetUid});
     } else {
-      await ref.delete();
-      await _recordOp('delete');
+      await _client.from('blocks').delete().eq('owner_id', myUid).eq('target_id', targetUid);
     }
-
     await _db.contactsDao.setBlocked(myUid, targetUid, block);
   }
 
@@ -398,34 +367,33 @@ class RelayRepository {
     required String targetId,
     required String reason,
   }) async {
-    await _fs.collection('reports').add({
-      'reporter': reporterUid,
-      'targetType': targetType,
-      'targetId': targetId,
+    await _supabase.ensureInitialized();
+    await _client.from('reports').insert({
+      'reporter_id': reporterUid,
+      'target_type': targetType,
+      'target_id': targetId,
       'reason': reason.trim(),
-      'ts': FieldValue.serverTimestamp(),
     });
-
     await _recordOp('write');
   }
 
   void stopInboxListener() {
-    _inboxSub?.cancel();
-    _inboxSub = null;
+    final channel = _inboxChannel;
+    _inboxChannel = null;
+    if (channel != null && _supabase.isReady) {
+      unawaited(_supabase.client.removeChannel(channel));
+    }
   }
 }
 
-final e2eeServiceProvider = Provider<E2eeService>(
-  (ref) => E2eeService(),
-);
+final e2eeServiceProvider = Provider<E2eeService>((ref) => E2eeService());
 
 final relayRepositoryProvider = Provider<RelayRepository>((ref) {
   final repository = RelayRepository(
-    firestore: FirebaseFirestore.instance,
+    supabase: ref.watch(supabaseServiceProvider),
     db: ref.watch(appDatabaseProvider),
     e2ee: ref.watch(e2eeServiceProvider),
   );
-
   ref.onDispose(repository.stopInboxListener);
   return repository;
 });
