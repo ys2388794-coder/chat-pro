@@ -21,65 +21,25 @@ def find_block(text: str, name: str, start: int = 0):
     raise RuntimeError(f"Unclosed {name} block in generated Gradle file")
 
 
-def configure_google_services():
-    source = Path("google-services.json")
-    destination = ANDROID / "app" / "google-services.json"
-    if not source.is_file():
-        if destination.is_file():
-            source = destination
-        else:
-            raise RuntimeError(
-                "google-services.json is missing. Commit flutter_app/google-services.json "
-                "or provide the GOOGLE_SERVICES_JSON repository secret so CI can place it "
-                "before building the APK."
-            )
-
-    if source != destination:
-        shutil.copy2(source, destination)
-    settings = next(
-        (path for path in (ANDROID / "settings.gradle.kts", ANDROID / "settings.gradle") if path.exists()),
-        None,
-    )
-    app = next(
-        (path for path in (ANDROID / "app/build.gradle.kts", ANDROID / "app/build.gradle") if path.exists()),
-        None,
-    )
-    if settings is None or app is None:
-        raise RuntimeError("Flutter did not generate the expected Android Gradle files")
-
-    settings_text = settings.read_text()
-    if "com.google.gms.google-services" not in settings_text:
-        block = find_block(settings_text, "plugins")
-        if block is None:
-            raise RuntimeError(f"Could not find a plugins block in {settings}")
-        insertion = (
-            '\n    id("com.google.gms.google-services") version "4.4.2" apply false\n'
-            if settings.suffix == ".kts"
-            else "\n    id 'com.google.gms.google-services' version '4.4.2' apply false\n"
-        )
-        settings_text = settings_text[: block[0] + 1] + insertion + settings_text[block[0] + 1 :]
-        settings.write_text(settings_text)
-
-    app_text = app.read_text()
-    if "com.google.gms.google-services" not in app_text:
-        block = find_block(app_text, "plugins")
-        if block is None:
-            raise RuntimeError(f"Could not find a plugins block in {app}")
-        insertion = (
-            '\n    id("com.google.gms.google-services")\n'
-            if app.suffix == ".kts"
-            else "\n    id 'com.google.gms.google-services'\n"
-        )
-        app_text = app_text[: block[0] + 1] + insertion + app_text[block[0] + 1 :]
-        app.write_text(app_text)
-
-    if "com.google.gms.google-services" not in settings.read_text():
-        raise RuntimeError(f"Google Services plugin was not applied in {settings}")
-    if "com.google.gms.google-services" not in app.read_text():
-        raise RuntimeError(f"Google Services plugin was not applied in {app}")
-    if not destination.is_file():
-        raise RuntimeError(f"google-services.json was not placed at {destination}")
-    print("Enabled Google Services Gradle plugin for google-services.json")
+def remove_google_services():
+    """Firebase has been removed: strip the Google Services Gradle plugin
+    and any legacy google-services.json from the generated Android project."""
+    for path in (ANDROID / "app" / "google-services.json", Path("google-services.json")):
+        if path.is_file():
+            path.unlink()
+    for gradle in (
+        ANDROID / "settings.gradle.kts",
+        ANDROID / "settings.gradle",
+        ANDROID / "app/build.gradle.kts",
+        ANDROID / "app/build.gradle",
+    ):
+        if not gradle.is_file():
+            continue
+        lines = gradle.read_text().splitlines()
+        kept = [line for line in lines if "com.google.gms.google-services" not in line]
+        if len(kept) != len(lines):
+            gradle.write_text("\n".join(kept) + "\n")
+    print("Removed Google Services Gradle plugin / google-services.json (Firebase removed)")
 
 
 def configure_gradle_memory():
@@ -345,7 +305,7 @@ def configure_release_build():
 
 
 def main():
-    configure_google_services()
+    remove_google_services()
     configure_gradle_memory()
     configure_release_build()
     disable_broken_release_lint()

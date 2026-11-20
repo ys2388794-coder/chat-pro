@@ -2,11 +2,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/app_database.dart';
-import '../../core/firebase/firebase_bootstrap.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/theme/app_theme.dart';
 import 'auth_screen.dart';
+import 'clerk_auth_service.dart';
 
 /// Multi-Account Switcher modal & tile allowing seamless local switching between
 /// multiple signed-in profiles on the same device without losing local SQLite histories.
@@ -149,8 +149,7 @@ class AccountSwitcherSheet extends ConsumerWidget {
                 }
                 ref.read(relayRepositoryProvider).stopInboxListener();
                 ref.read(webRtcP2pServiceProvider).stopSignaling();
-                // No-op for Local Accounts / when Firebase never started.
-                await signOutFirebaseIfAvailable();
+                await ref.read(clerkAuthServiceProvider).signOut();
                 if (context.mounted) Navigator.of(context).pop();
               },
               icon: const Icon(Icons.power_settings_new_rounded),

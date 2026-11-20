@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../chats/chat_service.dart';
 
@@ -77,23 +77,24 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
                 final now = DateTime.now();
                 final expires = now.add(const Duration(hours: 24));
 
-                await FirebaseFirestore.instance
-                    .collection('statuses')
-                    .doc(me.uid)
-                    .collection('items')
-                    .doc(id)
-                    .set({
-                  'authorUid': me.uid,
-                  'authorName': me.displayName,
-                  'authorAvatar': me.avatar,
-                  'mediaType': 'text',
-                  'textContent': ctrl.text.trim(),
-                  'bgColorHex': bgHex,
-                  'audience': audience,
-                  'closeFriends': closeList,
-                  'createdAt': Timestamp.fromDate(now),
-                  'expiresAt': Timestamp.fromDate(expires),
-                });
+                // Publish to Supabase (server assigns the canonical id).
+                try {
+                  await supabaseService.ensureInitialized();
+                  final created = await supabaseService.client
+                      .from('stories')
+                      .insert({
+                        'author_id': me.uid,
+                        'media_type': 'text',
+                        'text': ctrl.text.trim(),
+                        'bg_hex': bgHex,
+                        'audience': audience,
+                        'expires_at': expires.toUtc().toIso8601String(),
+                      })
+                      .select('id')
+                      .single();
+                } catch (_) {
+                  // Local story still shows; remote sync is best-effort.
+                }
 
                 await db.socialDao.upsertStory(
                   LocalStoriesCompanion(
@@ -214,14 +215,16 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
                         ),
                         onPressed: () async {
                           await ref.read(appDatabaseProvider).socialDao.toggleStoryLike(story.id, !story.likedByMe);
-                          await FirebaseFirestore.instance
-                              .collection('statuses')
-                              .doc(story.authorUid)
-                              .collection('items')
-                              .doc(story.id)
-                              .collection('reactions')
-                              .doc(me.uid)
-                              .set({'liked': !story.likedByMe, 'ts': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+                          try {
+                            await supabaseService.ensureInitialized();
+                            await supabaseService.client.from('story_reactions').upsert({
+                              'story_id': story.id,
+                              'user_id': me.uid,
+                              'liked': !story.likedByMe,
+                            });
+                          } catch (_) {
+                            // Remote reaction sync is best-effort.
+                          }
                         },
                       ),
                       Expanded(

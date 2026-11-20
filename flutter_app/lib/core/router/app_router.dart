@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/ai_hub/ai_hub_screen.dart';
 import '../../features/auth/auth_screen.dart';
+import '../../features/calls/calls_screen.dart';
 import '../../features/chats/chat_list_screen.dart';
 import '../../features/communities/communities_screen.dart';
 import '../../features/social/groups/groups_screen.dart';
@@ -15,6 +15,7 @@ import '../db/app_database.dart';
 import '../network/relay_repository.dart';
 import '../network/webrtc_p2p_service.dart';
 import '../security/security_service.dart';
+import '../supabase/supabase_service.dart';
 import '../widgets/startup_screen.dart';
 
 final themeModeProvider = StateProvider<ThemeMode>((_) => ThemeMode.system);
@@ -32,7 +33,7 @@ class AppRootGate extends ConsumerStatefulWidget {
 }
 
 class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingObserver {
-  bool _listenersStartedForUid = false;
+  String? _listenersStartedUid;
 
   @override
   void initState() {
@@ -98,20 +99,23 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
         final accounts = snap.data!;
         final active = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
         if (active == null) {
-          _listenersStartedForUid = false;
+          _listenersStartedUid = null;
           return const AuthScreen();
         }
 
-        if (!_listenersStartedForUid) {
-          _listenersStartedForUid = true;
+        if (_listenersStartedUid != active.uid) {
+          _listenersStartedUid = active.uid;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             try {
               ref.read(relayRepositoryProvider).startInboxListener(active.uid);
               ref.read(webRtcP2pServiceProvider).startSignaling(active.uid);
+              unawaited(ref.read(supabaseServiceProvider).touchPresence(active.uid));
+              // Keep presence fresh while the app is in the foreground.
+              Timer.periodic(const Duration(seconds: 60), (_) async {
+                await ref.read(supabaseServiceProvider).touchPresence(active.uid);
+              });
             } catch (error, stackTrace) {
-              // Firebase is optional during the first frame; local chats remain
-              // accessible while a remote relay is unavailable.
-              debugPrint('Optional relay startup skipped: $error\n$stackTrace');
+              debugPrint('Realtime startup skipped (will retry): $error\n$stackTrace');
             }
           });
         }
@@ -213,118 +217,235 @@ class _AppLockScreenState extends ConsumerState<_AppLockScreen> {
   }
 }
 
-/// 5-Tab Material 3 Navigation Shell integrating all V4.1 Pillars:
-///  0: Chats + Instagram-Style Notes Tray
-///  1: Social (24h Stories & Instants Feed)
-///  2: Groups & 5,000-Member Mega-Communities
-///  3: Multi-Model BYO AI Hub
-///  4: Rich User Profile (with Hovering Note Thought Bubble)
-class MainNavigationShell extends StatefulWidget {
+/// Floating-capsule navigation shell (Chat Pro design system):
+///  0: Chats (with total unread badge) + notes/stories tray
+///  1: Communities & Updates (Communities, Groups, Stories, Instants)
+///  2: Calls
+///  3: Profile & Settings (avatar destination)
+/// The single Gemini assistant lives pinned inside the Chats tab.
+class MainNavigationShell extends ConsumerStatefulWidget {
   const MainNavigationShell({super.key});
 
   @override
-  State<MainNavigationShell> createState() => _MainNavigationShellState();
+  ConsumerState<MainNavigationShell> createState() => _MainNavigationShellState();
 }
 
-class _MainNavigationShellState extends State<MainNavigationShell> {
+class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   int _tabIndex = 0;
 
   @override
   Widget build(BuildContext context) {
-    final pages = <Widget>[
-      const ChatListScreen(),
-      const _SocialHubTab(),
-      const _GroupsAndCommunitiesTab(),
-      const AiHubScreen(),
-      const ProfileScreen(),
-    ];
+    final theme = Theme.of(context);
+    final db = ref.watch(appDatabaseProvider);
 
-    return Scaffold(
-      body: IndexedStack(index: _tabIndex, children: pages),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline_rounded),
-            selectedIcon: Icon(Icons.chat_bubble_rounded),
-            label: 'Chats',
+    return StreamBuilder<List<LocalAccount>>(
+      stream: db.accountsDao.watchAllAccounts(),
+      builder: (context, accSnap) {
+        final accounts = accSnap.data ?? [];
+        final me = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
+
+        return Scaffold(
+          extendBody: true,
+          body: IndexedStack(
+            index: _tabIndex,
+            children: const [
+              ChatListScreen(),
+              _CommunitiesHubTab(),
+              CallsScreen(),
+              ProfileScreen(),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.auto_awesome_motion_outlined),
-            selectedIcon: Icon(Icons.auto_awesome_motion_rounded),
-            label: 'Feed',
+          bottomNavigationBar: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: Container(
+                height: 66,
+                decoration: BoxDecoration(
+                  color: theme.brightness == Brightness.dark
+                      ? const Color(0xFF161E24)
+                      : theme.colorScheme.surfaceContainerLowest,
+                  borderRadius: BorderRadius.circular(34),
+                  border: Border.all(
+                    color: theme.brightness == Brightness.dark
+                        ? const Color(0xFF27343C)
+                        : const Color(0xFFE2E6EE),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    _capsuleItem(
+                      context,
+                      index: 0,
+                      icon: Icons.chat_bubble_outline_rounded,
+                      selectedIcon: Icons.chat_bubble_rounded,
+                      label: 'Chats',
+                      badge: me == null
+                          ? null
+                          : StreamBuilder<List<Conversation>>(
+                              stream: db.chatsDao.watchConversations(me.uid),
+                              builder: (context, snap) {
+                                final total = (snap.data ?? [])
+                                    .fold<int>(0, (sum, c) => sum + c.unreadCount);
+                                if (total <= 0) return const SizedBox.shrink();
+                                return _badge(context, total > 99 ? '99+' : '$total');
+                              },
+                            ),
+                    ),
+                    _capsuleItem(
+                      context,
+                      index: 1,
+                      icon: Icons.diversity_3_outlined,
+                      selectedIcon: Icons.diversity_3_rounded,
+                      label: 'Communities',
+                    ),
+                    _capsuleItem(
+                      context,
+                      index: 2,
+                      icon: Icons.call_outlined,
+                      selectedIcon: Icons.call_rounded,
+                      label: 'Calls',
+                    ),
+                    _capsuleItem(
+                      context,
+                      index: 3,
+                      icon: Icons.person_outline_rounded,
+                      selectedIcon: Icons.person_rounded,
+                      label: 'Profile',
+                      avatarEmoji: me?.avatar,
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            selectedIcon: Icon(Icons.groups_rounded),
-            label: 'Hubs',
+        );
+      },
+    );
+  }
+
+  Widget _badge(BuildContext context, String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+      decoration: const BoxDecoration(
+        color: Color(0xFF25D366),
+        borderRadius: BorderRadius.all(Radius.circular(10)),
+      ),
+      child: Text(
+        text,
+        style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800),
+      ),
+    );
+  }
+
+  Widget _capsuleItem(
+    BuildContext context, {
+    required int index,
+    required IconData icon,
+    required IconData selectedIcon,
+    required String label,
+    Widget? badge,
+    String? avatarEmoji,
+  }) {
+    final theme = Theme.of(context);
+    final selected = _tabIndex == index;
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(30),
+        onTap: () => setState(() => _tabIndex = index),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          margin: const EdgeInsets.all(6),
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+          decoration: BoxDecoration(
+            color: selected
+                ? theme.colorScheme.primary.withValues(alpha: 0.16)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(26),
           ),
-          NavigationDestination(
-            icon: Icon(Icons.smart_toy_outlined),
-            selectedIcon: Icon(Icons.smart_toy_rounded),
-            label: 'AI Hub',
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  if (avatarEmoji != null && index == 3)
+                    CircleAvatar(
+                      radius: 12,
+                      backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                      child: Text(avatarEmoji, style: const TextStyle(fontSize: 13)),
+                    )
+                  else
+                    Icon(
+                      selected ? selectedIcon : icon,
+                      size: 23,
+                      color: selected
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
+                  if (badge != null)
+                    PositionedDirectional(
+                      top: -5,
+                      end: -12,
+                      child: badge,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 10.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: selected
+                      ? theme.colorScheme.primary
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline_rounded),
-            selectedIcon: Icon(Icons.person_rounded),
-            label: 'Profile',
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _SocialHubTab extends StatelessWidget {
-  const _SocialHubTab();
+/// Communities & Updates hub: Communities, Groups, 24h Stories, Instants.
+class _CommunitiesHubTab extends StatelessWidget {
+  const _CommunitiesHubTab();
 
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Social'),
+          title: const Text('Communities & Updates'),
           bottom: const TabBar(
+            isScrollable: true,
             tabs: [
-              Tab(text: '24h Stories'),
-              Tab(text: 'Instants Feed'),
+              Tab(text: 'Communities'),
+              Tab(text: 'Groups'),
+              Tab(text: 'Stories'),
+              Tab(text: 'Instants'),
             ],
           ),
         ),
         body: const TabBarView(
           children: [
+            CommunitiesScreen(),
+            GroupsScreen(),
             StoriesScreen(),
             InstantsFeedScreen(),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _GroupsAndCommunitiesTab extends StatelessWidget {
-  const _GroupsAndCommunitiesTab();
-
-  @override
-  Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 2,
-      child: Scaffold(
-        appBar: AppBar(
-          title: const Text('Groups & Communities'),
-          bottom: const TabBar(
-            tabs: [
-              Tab(text: 'Groups (256)'),
-              Tab(text: 'Communities (5,000)'),
-            ],
-          ),
-        ),
-        body: const TabBarView(
-          children: [
-            GroupsScreen(),
-            CommunitiesScreen(),
           ],
         ),
       ),

@@ -3,18 +3,22 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
-/// WebRTC P2P service using public STUN servers and Firestore signaling.
-class WebRtcP2pService {
-  WebRtcP2pService({required FirebaseFirestore firestore}) : _fs = firestore;
+import '../supabase/supabase_service.dart';
 
-  final FirebaseFirestore _fs;
+/// WebRTC P2P service using public STUN servers and Supabase signaling
+/// (`call_signals` rows delivered over Supabase Realtime).
+class WebRtcP2pService {
+  WebRtcP2pService({required SupabaseService supabase}) : _supabase = supabase;
+
+  final SupabaseService _supabase;
   final _uuid = const Uuid();
 
   static const _iceServers = {
@@ -30,7 +34,7 @@ class WebRtcP2pService {
   final Map<String, RTCDataChannel> _channels = {};
   final Map<String, _IncomingFileBuffer> _incomingFiles = {};
 
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _signalSub;
+  RealtimeChannel? _signalChannel;
 
   final _p2pEventController = StreamController<P2pEvent>.broadcast();
   Stream<P2pEvent> get events => _p2pEventController.stream;
@@ -40,33 +44,61 @@ class WebRtcP2pService {
 
   void startSignaling(String myUid) {
     stopSignaling();
-    _signalSub = _fs
-        .collection('signals')
-        .doc(myUid)
-        .collection('inbox')
-        .orderBy('ts')
-        .snapshots()
-        .listen((snap) async {
-      if (snap.docs.isEmpty) return;
-      final batch = _fs.batch();
+    unawaited(_startSignaling(myUid));
+  }
 
-      for (final doc in snap.docs) {
-        final data = doc.data();
-        final fromUid = data['from'] as String?;
-        final kind = data['kind'] as String?;
-        final payloadStr = data['payload'] as String?;
-        batch.delete(doc.reference);
+  Future<void> _startSignaling(String myUid) async {
+    try {
+      await _supabase.ensureInitialized();
+      final client = _supabase.client;
 
-        if (fromUid == null || kind == null || payloadStr == null) continue;
-        try {
-          final payload = jsonDecode(payloadStr) as Map<String, dynamic>;
-          await _handleSignal(myUid, fromUid, kind, payload);
-        } catch (_) {
-          // Ignore malformed signals.
-        }
+      final backlog = await client
+          .from('call_signals')
+          .select()
+          .eq('to_id', myUid)
+          .order('created_at')
+          .limit(100);
+      for (final row in backlog as List<dynamic>) {
+        await _processSignalRecord(myUid, Map<String, dynamic>.from(row as Map));
       }
-      await batch.commit();
-    });
+
+      _signalChannel = client.channel('call-signals-$myUid')
+        ..onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'call_signals',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'to_id',
+            value: myUid,
+          ),
+          callback: (payload) {
+            unawaited(_processSignalRecord(myUid, payload.newRecord));
+          },
+        )
+        ..subscribe();
+    } catch (error) {
+      debugPrint('Call signaling unavailable: $error');
+    }
+  }
+
+  Future<void> _processSignalRecord(String myUid, Map<String, dynamic> data) async {
+    final recordId = data['id'] as String?;
+    final fromUid = data['from_id'] as String?;
+    final kind = data['kind'] as String?;
+    final payloadStr = data['payload'] as String?;
+    if (recordId != null && _supabase.isReady) {
+      try {
+        await _supabase.client.from('call_signals').delete().eq('id', recordId);
+      } catch (_) {}
+    }
+    if (fromUid == null || kind == null || payloadStr == null) return;
+    try {
+      final payload = jsonDecode(payloadStr) as Map<String, dynamic>;
+      await _handleSignal(myUid, fromUid, kind, payload);
+    } catch (_) {
+      // Ignore malformed signals.
+    }
   }
 
   Future<void> _sendSignal(
@@ -75,11 +107,12 @@ class WebRtcP2pService {
     String kind,
     Map<String, dynamic> payload,
   ) async {
-    await _fs.collection('signals').doc(toUid).collection('inbox').add({
-      'from': myUid,
+    await _supabase.ensureInitialized();
+    await _supabase.client.from('call_signals').insert({
+      'from_id': myUid,
+      'to_id': toUid,
       'kind': kind,
       'payload': jsonEncode(payload),
-      'ts': FieldValue.serverTimestamp(),
     });
   }
 
@@ -374,8 +407,11 @@ class WebRtcP2pService {
   }
 
   void stopSignaling() {
-    _signalSub?.cancel();
-    _signalSub = null;
+    final channel = _signalChannel;
+    _signalChannel = null;
+    if (channel != null && _supabase.isReady) {
+      unawaited(_supabase.client.removeChannel(channel));
+    }
   }
 
   Future<void> dispose() async {
@@ -463,7 +499,7 @@ class P2pScreenStreamEvent extends P2pEvent {
 }
 
 final webRtcP2pServiceProvider = Provider<WebRtcP2pService>((ref) {
-  final service = WebRtcP2pService(firestore: FirebaseFirestore.instance);
+  final service = WebRtcP2pService(supabase: ref.watch(supabaseServiceProvider));
   ref.onDispose(service.dispose);
   return service;
 });

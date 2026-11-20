@@ -42,58 +42,27 @@ jobs:
             flutter create --platforms=android --org com.example --no-pub .
           fi
 
-      # Place google-services.json BEFORE any Gradle configuration or build.
-      # Priority: GOOGLE_SERVICES_JSON secret (raw JSON or base64) >
-      # committed flutter_app/google-services.json >
-      # committed flutter_app/android/app/google-services.json.
-      # Fails early with a clear message when it is missing or invalid.
-      - name: Place and validate google-services.json
-        working-directory: ./flutter_app
+      # Backend configuration (Clerk + Supabase + Sentry) is injected at build
+      # time via --dart-define from GitHub Secrets. Empty fallbacks are safe:
+      # the app shows polite "service unavailable" messages when a backend is
+      # not configured, and never bundles Gemini/R2 server secrets.
+      - name: Report backend configuration (Clerk / Supabase / Sentry)
         shell: bash
         env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: |
-          python3 - <<'PY'
-          import base64
-          import json
-          import os
-          import sys
-          from pathlib import Path
+          report() {
+            if [ -n "$2" ]; then echo "$1: configured"; else echo "::warning::$1 secret is not set — app will run with this backend unavailable."; fi
+          }
+          report "CLERK_PUBLISHABLE_KEY" "$CLERK_PUBLISHABLE_KEY"
+          report "SUPABASE_URL" "$SUPABASE_URL"
+          report "SUPABASE_ANON_KEY" "$SUPABASE_ANON_KEY"
+          report "SENTRY_DSN" "$SENTRY_DSN"
 
-          secret = os.environ.get('GOOGLE_SERVICES_JSON', '').strip()
-          if secret:
-              if not secret.startswith('{'):
-                  try:
-                      secret = base64.b64decode(secret).decode('utf-8')
-                  except Exception:
-                      print('::error::GOOGLE_SERVICES_JSON secret is neither JSON nor valid base64 JSON.')
-                      sys.exit(1)
-              Path('google-services.json').write_text(secret)
-              print('google-services.json decoded from GOOGLE_SERVICES_JSON secret.')
-
-          candidates = [Path('google-services.json'), Path('android/app/google-services.json')]
-          source = next((p for p in candidates if p.is_file()), None)
-          if source is None:
-              print('::error::google-services.json is missing. Commit flutter_app/google-services.json or set the GOOGLE_SERVICES_JSON repository secret (JSON or base64).')
-              sys.exit(1)
-
-          try:
-              data = json.loads(source.read_text())
-              project_id = data['project_info']['project_id']
-              clients = data['client']
-              packages = [c['client_info']['android_client_info']['package_name'] for c in clients]
-          except Exception as exc:
-              print(f'::error::google-services.json at {source} is invalid: {exc}')
-              sys.exit(1)
-
-          destination = Path('android/app/google-services.json')
-          destination.parent.mkdir(parents=True, exist_ok=True)
-          if source != destination:
-              destination.write_bytes(source.read_bytes())
-          print(f'google-services.json ready: project_id={project_id}, package_name(s)={packages}, placed at {destination}')
-          PY
-
-      - name: Configure Android Firebase, SDK versions, release signing, and memory
+      - name: Configure Android SDK versions, release signing, and memory
         working-directory: ./flutter_app
         run: python3 tool/configure_android_release.py
 
@@ -122,9 +91,6 @@ jobs:
             echo "::error::No Android settings Gradle file found"
             exit 1
           fi
-          grep -q 'com.google.gms.google-services' "$settings_gradle" || { echo "::error::Google Services plugin missing in $settings_gradle"; exit 1; }
-          grep -q 'com.google.gms.google-services' "$app_gradle" || { echo "::error::Google Services plugin missing in $app_gradle"; exit 1; }
-          python3 -c "import json; d=json.load(open('android/app/google-services.json')); print('google-services.json valid for project', d['project_info']['project_id'])"
           grep -Eq 'compileSdk(Version)?[[:space:]]*=?[[:space:]]*36([^0-9]|$)' "$app_gradle"
           grep -Eq 'targetSdk(Version)?[[:space:]]*=?[[:space:]]*35([^0-9]|$)' "$app_gradle"
           grep -Eq 'minSdk(Version)?[[:space:]]*=?[[:space:]]*23([^0-9]|$)' "$app_gradle"
@@ -134,7 +100,7 @@ jobs:
             echo "::error::Release minifyEnabled/shrinkResources must stay disabled"
             exit 1
           fi
-          echo "Android Gradle release settings verified: compileSdk 36, targetSdk 35, minSdk 23, minify/shrink disabled, Google Services plugin applied"
+          echo "Android Gradle release settings verified: compileSdk 36, targetSdk 35, minSdk 23, minify/shrink disabled (Firebase removed; Clerk+Supabase via --dart-define)"
 
       - name: Install dependencies and generate branded assets/code
         working-directory: ./flutter_app
@@ -187,9 +153,18 @@ jobs:
       - name: Build optimized split release APKs
         working-directory: ./flutter_app
         shell: bash
+        env:
+          CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         run: |
           set -o pipefail
-          if flutter build apk --release --split-per-abi 2>&1 | tee /tmp/flutter-build-release.log; then
+          if flutter build apk --release --split-per-abi \
+            --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} \
+            --dart-define=SUPABASE_URL=${SUPABASE_URL:-} \
+            --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} \
+            --dart-define=SENTRY_DSN=${SENTRY_DSN:-} 2>&1 | tee /tmp/flutter-build-release.log; then
             exit 0
           else
             build_status=$?
@@ -222,10 +197,9 @@ jobs:
             exit "$build_status"
           fi
 
-      # Print the release signing fingerprints so they can be pasted into
-      # Firebase Console (Project settings > Your apps > Android) — required
-      # for Google Sign-In to work on release builds.
-      - name: Print APK signing fingerprints for Firebase Console
+      # Print the release signing fingerprints (useful when enabling native
+      # Google OAuth in the Clerk dashboard for release builds).
+      - name: Print APK signing fingerprints
         shell: bash
         run: |
           APK="flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
@@ -255,13 +229,13 @@ jobs:
             exit 1
           fi
           {
-            echo "## APK signing fingerprints (add these to Firebase Console)"
+            echo "## APK signing fingerprints"
             echo ""
             echo "- APK: \`app-arm64-v8a-release.apk\`"
             echo "- SHA-1: \`$SHA1\`"
             echo "- SHA-256: \`$SHA256\`"
             echo ""
-            echo "Firebase Console → Project settings → Your apps → Android app → Add fingerprint. Google Sign-In (ApiException: 10) fails until the release SHA-1 is registered."
+            echo "If native Google sign-in is enabled in Clerk, register the release SHA-1 in the Clerk dashboard / Google Cloud OAuth client."
           } >> "$GITHUB_STEP_SUMMARY"
           echo "APK SHA-1 fingerprint: $SHA1"
           echo "APK SHA-256 fingerprint: $SHA256"
