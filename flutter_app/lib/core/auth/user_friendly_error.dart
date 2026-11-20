@@ -1,12 +1,30 @@
 import 'dart:async';
 
 /// Raised when the backend (Clerk / Supabase / storage) cannot be reached
-/// or is not configured yet. Always translated to a polite message.
+/// or is not configured yet. [reason] carries the exact underlying cause
+/// (network exception, missing config, HTTP failure) and is shown to the
+/// user verbatim — there is intentionally no generic catch-all message.
 class BackendUnavailableException implements Exception {
-  const BackendUnavailableException();
+  const BackendUnavailableException([this.reason = '']);
+
+  final String reason;
 
   @override
-  String toString() => 'Service is currently unavailable.';
+  String toString() =>
+      reason.isEmpty ? 'BackendUnavailableException' : reason;
+}
+
+/// Raised when Clerk asks for an extra verification step
+/// (`needs_first_factor` / `email_code`) during sign-in.
+class VerificationNeededException implements Exception {
+  const VerificationNeededException(this.flowId, {this.isSignIn = true});
+
+  /// Clerk sign-in (or sign-up) id to continue.
+  final String flowId;
+  final bool isSignIn;
+
+  @override
+  String toString() => 'VerificationNeededException($flowId)';
 }
 
 /// An error whose message is already written for everyday users.
@@ -23,14 +41,17 @@ class UserFacingException implements Exception {
   String toString() => english;
 }
 
-/// A structured auth/backend failure carrying a machine code (Clerk error
-/// codes such as `form_password_incorrect`) that [friendlyErrorMessage]
-/// translates. The raw code is never shown to users.
+/// A structured auth/backend failure. When it originates from the Clerk
+/// API, [clerkMessage] holds the exact `errors[0].long_message` (or
+/// `message`) and [httpStatus] the HTTP status — both are displayed to
+/// the user verbatim so failures are crystal clear.
 class AuthFailure implements Exception {
-  const AuthFailure(this.code, [this.detail = '']);
+  const AuthFailure(this.code, [this.detail = '', this.clerkMessage, this.httpStatus]);
 
   final String code;
   final String detail;
+  final String? clerkMessage;
+  final int? httpStatus;
 
   @override
   String toString() => 'AuthFailure($code)';
@@ -41,21 +62,36 @@ class AuthFailure implements Exception {
 /// and stack traces are never returned from this function.
 String friendlyErrorMessage(Object error, {required bool isArabic}) {
   if (error is UserFacingException) return error.messageFor(isArabic);
-  if (error is BackendUnavailableException || error is TimeoutException) {
-    return _cloudUnavailable(isArabic);
+
+  // Exact Clerk API errors are shown verbatim, with the HTTP status.
+  if (error is AuthFailure &&
+      error.clerkMessage != null &&
+      error.clerkMessage!.isNotEmpty) {
+    final status = error.httpStatus;
+    return status == null
+        ? error.clerkMessage!
+        : '${error.clerkMessage} (HTTP $status)';
   }
+
+  // Backend failures carry their exact reason — no generic catch-all.
+  if (error is BackendUnavailableException) {
+    return error.reason.isNotEmpty
+        ? error.reason
+        : 'Backend is not configured for this build (missing CLERK_PUBLISHABLE_KEY / SUPABASE_URL / SUPABASE_ANON_KEY).';
+  }
+  if (error is TimeoutException) return error.toString();
 
   final code = error is AuthFailure ? error.code.toLowerCase() : '';
   final text = '${error.toString()} ${error is AuthFailure ? error.detail : ''}'.toLowerCase();
 
   bool has(String needle) => code.contains(needle) || text.contains(needle);
 
-  // Service not configured / unreachable.
+  // Service not configured: say exactly what is missing.
   if (has('backendunavailable') ||
       has('service_not_configured') ||
       has('assistant_not_configured') ||
       has('not_configured')) {
-    return _cloudUnavailable(isArabic);
+    return 'Backend is not configured for this build (missing CLERK_PUBLISHABLE_KEY / SUPABASE_URL / SUPABASE_ANON_KEY).';
   }
 
   // Google sign-in via Clerk is still being set up on the server.
@@ -142,15 +178,6 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'Connection problem. Please check your internet and try again.';
   }
 
-  if (has('timeout') || has('timed out')) {
-    return _cloudUnavailable(isArabic);
-  }
-
-  return isArabic
-      ? 'حدث خطأ غير متوقع. حاول مرة أخرى بعد قليل.'
-      : 'Something went wrong. Please try again in a moment.';
+  // Anything else: surface the exact exception so the failure is clear.
+  return error.toString();
 }
-
-String _cloudUnavailable(bool isArabic) => isArabic
-    ? 'تعذّر الاتصال بالخدمة حالياً. تأكد من الإنترنت وحاول مرة أخرى.'
-    : 'Cloud service is currently unavailable. Please check your connection and try again.';

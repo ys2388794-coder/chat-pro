@@ -316,7 +316,38 @@ def configure_release_build():
     )
 
 
+def configure_deep_link():
+    """Adds the chatpro://oauth-callback intent-filter used to return
+    from browser-based Clerk Google sign-in. Idempotent."""
+    manifest_path = "android/app/src/main/AndroidManifest.xml"
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+    except FileNotFoundError:
+        print("AndroidManifest.xml not found; deep link not configured")
+        return
+    if "chatpro" in text:
+        print("Deep link intent-filter already present")
+        return
+    intent_filter = """
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="chatpro" android:host="oauth-callback" />
+            </intent-filter>"""
+    marker = "</activity>"
+    if marker not in text:
+        print("MainActivity block not found; deep link not configured")
+        return
+    text = text.replace(marker, intent_filter + "\n        </activity>", 1)
+    with open(manifest_path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print("Configured chatpro://oauth-callback deep link")
+
+
 def main():
+    configure_deep_link()
     remove_google_services()
     configure_gradle_memory()
     configure_release_build()

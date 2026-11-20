@@ -66,8 +66,14 @@ class SupabaseChatService {
         {'conversation_id': convId, 'user_id': peerUid, 'role': 'member'},
       ]);
       return convId;
-    } catch (_) {
-      throw const BackendUnavailableException();
+    } catch (e, st) {
+      SupabaseService.reportFailure(
+        e, st,
+        step: 'ensureDirectConversation',
+        userId: myUid,
+      );
+      throw BackendUnavailableException(
+          'Supabase ensureDirectConversation failed: $e');
     }
   }
 
@@ -88,9 +94,34 @@ class SupabaseChatService {
           .map((r) => Map<String, dynamic>.from(r as Map))
           .toList();
       return list.reversed.toList();
-    } catch (_) {
-      throw const BackendUnavailableException();
+    } catch (e, st) {
+      SupabaseService.reportFailure(
+        e, st,
+        step: 'fetchMessages',
+        conversationId: conversationId,
+      );
+      throw BackendUnavailableException('Supabase fetchMessages failed: $e');
     }
+  }
+
+  /// Streams every newly inserted message row in [conversationId] as it
+  /// lands via Supabase Realtime (Postgres changes). Backed by the same
+  /// channel as [subscribeToMessages]; cancel the subscription to close.
+  Stream<Map<String, dynamic>> watchMessages(String conversationId) {
+    late StreamController<Map<String, dynamic>> controller;
+    RealtimeChannel? channel;
+    controller = StreamController<Map<String, dynamic>>(
+      onListen: () {
+        channel = subscribeToMessages(conversationId, (row) {
+          if (!controller.isClosed) controller.add(row);
+        });
+      },
+      onCancel: () async {
+        final ch = channel;
+        if (ch != null) await unsubscribe(ch);
+      },
+    );
+    return controller.stream;
   }
 
   /// Subscribes to new messages in [conversationId] via Supabase Realtime.
@@ -167,8 +198,14 @@ class SupabaseChatService {
           .update({'last_message_at': DateTime.now().toUtc().toIso8601String()})
           .eq('id', conversationId);
       return Map<String, dynamic>.from(inserted as Map);
-    } catch (_) {
-      throw const BackendUnavailableException();
+    } catch (e, st) {
+      SupabaseService.reportFailure(
+        e, st,
+        step: 'sendMessage',
+        userId: senderId,
+        conversationId: conversationId,
+      );
+      throw BackendUnavailableException('Supabase sendMessage failed: $e');
     }
   }
 }
