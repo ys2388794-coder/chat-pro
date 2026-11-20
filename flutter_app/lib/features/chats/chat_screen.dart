@@ -521,9 +521,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _pickDocument() async {
-    final picked = await FilePicker.platform.pickFiles(withData: false);
-    if (picked == null || picked.files.isEmpty || !mounted) return;
-    final file = picked.files.first;
+    final picked = await FilePicker.pickFiles(withData: false);
+    if (picked.isEmpty || !mounted) return;
+    final file = picked.first;
     if (file.path == null) return;
     final result = await PreSendEditorScreen.show(
       context,

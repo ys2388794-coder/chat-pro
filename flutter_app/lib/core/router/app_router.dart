@@ -40,6 +40,7 @@ class AppRootGate extends ConsumerStatefulWidget {
 
 class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingObserver {
   String? _listenersStartedUid;
+  bool _onboardingPending = false;
   StreamSubscription<P2pEvent>? _callEventSub;
   bool _callScreenOpen = false;
 
@@ -47,6 +48,9 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    OnboardingScreen.hasSeen().then((seen) {
+      if (!seen && mounted) setState(() => _onboardingPending = true);
+    });
   }
 
   @override
