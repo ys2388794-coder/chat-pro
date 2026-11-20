@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:onesignal_flutter/onesignal_flutter.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../core/auth/user_friendly_error.dart';
@@ -147,6 +148,9 @@ class ClerkAuthService {
     } catch (_) {
       // Local sign-out always proceeds.
     }
+    try {
+      OneSignal.logout();
+    } catch (_) {}
     _currentUser = null;
     await _storage.delete(key: _tokenKey);
     await _storage.delete(key: _userKey);

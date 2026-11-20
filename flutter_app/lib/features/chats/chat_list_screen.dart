@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
+import '../../core/supabase/supabase_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/home_widget_service.dart';
@@ -33,12 +34,144 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   bool _showLockedVault = false;
   String _filter = 'all'; // all | unread | favorites | groups
   bool _showArchived = false;
+  final Set<String> _archivedIds = {};
+  final Map<String, DateTime> _mutedUntil = {};
   List<Map<String, dynamic>> _remoteUsers = [];
 
   @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadArchiveMuteState() async {
+    try {
+      final settings = ref.read(appDatabaseProvider).settingsDao;
+      final raw = await settings.getString('archived_ids_v1') ?? '';
+      if (raw.isNotEmpty && mounted) {
+        setState(() => _archivedIds.addAll(raw.split(',').where((e) => e.isNotEmpty)));
+      }
+    } catch (_) {}
+  }
+
+  bool _isMutedNow(String convId) {
+    final until = _mutedUntil[convId];
+    return until != null && until.isAfter(DateTime.now());
+  }
+
+  Future<void> _setArchived(LocalAccount me, Conversation conv, bool archived) async {
+    setState(() {
+      if (archived) {
+        _archivedIds.add(conv.id);
+      } else {
+        _archivedIds.remove(conv.id);
+      }
+    });
+    final settings = ref.read(appDatabaseProvider).settingsDao;
+    await settings.setString('archived_ids_v1', _archivedIds.join(','));
+    // Best-effort mirror into Supabase conversation_members.
+    try {
+      final remoteId = await settings.getString('remote_conv_${conv.id}');
+      if (remoteId != null && supabaseService.isReady) {
+        await supabaseService.client
+            .from('conversation_members')
+            .update({'is_archived': archived})
+            .eq('conversation_id', remoteId)
+            .eq('user_id', me.uid);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _setMuted(LocalAccount me, Conversation conv, DateTime? until) async {
+    setState(() {
+      if (until == null) {
+        _mutedUntil.remove(conv.id);
+      } else {
+        _mutedUntil[conv.id] = until;
+      }
+    });
+    final settings = ref.read(appDatabaseProvider).settingsDao;
+    if (until == null) {
+      await settings.remove('mute_until_${conv.id}');
+    } else {
+      await settings.setString('mute_until_${conv.id}', until.toIso8601String());
+    }
+    try {
+      final remoteId = await settings.getString('remote_conv_${conv.id}');
+      if (remoteId != null && supabaseService.isReady) {
+        await supabaseService.client
+            .from('conversation_members')
+            .update({'muted_until': until?.toUtc().toIso8601String()})
+            .eq('conversation_id', remoteId)
+            .eq('user_id', me.uid);
+      }
+    } catch (_) {}
+  }
+
+  void _showChatActions(LocalAccount me, Conversation conv) {
+    final archived = _archivedIds.contains(conv.id);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: Icon(archived ? Icons.unarchive_rounded : Icons.archive_rounded),
+              title: Text(archived ? 'Unarchive chat' : 'Archive chat'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _setArchived(me, conv, !archived);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.notifications_off_rounded),
+              title: const Text('Mute notifications'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                showModalBottomSheet<void>(
+                  context: context,
+                  builder: (muteCtx) => SafeArea(
+                    child: Wrap(
+                      children: [
+                        ListTile(
+                          title: const Text('Mute for 8 hours'),
+                          onTap: () {
+                            Navigator.of(muteCtx).pop();
+                            _setMuted(me, conv, DateTime.now().add(const Duration(hours: 8)));
+                          },
+                        ),
+                        ListTile(
+                          title: const Text('Mute for 1 week'),
+                          onTap: () {
+                            Navigator.of(muteCtx).pop();
+                            _setMuted(me, conv, DateTime.now().add(const Duration(days: 7)));
+                          },
+                        ),
+                        ListTile(
+                          title: const Text('Mute always'),
+                          onTap: () {
+                            Navigator.of(muteCtx).pop();
+                            _setMuted(me, conv, DateTime(2100));
+                          },
+                        ),
+                        if (_isMutedNow(conv.id))
+                          ListTile(
+                            title: const Text('Unmute'),
+                            onTap: () {
+                              Navigator.of(muteCtx).pop();
+                              _setMuted(me, conv, null);
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _onSearchChanged(String query, String myUid) async {
@@ -569,8 +702,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                         final allChats = chatSnap.data ?? [];
                         final chats = allChats.where((c) {
                           if (_showLockedVault) return true;
-                          if (_showArchived) return c.isMuted;
-                          if (c.isMuted) return false;
+                          if (_showArchived) return _archivedIds.contains(c.id);
+                          if (_archivedIds.contains(c.id)) return false;
                           return switch (_filter) {
                             'unread' => c.unreadCount > 0,
                             'favorites' => contactMap[c.id]?.isCloseFriend ?? false,
@@ -626,12 +759,18 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                             final displayTitle = contact?.privateNickname ?? conv.title;
                             final streak = contact?.streakCount ?? 0;
 
-                            return FlatSurfaceCard(
+                            return _EntranceTile(
+                              key: ValueKey('chat-${conv.id}'),
+                              child: GestureDetector(
+                              onLongPress: () => _showChatActions(me, conv),
+                              child: FlatSurfaceCard(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                               onTap: () => _openConversation(me, conv),
                               child: Row(
                                 children: [
-                                  Stack(
+                                  Hero(
+                                    tag: 'conv-avatar-${conv.id}',
+                                    child: Stack(
                                     children: [
                                       CircleAvatar(
                                         radius: 24,
@@ -645,6 +784,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                                           child: _PresenceDot(peerUid: conv.id),
                                         ),
                                     ],
+                                    ),
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -685,6 +825,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                                               const SizedBox(width: 4),
                                               Icon(Icons.push_pin_rounded, size: 14, color: theme.colorScheme.primary),
                                             ],
+                                            if (_isMutedNow(conv.id)) ...[
+                                              const SizedBox(width: 4),
+                                              Icon(Icons.notifications_off_rounded,
+                                                  size: 14, color: theme.colorScheme.onSurfaceVariant),
+                                            ],
                                             if (conv.isLocked) ...[
                                               const SizedBox(width: 4),
                                               Icon(Icons.lock_rounded, size: 14, color: theme.colorScheme.tertiary),
@@ -720,9 +865,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                                       if (conv.unreadCount > 0)
                                         Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: theme.colorScheme.primary,
-                                            borderRadius: BorderRadius.circular(10),
+                                          decoration: const BoxDecoration(
+                                            color: AppTheme.badgeCoral,
+                                            borderRadius: BorderRadius.all(Radius.circular(10)),
                                           ),
                                           child: Text(
                                             '${conv.unreadCount}',
@@ -736,6 +881,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                                     ],
                                   ),
                                 ],
+                              ),
+                              ),
                               ),
                             );
                           },
@@ -789,6 +936,51 @@ class _PresenceDotState extends ConsumerState<_PresenceDot> {
         shape: BoxShape.circle,
         border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
       ),
+    );
+  }
+}
+
+/// One-time staggered entrance for chat tiles (spring slide + fade).
+class _EntranceTile extends StatefulWidget {
+  const _EntranceTile({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<_EntranceTile> createState() => _EntranceTileState();
+}
+
+class _EntranceTileState extends State<_EntranceTile>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final curve = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack);
+    return AnimatedBuilder(
+      animation: curve,
+      child: widget.child,
+      builder: (context, child) {
+        final v = curve.value.clamp(0.0, 1.0);
+        return Opacity(
+          opacity: v,
+          child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: child),
+        );
+      },
     );
   }
 }

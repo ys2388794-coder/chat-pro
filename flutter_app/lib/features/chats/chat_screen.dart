@@ -6,7 +6,12 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/cupertino.dart' show CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel;
@@ -21,6 +26,10 @@ import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_chat_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/one_time_tip.dart';
+import '../calls/call_screen.dart';
+import '../social/contact_actions.dart';
+import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
 
 /// WhatsApp-style 1-to-1 / group chat screen:
@@ -58,7 +67,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   RealtimeChannel? _remoteChannel;
   final AudioRecorder _recorder = AudioRecorder();
   bool _recording = false;
+  bool _recordLocked = false;
+  bool _videoNoteMode = false;
   DateTime? _recordStartedAt;
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  String? _playingMessageId;
   Message? _replyTo;
   String? _presenceLabel;
   DateTime? _lastTypingSent;
@@ -92,6 +105,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       unawaited(ref.read(supabaseChatServiceProvider).unsubscribe(channel));
     }
     unawaited(_recorder.dispose());
+    unawaited(_audioPlayer.dispose());
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -112,6 +126,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final chat = ref.read(supabaseChatServiceProvider);
       final convId = await chat.ensureDirectConversation(myUid: me.uid, peerUid: _targetUid);
       _remoteConvId = convId;
+      // Remember the local↔remote mapping so chat-list archive/mute
+      // actions can mirror into Supabase conversation_members.
+      await ref
+          .read(appDatabaseProvider)
+          .settingsDao
+          .setString('remote_conv_$_targetUid', convId);
 
       final history = await chat.fetchMessages(convId);
       for (final row in history) {
@@ -408,40 +428,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _startCall(String kind) async {
     final me = await _me();
     if (me == null || _isGroup) return;
-    try {
-      await ref.read(webRtcP2pServiceProvider).connectToPeer(me.uid, _targetUid);
-      try {
-        final supabase = ref.read(supabaseServiceProvider);
-        await supabase.ensureInitialized();
-        await supabase.client.from('calls').insert({
-          'caller_id': me.uid,
-          'callee_id': _targetUid,
-          'kind': kind,
-          'direction': 'outgoing',
-          'status': 'completed',
-        });
-      } catch (_) {}
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_isArabic ? 'جارٍ الاتصال الآمن…' : 'Connecting securely…')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
-        );
-      }
-    }
+    // Mute-calls per contact: don't even start outgoing UI sound state;
+    // (incoming ringing is gated in the router). Just open the call.
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CallScreen(
+          peerUid: _targetUid,
+          title: widget.title,
+          avatar: widget.avatar,
+          video: kind == 'video',
+        ),
+      ),
+    );
   }
 
-  Future<void> _pickImage() async {
+  /// Sends an edited media/file result: uploads to Supabase Storage and
+  /// inserts into public.messages (or stores locally as a fallback).
+  Future<void> _sendMediaResult(PreSendResult result, {required String messageType}) async {
     final me = await _me();
     if (me == null) return;
-    final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
-    if (picked == null) return;
-    final file = File(picked.path);
-    final size = await file.length();
+    final file = File(result.path);
+    var size = 0;
+    try {
+      size = await file.length();
+    } catch (_) {}
 
     final convId = _remoteConvId;
     if (convId != null && !_isGroup) {
@@ -449,15 +460,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
               file: file,
               folder: 'chats/${me.uid}',
-              contentType: 'image/jpeg',
             );
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
-              type: 'image',
-              body: picked.name,
+              type: messageType,
+              body: result.caption.isNotEmpty
+                  ? result.caption
+                  : (result.path.split(Platform.pathSeparator).last),
               mediaUrl: url,
-              fileName: picked.name,
+              fileName: result.path.split(Platform.pathSeparator).last,
               fileSizeBytes: size,
             );
         await _storeRemoteRow(me, sent, countUnread: false);
@@ -473,7 +485,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
     }
 
-    // Fallback (groups / offline): keep the photo locally.
     final now = DateTime.now();
     final db = ref.read(appDatabaseProvider);
     await db.messagesDao.insertMessage(
@@ -483,10 +494,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         conversationId: Value(_targetUid),
         senderUid: Value(me.uid),
         senderName: Value(me.displayName),
-        type: const Value('image'),
-        body: Value(picked.name),
-        localFilePath: Value(picked.path),
-        fileName: Value(picked.name),
+        type: Value(messageType),
+        body: Value(result.caption.isNotEmpty
+            ? result.caption
+            : result.path.split(Platform.pathSeparator).last),
+        localFilePath: Value(result.path),
+        fileName: Value(result.path.split(Platform.pathSeparator).last),
+        fileSizeBytes: Value(size),
         deliveryStatus: const Value('sent'),
         createdAt: Value(now),
       ),
@@ -494,51 +508,149 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _scrollToBottom();
   }
 
-  /// Mic button: tap to start/stop a voice note. The recording is uploaded
-  /// to Supabase Storage and sent as a `voice` message.
-  Future<void> _toggleVoiceRecording() async {
+  Future<void> _pickPhoto(ImageSource source) async {
+    final picked = await ImagePicker().pickImage(source: source);
+    if (picked == null || !mounted) return;
+    final result = await PreSendEditorScreen.show(
+      context,
+      filePath: picked.path,
+      type: 'image',
+      fileName: picked.name,
+    );
+    if (result != null) await _sendMediaResult(result, messageType: 'image');
+  }
+
+  Future<void> _pickDocument() async {
+    final picked = await FilePicker.platform.pickFiles(withData: false);
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+    final file = picked.files.first;
+    if (file.path == null) return;
+    final result = await PreSendEditorScreen.show(
+      context,
+      filePath: file.path!,
+      type: 'file',
+      fileName: file.name,
+    );
+    if (result != null) await _sendMediaResult(result, messageType: 'file');
+  }
+
+  Future<void> _recordVideoNote() async {
+    final picked = await ImagePicker().pickVideo(
+      source: ImageSource.camera,
+      maxDuration: const Duration(seconds: 60),
+    );
+    if (picked == null || !mounted) return;
+    final result = await PreSendEditorScreen.show(
+      context,
+      filePath: picked.path,
+      type: 'video',
+      fileName: picked.name,
+    );
+    if (result != null) await _sendMediaResult(result, messageType: 'video_note');
+  }
+
+  Future<void> _sendLocation() async {
     final me = await _me();
     if (me == null) return;
     try {
-      if (_recording) {
-        final path = await _recorder.stop();
-        final started = _recordStartedAt;
-        setState(() {
-          _recording = false;
-          _recordStartedAt = null;
-        });
-        if (path == null) return;
-        final duration = started == null
-            ? Duration.zero
-            : DateTime.now().difference(started);
-        final convId = _remoteConvId;
-        if (convId != null && !_isGroup) {
-          final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
-                file: File(path),
-                folder: 'voice/${me.uid}',
-                contentType: 'audio/m4a',
-              );
-          final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
-                conversationId: convId,
-                senderId: me.uid,
-                type: 'voice',
-                body: 'Voice message',
-                mediaUrl: url,
-                fileName: 'voice.m4a',
-                durationMs: duration.inMilliseconds,
-              );
-          await _storeRemoteRow(me, sent, countUnread: false);
-          _scrollToBottom();
-        } else if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(_isArabic
-                ? 'المقاطع الصوتية تحتاج اتصالاً بالخدمة'
-                : 'Voice notes need the cloud service connection'),
-          ));
-        }
-        return;
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
       }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        throw const UserFacingException(
+          english: 'Location permission is needed to share your location.',
+          arabic: 'نحتاج إلى إذن الموقع لمشاركة موقعك.',
+        );
+      }
+      final position = await Geolocator.getCurrentPosition();
+      final body = '${position.latitude.toStringAsFixed(6)},${position.longitude.toStringAsFixed(6)}';
 
+      final convId = _remoteConvId;
+      if (convId != null && !_isGroup) {
+        final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
+              conversationId: convId,
+              senderId: me.uid,
+              type: 'location',
+              body: body,
+            );
+        await _storeRemoteRow(me, sent, countUnread: false);
+      } else {
+        final db = ref.read(appDatabaseProvider);
+        await db.messagesDao.insertMessage(
+          MessagesCompanion(
+            id: Value(_uuid.v4()),
+            ownerUid: Value(me.uid),
+            conversationId: Value(_targetUid),
+            senderUid: Value(me.uid),
+            senderName: Value(me.displayName),
+            type: const Value('location'),
+            body: Value(body),
+            deliveryStatus: const Value('sent'),
+            createdAt: Value(DateTime.now()),
+          ),
+        );
+      }
+      _scrollToBottom();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
+        );
+      }
+    }
+  }
+
+  void _showAttachSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_rounded, color: AppTheme.accentBlue),
+              title: Text(_isArabic ? 'صورة من المعرض' : 'Gallery photo'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickPhoto(ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt_rounded, color: AppTheme.accentGreen),
+              title: Text(_isArabic ? 'التقاط صورة' : 'Take a photo'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickPhoto(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.description_rounded, color: Colors.orange),
+              title: Text(_isArabic ? 'مستند / ملف' : 'Document / file'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickDocument();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.place_rounded, color: AppTheme.badgeCoral),
+              title: Text(_isArabic ? 'مشاركة الموقع' : 'Share location'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _sendLocation();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ── Voice recording (hold-to-record, lock, waveform) ───────────────────
+
+  Future<void> _startVoiceRecording() async {
+    if (_recording) return;
+    try {
       if (!await _recorder.hasPermission()) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -554,15 +666,67 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       await _recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
       setState(() {
         _recording = true;
+        _recordLocked = false;
         _recordStartedAt = DateTime.now();
       });
     } catch (e) {
       if (mounted) {
-        setState(() => _recording = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
         );
       }
+    }
+  }
+
+  Future<void> _finishVoiceRecording({required bool send}) async {
+    if (!_recording) return;
+    final me = await _me();
+    final started = _recordStartedAt;
+    setState(() {
+      _recording = false;
+      _recordLocked = false;
+      _recordStartedAt = null;
+    });
+    String? path;
+    try {
+      path = await _recorder.stop();
+    } catch (_) {}
+    if (!send || path == null || me == null) return;
+
+    final duration =
+        started == null ? Duration.zero : DateTime.now().difference(started);
+    final convId = _remoteConvId;
+    if (convId != null && !_isGroup) {
+      try {
+        final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
+              file: File(path),
+              folder: 'voice/${me.uid}',
+              contentType: 'audio/m4a',
+            );
+        final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
+              conversationId: convId,
+              senderId: me.uid,
+              type: 'voice',
+              body: 'Voice message',
+              mediaUrl: url,
+              fileName: 'voice.m4a',
+              durationMs: duration.inMilliseconds,
+            );
+        await _storeRemoteRow(me, sent, countUnread: false);
+        _scrollToBottom();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
+          );
+        }
+      }
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_isArabic
+            ? 'المقاطع الصوتية تحتاج اتصالاً بالخدمة'
+            : 'Voice notes need the cloud service connection'),
+      ));
     }
   }
 
@@ -607,6 +771,100 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ),
         ),
       ),
+    );
+  }
+
+  String? _mediaUrlSync(Message msg) {
+    try {
+      final meta = jsonDecode(msg.metadataJson) as Map<String, dynamic>;
+      final url = meta['mediaUrl'] as String?;
+      if (url != null && url.isNotEmpty) return url;
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _toggleVoicePlayback(Message msg) async {
+    try {
+      if (_playingMessageId == msg.id) {
+        await _audioPlayer.pause();
+        setState(() => _playingMessageId = null);
+        return;
+      }
+      final url = _mediaUrlSync(msg);
+      if (url != null) {
+        await _audioPlayer.play(UrlSource(url));
+      } else if (msg.localFilePath != null) {
+        await _audioPlayer.play(DeviceFileSource(msg.localFilePath!));
+      } else {
+        return;
+      }
+      setState(() => _playingMessageId = msg.id);
+      _audioPlayer.onPlayerComplete.listen((_) {
+        if (mounted) setState(() => _playingMessageId = null);
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
+        );
+      }
+    }
+  }
+
+  Future<void> _openMessageMedia(Message msg) async {
+    Uri? uri;
+    if (msg.type == 'location') {
+      final parts = msg.body.split(',');
+      if (parts.length == 2) {
+        uri = Uri.parse('https://www.openstreetmap.org/?mlat=${parts[0]}&mlon=${parts[1]}#map=15/${parts[0]}/${parts[1]}');
+      }
+    } else {
+      final url = _mediaUrlSync(msg);
+      if (url != null) uri = Uri.parse(url);
+    }
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
+  Widget _locationPreview(Message msg) {
+    final parts = msg.body.split(',');
+    if (parts.length != 2) {
+      return Container(
+        height: 110,
+        color: AppTheme.elevatedCard,
+        child: const Center(child: Icon(Icons.place_rounded, size: 34)),
+      );
+    }
+    final lat = parts[0];
+    final lng = parts[1];
+    final url =
+        'https://staticmap.openstreetmap.de/staticmap.php?center=$lat,$lng&zoom=15&size=420x220&markers=$lat,$lng,red-pushpin';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Image.network(
+          url,
+          height: 130,
+          width: 240,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => Container(
+            height: 110,
+            width: 240,
+            color: AppTheme.elevatedCard,
+            child: const Center(child: Icon(Icons.place_rounded, size: 34)),
+          ),
+        ),
+        Container(
+          width: 240,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          color: Colors.black.withValues(alpha: 0.15),
+          child: Text(
+            _isArabic ? 'الموقع الحالي · اضغط للفتح' : 'Current location · tap to open',
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
     );
   }
 
@@ -740,6 +998,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
       body: Column(
         children: [
+          const OneTimeTip(
+            tipKey: 'tip_voice_note',
+            icon: Icons.mic_rounded,
+            message: 'Hold the mic to record a voice note. Tap it to switch to a circular video note.',
+          ),
+          const OneTimeTip(
+            tipKey: 'tip_schedule_msg',
+            icon: Icons.schedule_send_rounded,
+            message: 'Type a message, then long-press Send to schedule it for the perfect moment.',
+          ),
           Expanded(
             child: Container(
               decoration: BoxDecoration(
@@ -787,7 +1055,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             final replyMsg = msg.replyToId == null
                                 ? null
                                 : messages.where((m) => m.id == msg.replyToId).firstOrNull;
-                            return _bubble(msg, isMe, replyMsg, theme);
+                            return Dismissible(
+                              key: ValueKey('msg-${msg.id}'),
+                              direction: DismissDirection.startToEnd,
+                              confirmDismiss: (_) async {
+                                setState(() => _replyTo = msg);
+                                return false;
+                              },
+                              background: Container(
+                                alignment: Alignment.centerLeft,
+                                padding: const EdgeInsets.only(left: 14),
+                                child: Icon(Icons.reply_rounded, color: AppTheme.accentGreen),
+                              ),
+                              child: _bubble(msg, isMe, replyMsg, theme),
+                            );
                           },
                         );
                       },
@@ -873,16 +1154,80 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               if (msg.type == 'voice')
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.play_circle_fill_rounded, color: fg, size: 30),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${_isArabic ? 'مقطع صوتي' : 'Voice note'} · ${((msg.durationMs ?? 0) / 1000).ceil()}s',
-                        style: TextStyle(color: fg, fontWeight: FontWeight.w600),
+                  child: InkWell(
+                    onTap: () => _toggleVoicePlayback(msg),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _playingMessageId == msg.id
+                              ? Icons.pause_circle_filled_rounded
+                              : Icons.play_circle_fill_rounded,
+                          color: fg,
+                          size: 30,
+                        ),
+                        const SizedBox(width: 8),
+                        _WaveformBars(color: fg),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${((msg.durationMs ?? 0) / 1000).ceil()}s',
+                          style: TextStyle(color: fg, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (msg.type == 'video_note')
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: _VideoNoteBubble(message: msg),
+                ),
+              if (msg.type == 'file')
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: InkWell(
+                    onTap: () => _openMessageMedia(msg),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                    ],
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.insert_drive_file_rounded, size: 28),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(msg.fileName ?? msg.body,
+                                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: fg, fontWeight: FontWeight.w600)),
+                                Text(
+                                  '${(((msg.fileSizeBytes ?? 0) / 1024)).toStringAsFixed(1)} KB',
+                                  style: TextStyle(color: fg.withValues(alpha: 0.7), fontSize: 11.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(Icons.download_rounded, size: 18, color: fg),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              if (msg.type == 'location')
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: InkWell(
+                    onTap: () => _openMessageMedia(msg),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: _locationPreview(msg),
+                    ),
                   ),
                 ),
               Row(
@@ -946,6 +1291,48 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   ],
                 ),
               ),
+            if (_recording)
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.fiber_manual_record_rounded, color: AppTheme.badgeCoral, size: 14),
+                    const SizedBox(width: 8),
+                    _WaveformBars(color: AppTheme.badgeCoral),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _recordLocked
+                            ? (_isArabic ? 'التسجيل مقفل — اضغط إرسال عند الانتهاء' : 'Recording locked — tap Send when done')
+                            : (_isArabic ? 'جارٍ التسجيل… حرّر للإرسال' : 'Recording… release to send'),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: _isArabic ? 'حذف' : 'Discard',
+                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                      onPressed: () => _finishVoiceRecording(send: false),
+                    ),
+                    if (!_recordLocked)
+                      IconButton(
+                        tooltip: _isArabic ? 'قفل التسجيل' : 'Lock recording',
+                        icon: const Icon(Icons.lock_open_rounded, size: 20),
+                        onPressed: () => setState(() => _recordLocked = true),
+                      )
+                    else
+                      IconButton.filled(
+                        tooltip: _isArabic ? 'إرسال' : 'Send',
+                        icon: const Icon(Icons.send_rounded, size: 20),
+                        onPressed: () => _finishVoiceRecording(send: true),
+                      ),
+                  ],
+                ),
+              ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -979,11 +1366,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         ),
                         IconButton(
                           icon: const Icon(Icons.attach_file_rounded),
-                          onPressed: _pickImage,
+                          onPressed: _showAttachSheet,
                         ),
                         IconButton(
                           icon: const Icon(Icons.camera_alt_rounded),
-                          onPressed: _pickImage,
+                          onPressed: () => _pickPhoto(ImageSource.camera),
                         ),
                       ],
                     ),
@@ -992,21 +1379,37 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 const SizedBox(width: 6),
                 GestureDetector(
                   onLongPress: _hasText ? _scheduleMessage : null,
+                  onLongPressStart: _hasText
+                      ? null
+                      : (_) {
+                          if (_videoNoteMode) {
+                            _recordVideoNote();
+                          } else {
+                            _startVoiceRecording();
+                          }
+                        },
+                  onLongPressEnd: _hasText
+                      ? null
+                      : (_) {
+                          if (!_videoNoteMode && !_recordLocked) {
+                            _finishVoiceRecording(send: true);
+                          }
+                        },
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 180),
                     curve: Curves.easeOutBack,
                     width: 48,
                     height: 48,
-                    decoration: const BoxDecoration(
-                      color: AppTheme.accentGreen,
+                    decoration: BoxDecoration(
+                      color: _recording ? AppTheme.badgeCoral : AppTheme.accentGreen,
                       shape: BoxShape.circle,
                     ),
                     child: IconButton(
                       icon: Icon(
-                        _recording
-                            ? Icons.stop_rounded
-                            : _hasText
-                                ? Icons.send_rounded
+                        _hasText
+                            ? Icons.send_rounded
+                            : _videoNoteMode
+                                ? Icons.videocam_rounded
                                 : Icons.mic_rounded,
                         color: Colors.white,
                       ),
@@ -1014,7 +1417,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ? null
                           : _hasText
                               ? _sendMessage
-                              : _toggleVoiceRecording,
+                              : () => setState(() => _videoNoteMode = !_videoNoteMode),
                     ),
                   ),
                 ),
@@ -1051,4 +1454,150 @@ class _DoodlePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DoodlePainter oldDelegate) => oldDelegate.isDark != isDark;
+}
+
+/// Animated pseudo-waveform bars shown while recording / on voice bubbles.
+class _WaveformBars extends StatefulWidget {
+  const _WaveformBars({required this.color});
+  final Color color;
+
+  @override
+  State<_WaveformBars> createState() => _WaveformBarsState();
+}
+
+class _WaveformBarsState extends State<_WaveformBars>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat(reverse: true);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: List.generate(9, (i) {
+            final phase = (_ctrl.value * 6.28) + (i * 0.9);
+            final height = 6 + (10 * (0.5 + 0.5 * (phase % 3.14) / 3.14));
+            return Container(
+              width: 3,
+              height: height,
+              margin: const EdgeInsets.symmetric(horizontal: 1.2),
+              decoration: BoxDecoration(
+                color: widget.color,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            );
+          }),
+        );
+      },
+    );
+  }
+}
+
+/// Circular Telegram-style video note bubble.
+class _VideoNoteBubble extends StatefulWidget {
+  const _VideoNoteBubble({required this.message});
+  final Message message;
+
+  @override
+  State<_VideoNoteBubble> createState() => _VideoNoteBubbleState();
+}
+
+class _VideoNoteBubbleState extends State<_VideoNoteBubble> {
+  VideoPlayerController? _controller;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _init();
+  }
+
+  Future<void> _init() async {
+    try {
+      final msg = widget.message;
+      VideoPlayerController controller;
+      if (msg.localFilePath != null) {
+        controller = VideoPlayerController.file(File(msg.localFilePath!));
+      } else {
+        String? url;
+        try {
+          final meta = jsonDecode(msg.metadataJson) as Map<String, dynamic>;
+          url = meta['mediaUrl'] as String?;
+        } catch (_) {}
+        if (url == null) return;
+        controller = VideoPlayerController.networkUrl(Uri.parse(url));
+      }
+      _controller = controller;
+      await controller.initialize();
+      await controller.setLooping(true);
+      if (mounted) setState(() => _ready = true);
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _controller;
+    return GestureDetector(
+      onTap: () {
+        if (controller == null) return;
+        if (controller.value.isPlaying) {
+          controller.pause();
+        } else {
+          controller.play();
+        }
+        setState(() {});
+      },
+      child: ClipOval(
+        child: SizedBox(
+          width: 168,
+          height: 168,
+          child: controller != null && _ready
+              ? Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    SizedBox.expand(
+                      child: FittedBox(
+                        fit: BoxFit.cover,
+                        child: SizedBox(
+                          width: controller.value.size.width,
+                          height: controller.value.size.height,
+                          child: VideoPlayer(controller),
+                        ),
+                      ),
+                    ),
+                    if (!controller.value.isPlaying)
+                      const Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 44),
+                  ],
+                )
+              : Container(
+                  color: AppTheme.elevatedCard,
+                  child: const Icon(Icons.videocam_rounded, color: Colors.white54, size: 40),
+                ),
+        ),
+      ),
+    );
+  }
 }

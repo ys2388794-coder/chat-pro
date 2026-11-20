@@ -9,13 +9,15 @@ class AppTheme {
   static const Color whatsappBg = Color(0xFF0B141A); // deep slate canvas
   static const Color panelBg = Color(0xFF0F1418); // app bars / composer
   static const Color elevatedCard = Color(0xFF161E24); // cards, bubbles (incoming)
-  static const Color accentGreen = Color(0xFF25D366); // WhatsApp green
+  static const Color accentGreen = Color(0xFF00C2A8); // electric teal
   static const Color accentBlue = Color(0xFF3390EC); // Telegram blue
-  static const Color outgoingBubble = Color(0xFF005C4B); // sender tint
+  static const Color primaryIndigo = Color(0xFF5B4BDB); // deep indigo/violet
+  static const Color badgeCoral = Color(0xFFFF6B5E); // warm coral badges
+  static const Color outgoingBubble = Color(0xFF3D348B); // indigo sender tint
   static const Color tickBlue = Color(0xFF53BDEB); // read receipts
   static const Color streakOrange = Color(0xFFFF6D00);
 
-  static const Color primarySeed = accentBlue;
+  static const Color primarySeed = primaryIndigo;
   static const Color secondaryAccent = accentGreen;
 
   static ThemeData light() => _buildTheme(Brightness.light);
@@ -26,8 +28,8 @@ class AppTheme {
     final scheme = ColorScheme.fromSeed(
       seedColor: primarySeed,
       brightness: brightness,
-      primary: isDark ? accentGreen : const Color(0xFF128C7E),
-      secondary: accentBlue,
+      primary: primaryIndigo,
+      secondary: accentGreen,
       surface: isDark ? whatsappBg : const Color(0xFFF0F2F5),
       surfaceContainerLowest: isDark ? panelBg : const Color(0xFFFFFFFF),
       surfaceContainerLow: isDark ? elevatedCard : const Color(0xFFE9EDEF),

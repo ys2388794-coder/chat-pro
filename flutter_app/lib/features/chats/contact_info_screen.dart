@@ -6,6 +6,8 @@ import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/ringtone_tile.dart';
+import '../social/contact_actions.dart';
 
 /// WhatsApp-style contact / group info: large avatar hero, quick actions,
 /// media strip, starred/manage-storage rows, privacy & safety toggles.
@@ -30,6 +32,7 @@ class ContactInfoScreen extends ConsumerStatefulWidget {
 }
 
 class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
+  bool _muteCalls = false;
   bool _muted = false;
   bool _mediaVisibility = true;
   bool _disappearing = false;
@@ -51,6 +54,10 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     if (me == null) return;
     final settings = db.settingsDao;
     final id = widget.conversationId;
+    final muteCallsRaw = widget.peerUid == null
+        ? null
+        : await settings.getString('mute_calls_${widget.peerUid}');
+    if (mounted) setState(() => _muteCalls = muteCallsRaw == 'true');
     final results = await Future.wait<String?>([
       settings.getString('mute_$id'),
       settings.getString('media_vis_$id'),
@@ -217,54 +224,35 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
                     }
                   },
                 ),
-              if (!_isGroup && widget.peerUid != null) ...[
+              if (!_isGroup && widget.peerUid != null && me != null) ...[
                 const SizedBox(height: 8),
-                ListTile(
-                  leading: Icon(Icons.block_rounded, color: theme.colorScheme.error),
-                  title: Text(_isArabic ? 'حظر' : 'Block',
-                      style: TextStyle(color: theme.colorScheme.error)),
-                  onTap: () async {
-                    final meNow = me;
-                    if (meNow == null) return;
-                    try {
-                      await ref.read(relayRepositoryProvider).setBlockUser(meNow.uid, widget.peerUid!, true);
-                      if (context.mounted) Navigator.of(context).pop();
-                    } catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
-                        );
-                      }
-                    }
+                _sectionTitle(context, _isArabic ? 'المكالمات' : 'Calls'),
+                SwitchListTile(
+                  secondary: const Icon(Icons.phone_disabled_rounded),
+                  title: Text(_isArabic ? 'كتم مكالمات هذا الشخص' : 'Mute calls from this contact'),
+                  value: _muteCalls,
+                  onChanged: (v) async {
+                    final db2 = ref.read(appDatabaseProvider);
+                    await db2.settingsDao.setString('mute_calls_${widget.peerUid}', '$v');
+                    if (mounted) setState(() => _muteCalls = v);
                   },
                 ),
+                RingtoneTile(scope: widget.peerUid!),
+                const SizedBox(height: 8),
+                _sectionTitle(context, _isArabic ? 'إدارة جهة الاتصال' : 'Manage contact'),
                 ListTile(
-                  leading: Icon(Icons.report_outlined, color: theme.colorScheme.error),
-                  title: Text(_isArabic ? 'إبلاغ' : 'Report',
-                      style: TextStyle(color: theme.colorScheme.error)),
-                  onTap: () async {
-                    final meNow = me;
-                    if (meNow == null) return;
-                    try {
-                      await ref.read(relayRepositoryProvider).submitReport(
-                        reporterUid: meNow.uid,
-                        targetType: 'user',
-                        targetId: widget.peerUid!,
-                        reason: 'Reported from contact info',
-                      );
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                          content: Text(_isArabic ? 'تم إرسال البلاغ. شكراً لك.' : 'Report submitted. Thank you.'),
-                        ));
-                      }
-                    } catch (e) {
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
-                        );
-                      }
-                    }
-                  },
+                  leading: const Icon(Icons.manage_accounts_rounded),
+                  title: Text(_isArabic ? 'إزالة / حظر / إبلاغ' : 'Remove, block or report'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => showContactActionsSheet(
+                    context: context,
+                    myUid: me.uid,
+                    peerUid: widget.peerUid!,
+                    displayName: widget.title,
+                    onChanged: () {
+                      if (context.mounted) Navigator.of(context).maybePop();
+                    },
+                  ),
                 ),
               ],
               const SizedBox(height: 24),

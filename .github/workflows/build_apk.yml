@@ -158,9 +158,11 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
         run: |
           set -o pipefail
           if flutter build apk --release --split-per-abi \
+            --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} \
             --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} \
             --dart-define=SUPABASE_URL=${SUPABASE_URL:-} \
             --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} \

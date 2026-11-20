@@ -42,6 +42,12 @@ class WebRtcP2pService {
   MediaStream? _localScreenStream;
   MediaStream? get localScreenStream => _localScreenStream;
 
+  final Map<String, MediaStream> _localCallStreams = {};
+  final Map<String, Map<String, dynamic>> _pendingCallOffers = {};
+  final Map<String, bool> _pendingCallVideo = {};
+
+  MediaStream? localCallStream(String peerUid) => _localCallStreams[peerUid];
+
   void startSignaling(String myUid) {
     stopSignaling();
     unawaited(_startSignaling(myUid));
@@ -124,6 +130,15 @@ class WebRtcP2pService {
   ) async {
     switch (kind) {
       case 'offer':
+        if (payload['call'] == true) {
+          // Real voice/video call: ring first; the CallScreen answers.
+          _pendingCallOffers[fromUid] = payload;
+          _pendingCallVideo[fromUid] = payload['video'] == true;
+          _p2pEventController.add(
+            P2pIncomingCallEvent(peerUid: fromUid, video: payload['video'] == true),
+          );
+          return;
+        }
         final pc = await _ensurePeerConnection(myUid, fromUid);
         await pc.setRemoteDescription(
           RTCSessionDescription(payload['sdp'] as String, payload['type'] as String),
@@ -368,6 +383,112 @@ class WebRtcP2pService {
     }
   }
 
+  /// Starts an outgoing voice/video call: captures local media, adds the
+  /// tracks to the peer connection and sends a 'call' offer over
+  /// `call_signals`. The remote stream arrives as [P2pScreenStreamEvent].
+  Future<MediaStream> startMediaCall(
+    String myUid,
+    String peerUid, {
+    required bool video,
+  }) async {
+    final pc = await _ensurePeerConnection(myUid, peerUid);
+    final stream = await navigator.mediaDevices.getUserMedia({
+      'audio': true,
+      'video': video
+          ? {
+              'facingMode': 'user',
+              'width': {'ideal': 640},
+              'height': {'ideal': 480},
+            }
+          : false,
+    });
+    _localCallStreams[peerUid] = stream;
+    for (final track in stream.getTracks()) {
+      await pc.addTrack(track, stream);
+    }
+    final offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await _sendSignal(myUid, peerUid, 'offer', {
+      'sdp': offer.sdp,
+      'type': offer.type,
+      'call': true,
+      'video': video,
+    });
+    return stream;
+  }
+
+  /// Answers a pending incoming call offer (see [P2pIncomingCallEvent]).
+  Future<MediaStream> answerMediaCall(
+    String myUid,
+    String peerUid, {
+    required bool video,
+  }) async {
+    final payload = _pendingCallOffers.remove(peerUid);
+    if (payload == null) throw StateError('No pending call offer from $peerUid');
+    final pc = await _ensurePeerConnection(myUid, peerUid);
+    await pc.setRemoteDescription(
+      RTCSessionDescription(payload['sdp'] as String, payload['type'] as String),
+    );
+    final stream = await navigator.mediaDevices.getUserMedia({
+      'audio': true,
+      'video': video
+          ? {
+              'facingMode': 'user',
+              'width': {'ideal': 640},
+              'height': {'ideal': 480},
+            }
+          : false,
+    });
+    _localCallStreams[peerUid] = stream;
+    for (final track in stream.getTracks()) {
+      await pc.addTrack(track, stream);
+    }
+    final answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await _sendSignal(myUid, peerUid, 'answer', {
+      'sdp': answer.sdp,
+      'type': answer.type,
+    });
+    return stream;
+  }
+
+  bool hasPendingCall(String peerUid) => _pendingCallOffers.containsKey(peerUid);
+  bool pendingCallVideo(String peerUid) => _pendingCallVideo[peerUid] ?? false;
+
+  /// Mute/unmute the local microphone for an active call.
+  void setMicrophoneEnabled(String peerUid, bool enabled) {
+    final stream = _localCallStreams[peerUid];
+    if (stream == null) return;
+    for (final track in stream.getAudioTracks()) {
+      track.enabled = enabled;
+    }
+  }
+
+  /// Switches between front/back cameras during a video call.
+  Future<void> switchCamera(String peerUid) async {
+    final stream = _localCallStreams[peerUid];
+    if (stream == null) return;
+    for (final track in stream.getVideoTracks()) {
+      await Helper.switchCamera(track);
+    }
+  }
+
+  /// Ends a media call: stops local tracks, signals 'bye', closes the peer.
+  Future<void> endMediaCall(String myUid, String peerUid) async {
+    final stream = _localCallStreams.remove(peerUid);
+    if (stream != null) {
+      for (final track in stream.getTracks()) {
+        await track.stop();
+      }
+      await stream.dispose();
+    }
+    _pendingCallOffers.remove(peerUid);
+    try {
+      await _sendSignal(myUid, peerUid, 'bye', {});
+    } catch (_) {}
+    await closePeer(peerUid);
+  }
+
   Future<MediaStream> startScreenShare(String myUid, String peerUid) async {
     final pc = await _ensurePeerConnection(myUid, peerUid);
     final stream = await navigator.mediaDevices.getDisplayMedia({
@@ -398,7 +519,18 @@ class WebRtcP2pService {
       await _localScreenStream!.dispose();
       _localScreenStream = null;
     }
-    await _sendSignal(myUid, peerUid, 'bye', {});
+    // Renegotiate without the screen tracks (the call itself continues).
+    final pc = _peers[peerUid];
+    if (pc != null) {
+      final offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await _sendSignal(myUid, peerUid, 'offer', {
+        'sdp': offer.sdp,
+        'type': offer.type,
+        'call': true,
+        'video': true,
+      });
+    }
   }
 
   Future<void> closePeer(String peerUid) async {
@@ -496,6 +628,11 @@ class P2pFileReceivedEvent extends P2pEvent {
 class P2pScreenStreamEvent extends P2pEvent {
   const P2pScreenStreamEvent({required super.peerUid, required this.stream});
   final MediaStream stream;
+}
+
+class P2pIncomingCallEvent extends P2pEvent {
+  const P2pIncomingCallEvent({required super.peerUid, required this.video});
+  final bool video;
 }
 
 final webRtcP2pServiceProvider = Provider<WebRtcP2pService>((ref) {
