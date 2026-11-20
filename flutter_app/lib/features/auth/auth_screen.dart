@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:app_links/app_links.dart';
 import 'package:onesignal_flutter/onesignal_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -52,10 +53,49 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
 
   bool _googlePending = false;
 
+  StreamSubscription<Uri>? _deepLinkSub;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _deepLinkSub = AppLinks().uriLinkStream.listen(
+      (uri) => unawaited(_handleDeepLink(uri)),
+      onError: (_) {},
+    );
+    unawaited(() async {
+      try {
+        final initial = await AppLinks().getInitialLink();
+        if (initial != null) await _handleDeepLink(initial);
+      } catch (_) {}
+    }());
+  }
+
+  /// Handles the `chatpro://oauth-callback` return from Google sign-in:
+  /// completes the Clerk sign-in and syncs the user to Supabase
+  /// `public.profiles` (via [_completeSignIn]).
+  Future<void> _handleDeepLink(Uri uri) async {
+    if (uri.scheme != 'chatpro' || uri.host != 'oauth-callback') return;
+    if (_busy) return;
+    _googlePending = false;
+    setState(() => _busy = true);
+    try {
+      final clerk = ref.read(clerkAuthServiceProvider);
+      final user = await clerk.completeGoogleOAuthFromUri(uri);
+      if (user != null) {
+        await _completeSignIn(user);
+        return;
+      }
+      if (mounted) {
+        setState(() => _notice = _isArabic
+            ? 'أكمل تسجيل الدخول عبر جوجل في المتصفح، ثم عُد هنا وسجّل بنفس الحساب.'
+            : 'Finish Google sign-in in the browser, then return here and sign in with the same account.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = _friendly(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -90,6 +130,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
 
   @override
   void dispose() {
+    unawaited(_deepLinkSub?.cancel() ?? Future<void>.value());
     WidgetsBinding.instance.removeObserver(this);
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
@@ -314,10 +355,23 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
           throw const BackendUnavailableException();
         }
       } else {
-        user = await clerk.signIn(
-          identifier: _emailCtrl.text.trim(),
-          password: _passwordCtrl.text,
-        );
+        try {
+          user = await clerk.signIn(
+            identifier: _emailCtrl.text.trim(),
+            password: _passwordCtrl.text,
+          );
+        } on VerificationNeededException catch (v) {
+          // Clerk asked for an email code (needs_first_factor).
+          if (!mounted) return;
+          final code = await _promptVerificationCode();
+          if (code == null || code.isEmpty) {
+            throw UserFacingException(
+              english: 'Email verification was cancelled. You can request a new code by trying again.',
+              arabic: 'تم إلغاء التحقق من البريد. يمكنك طلب رمز جديد بالمحاولة مرة أخرى.',
+            );
+          }
+          user = await clerk.verifySignInCode(signInId: v.flowId, code: code);
+        }
       }
 
       await _completeSignIn(user);
@@ -346,7 +400,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       final clerk = ref.read(clerkAuthServiceProvider);
       // Prefer the direct Google consent flow (Clerk OAuth strategy);
       // fall back to Clerk's hosted sign-in page when unavailable.
-      Uri target = clerk.hostedSignInUri;
+      Uri target = clerk.accountPortalSignInUri;
       try {
         target = await clerk.startGoogleOAuth() ?? target;
       } catch (_) {}

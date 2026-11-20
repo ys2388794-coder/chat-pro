@@ -31,10 +31,16 @@ Future<void> main() async {
   }
 
   const app = ChatProBootstrap();
-  if (AppConfig.isSentryConfigured) {
+  // Crash/error reporting: only initialized with a real DSN so local
+  // runs and tests (placeholder/empty) never touch the network.
+  const sentryDsn = String.fromEnvironment(
+    'SENTRY_DSN',
+    defaultValue: 'YOUR_SENTRY_DSN_HERE',
+  );
+  if (sentryDsn.isNotEmpty && sentryDsn != 'YOUR_SENTRY_DSN_HERE') {
     await SentryFlutter.init(
       (options) {
-        options.dsn = AppConfig.sentryDsn;
+        options.dsn = sentryDsn;
         options.tracesSampleRate = 0.2;
         options.attachScreenshot = false;
       },

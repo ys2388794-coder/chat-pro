@@ -81,22 +81,66 @@ class ClerkAuthService {
   /// Clerk hosted sign-in page (fallback for Google OAuth via Clerk).
   Uri get hostedSignInUri => Uri.parse('$_base/sign-in');
 
+  /// The exact working Account Portal sign-in URL. The Frontend API host
+  /// (`<name>.clerk.accounts.dev`) serves only the API and 404s in a
+  /// browser; the Account Portal lives at `<name>.accounts.dev`. After
+  /// sign-in the portal redirects back into the app via
+  /// `chatpro://oauth-callback`.
+  Uri get accountPortalSignInUri {
+    final host = Uri.parse(_base).host.replaceFirst('.clerk.accounts.dev', '.accounts.dev');
+    return Uri.parse(
+      'https://$host/sign-in?redirect_url=chatpro://oauth-callback',
+    );
+  }
+
   String? _pendingGoogleSignInId;
 
   /// Starts a Google OAuth sign-in through Clerk's Frontend API and
-  /// returns the Google consent URL to open in the browser. The sign-in
-  /// is bound to this app's Clerk client (persisted cookie), so
+  /// returns the Google consent URL to open in the browser. Clerk
+  /// redirects back to `chatpro://oauth-callback` with a
+  /// `rotating_token_nonce`; the sign-in is also bound to this app's
+  /// Clerk client (persisted `__client` cookie) so
   /// [tryCompleteGoogleSignIn] can finish it when the user returns.
   Future<Uri?> startGoogleOAuth() async {
     final data = await _post('/client/sign_ins', {
       'strategy': 'oauth_google',
-      'redirect_url': '$_base/v1/oauth_callback',
-      'action_complete_redirect_url': '$_base/sign-in',
+      'redirect_url': 'chatpro://oauth-callback',
+      'action_complete_redirect_url': 'chatpro://oauth-callback',
     });
     final signIn = _responseObject(data);
     _pendingGoogleSignInId = signIn['id'] as String?;
     final url = _findString(data, 'external_verification_redirect_url');
     return url == null ? null : Uri.parse(url);
+  }
+
+  /// Completes Google sign-in from the `chatpro://oauth-callback` deep
+  /// link. When the link carries a `rotating_token_nonce`, exchanges it
+  /// via `attempt_external_verification`; otherwise falls back to
+  /// polling the pending sign-in. Returns null when not complete yet.
+  Future<ClerkUser?> completeGoogleOAuthFromUri(Uri uri) async {
+    final nonce = uri.queryParameters['rotating_token_nonce'];
+    final signInId = _pendingGoogleSignInId;
+    if (nonce != null && nonce.isNotEmpty && signInId != null) {
+      try {
+        final data = await _post(
+          '/client/sign_ins/$signInId/attempt_external_verification',
+          {
+            'strategy': 'oauth_google',
+            'rotating_token_nonce': nonce,
+          },
+        );
+        final signIn = _responseObject(data);
+        if (signIn['status'] == 'complete' ||
+            _findString(data, 'created_session_id') != null) {
+          _pendingGoogleSignInId = null;
+          return _completeFromResponse(data);
+        }
+      } catch (e, st) {
+        unawaited(Sentry.captureException(e, stackTrace: st));
+        // Fall through to the polling path.
+      }
+    }
+    return tryCompleteGoogleSignIn();
   }
 
   /// Completes a pending Google OAuth sign-in once the browser flow has
@@ -124,6 +168,39 @@ class ClerkAuthService {
       'identifier': identifier.trim(),
       'password': password,
     });
+    final signIn = _responseObject(data);
+    final status = signIn['status'] as String? ?? '';
+    if (status == 'needs_first_factor') {
+      // Clerk wants an email code before completing (e.g. passwordless
+      // or step-up verification): prepare it and let the UI collect it.
+      final signInId = signIn['id'] as String?;
+      if (signInId == null) {
+        throw const BackendUnavailableException(
+            'Clerk sign-in needs verification but returned no sign-in id.');
+      }
+      final factors = signIn['supported_first_factors'] as List<dynamic>? ?? [];
+      final hasEmailCode = factors.any(
+        (f) => f is Map<String, dynamic> && f['strategy'] == 'email_code',
+      );
+      if (hasEmailCode) {
+        await _post('/client/sign_ins/$signInId/prepare_first_factor', {
+          'strategy': 'email_code',
+        });
+      }
+      throw VerificationNeededException(signInId);
+    }
+    return _completeFromResponse(data);
+  }
+
+  /// Completes a sign-in paused by [VerificationNeededException].
+  Future<ClerkUser> verifySignInCode({
+    required String signInId,
+    required String code,
+  }) async {
+    final data = await _post('/client/sign_ins/$signInId/attempt_first_factor', {
+      'strategy': 'email_code',
+      'code': code.trim(),
+    });
     return _completeFromResponse(data);
   }
 
@@ -134,13 +211,27 @@ class ClerkAuthService {
     required String displayName,
   }) async {
     final parts = displayName.trim().split(RegExp(r'\s+'));
-    final data = await _post('/client/sign_ups', {
-      'email_address': email.trim(),
-      'password': password,
-      'username': username.trim(),
-      if (parts.isNotEmpty) 'first_name': parts.first,
-      if (parts.length > 1) 'last_name': parts.skip(1).join(' '),
-    });
+    Map<String, dynamic> data;
+    try {
+      data = await _post('/client/sign_ups', {
+        'email_address': email.trim(),
+        'password': password,
+        'username': username.trim(),
+        if (parts.isNotEmpty) 'first_name': parts.first,
+        if (parts.length > 1) 'last_name': parts.skip(1).join(' '),
+      });
+    } on AuthFailure catch (e) {
+      // Some Clerk instances have the optional `username` field disabled;
+      // Clerk then rejects the whole sign-up. Retry without it.
+      final text = '${e.code} ${e.detail} ${e.clerkMessage ?? ''}'.toLowerCase();
+      if (!text.contains('username')) rethrow;
+      data = await _post('/client/sign_ups', {
+        'email_address': email.trim(),
+        'password': password,
+        if (parts.isNotEmpty) 'first_name': parts.first,
+        if (parts.length > 1) 'last_name': parts.skip(1).join(' '),
+      });
+    }
     final signUp = _responseObject(data);
     final status = signUp['status'] as String? ?? '';
     if (status == 'complete') {
@@ -293,17 +384,25 @@ class ClerkAuthService {
           if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
         },
       ).timeout(const Duration(seconds: 20));
-    } catch (_) {
-      throw const BackendUnavailableException();
+    } catch (e, st) {
+      unawaited(Sentry.captureException(e, stackTrace: st));
+      throw BackendUnavailableException('Clerk network error: $e');
     }
     final setCookie = response.headers['set-cookie'];
     if (setCookie != null && setCookie.isNotEmpty) {
-      await _storage.write(key: _cookieKey, value: setCookie.split(';').first);
+      // Preserve Clerk's `__client` token across requests; it identifies
+      // this app's Clerk client for multi-step sign-in/sign-up flows.
+      final match = RegExp(r'__client=[^;,]+').firstMatch(setCookie);
+      await _storage.write(
+        key: _cookieKey,
+        value: match?.group(0) ?? setCookie.split(';').first,
+      );
     }
     try {
       return jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
-      throw const BackendUnavailableException();
+    } catch (e) {
+      throw BackendUnavailableException(
+          'Clerk returned a non-JSON response (HTTP ${response.statusCode}): $e');
     }
   }
 
@@ -324,22 +423,31 @@ class ClerkAuthService {
             body: fields,
           )
           .timeout(const Duration(seconds: 20));
-    } on TimeoutException {
-      throw const BackendUnavailableException();
-    } catch (_) {
-      throw const BackendUnavailableException();
+    } on TimeoutException catch (e, st) {
+      unawaited(Sentry.captureException(e, stackTrace: st));
+      throw BackendUnavailableException('Clerk request timed out: $e');
+    } catch (e, st) {
+      unawaited(Sentry.captureException(e, stackTrace: st));
+      throw BackendUnavailableException('Clerk network error: $e');
     }
 
     final setCookie = response.headers['set-cookie'];
     if (setCookie != null && setCookie.isNotEmpty) {
-      await _storage.write(key: _cookieKey, value: setCookie.split(';').first);
+      // Preserve Clerk's `__client` token across requests; it identifies
+      // this app's Clerk client for multi-step sign-in/sign-up flows.
+      final match = RegExp(r'__client=[^;,]+').firstMatch(setCookie);
+      await _storage.write(
+        key: _cookieKey,
+        value: match?.group(0) ?? setCookie.split(';').first,
+      );
     }
 
     Map<String, dynamic> data;
     try {
       data = jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
-      throw const BackendUnavailableException();
+    } catch (e) {
+      throw BackendUnavailableException(
+          'Clerk returned a non-JSON response (HTTP ${response.statusCode}): $e');
     }
 
     if (response.statusCode >= 400) {
@@ -348,9 +456,28 @@ class ClerkAuthService {
         final first = errors.first as Map<String, dynamic>;
         final code = first['code'] as String? ?? 'unknown_error';
         final message = first['message'] as String? ?? '';
-        throw AuthFailure(code, message);
+        final longMessage = first['long_message'] as String? ?? message;
+        final failure = AuthFailure(code, message, longMessage, response.statusCode);
+        unawaited(Sentry.captureException(
+          failure,
+          withScope: (scope) {
+            scope.setTag('step', 'clerk_api');
+            scope.setTag('clerk_path', path);
+            scope.setTag('clerk_code', code);
+          },
+        ));
+        throw failure;
       }
-      throw const BackendUnavailableException();
+      final failure = BackendUnavailableException(
+          'Clerk request failed with HTTP ${response.statusCode} for $path');
+      unawaited(Sentry.captureException(
+        failure,
+        withScope: (scope) {
+          scope.setTag('step', 'clerk_api');
+          scope.setTag('clerk_path', path);
+        },
+      ));
+      throw failure;
     }
     return data;
   }

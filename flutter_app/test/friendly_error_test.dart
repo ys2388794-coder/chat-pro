@@ -5,21 +5,36 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('friendlyErrorMessage', () {
-    test('maps backend-unavailable to the cloud message, never raw', () {
-      final en = friendlyErrorMessage(
+    test('backend-unavailable shows its exact reason, never a catch-all', () {
+      final withReason = friendlyErrorMessage(
+        const BackendUnavailableException('Clerk network error: SocketException: failed host lookup'),
+        isArabic: false,
+      );
+      expect(withReason, contains('SocketException'));
+      expect(withReason, isNot(contains('Cloud service is currently unavailable')));
+
+      final bare = friendlyErrorMessage(
         const BackendUnavailableException(),
         isArabic: false,
       );
-      final ar = friendlyErrorMessage(
-        const BackendUnavailableException(),
-        isArabic: true,
-      );
-      expect(en, contains('unavailable'));
-      expect(en, isNot(contains('Exception')));
-      expect(ar, contains('تعذّر الاتصال'));
+      expect(bare, contains('not configured'));
+      expect(bare, isNot(contains('Cloud service is currently unavailable')));
     });
 
-    test('maps Clerk wrong-password code to everyday language', () {
+    test('exact Clerk API error is shown verbatim with HTTP status', () {
+      final msg = friendlyErrorMessage(
+        const AuthFailure(
+          'form_password_incorrect',
+          'Password is incorrect.',
+          'Your password was incorrect. Please try again.',
+          422,
+        ),
+        isArabic: false,
+      );
+      expect(msg, 'Your password was incorrect. Please try again. (HTTP 422)');
+    });
+
+    test('maps Clerk wrong-password code when no API message is attached', () {
       final msg = friendlyErrorMessage(
         const AuthFailure('form_password_incorrect'),
         isArabic: false,
@@ -36,14 +51,14 @@ void main() {
       expect(msg, contains('مسجل بالفعل'));
     });
 
-    test('maps timeouts and network errors without leaking internals', () {
+    test('unknown errors surface the exact exception text', () {
       expect(
         friendlyErrorMessage(TimeoutException('slow'), isArabic: false),
-        contains('unavailable'),
+        contains('TimeoutException'),
       );
       final generic = friendlyErrorMessage(StateError('weird internals'), isArabic: false);
-      expect(generic, contains('Something went wrong'));
-      expect(generic, isNot(contains('Bad state')));
+      expect(generic, contains('weird internals'));
+      expect(generic, isNot(contains('Something went wrong')));
     });
 
     test('UserFacingException passes through per-locale', () {

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/user_friendly_error.dart';
@@ -17,6 +18,28 @@ class SupabaseService {
   Future<void>? _initializing;
 
   bool get isReady => _initialized && AppConfig.isSupabaseConfigured;
+
+  /// Reports a backend failure to Sentry with searchable context tags.
+  /// A no-op when Sentry is not initialized (tests / unconfigured DSN).
+  static void reportFailure(
+    Object error,
+    StackTrace stackTrace, {
+    required String step,
+    String? userId,
+    String? conversationId,
+  }) {
+    unawaited(Sentry.captureException(
+      error,
+      stackTrace: stackTrace,
+      withScope: (scope) {
+        scope.setTag('step', step);
+        if (userId != null) scope.setTag('user_id', userId);
+        if (conversationId != null) {
+          scope.setTag('conversation_id', conversationId);
+        }
+      },
+    ));
+  }
 
   SupabaseClient get client {
     if (!_initialized) throw const BackendUnavailableException();
@@ -43,9 +66,10 @@ class SupabaseService {
     _initializing = future;
     try {
       await future;
-    } catch (error) {
+    } catch (error, stackTrace) {
       debugPrint('Supabase initialization failed: $error');
-      throw const BackendUnavailableException();
+      reportFailure(error, stackTrace, step: 'supabaseInitialize');
+      throw BackendUnavailableException('Supabase initialization failed: $error');
     } finally {
       _initializing = null;
     }
@@ -94,8 +118,9 @@ class SupabaseService {
     }
     try {
       await client.functions.invoke('send-push', body: payload);
-    } catch (_) {
+    } catch (e, st) {
       // Push is best-effort; message delivery never depends on it.
+      reportFailure(e, st, step: 'notifyPeerPush', userId: senderId, conversationId: conversationId);
     }
   }
 
