@@ -17,6 +17,7 @@ import '../ai/gemini_chat_screen.dart';
 import '../social/notes_widget.dart';
 import '../social/stories_screen.dart';
 import 'chat_screen.dart';
+import 'find_friends_screen.dart';
 
 class ChatListScreen extends ConsumerStatefulWidget {
   const ChatListScreen({super.key});

@@ -201,7 +201,7 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
                                 const SizedBox(width: 8),
                                 Column(
                                   children: [
-                                    _statusButton(status),
+                                    _statusButton(status, u),
                                     const SizedBox(height: 6),
                                     OutlinedButton(
                                       style: OutlinedButton.styleFrom(
