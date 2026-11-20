@@ -10,7 +10,9 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
+import '../../core/router/app_router.dart';
 import '../settings/settings_screen.dart';
+import '../social/friend_service.dart';
 import '../ai/gemini_chat_screen.dart';
 import '../social/notes_widget.dart';
 import '../social/stories_screen.dart';
@@ -299,6 +301,13 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
             ),
             actions: [
               IconButton(
+                tooltip: 'Communities & Groups',
+                icon: const Icon(Icons.diversity_3_outlined),
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => const CommunitiesHubScreen()),
+                ),
+              ),
+              IconButton(
                 tooltip: 'Camera',
                 icon: const Icon(Icons.camera_alt_outlined),
                 onPressed: () => Navigator.of(context).push(
@@ -329,6 +338,14 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                 ),
               ),
             ],
+          ),
+          floatingActionButton: FloatingActionButton(
+            backgroundColor: AppTheme.accentGreen,
+            tooltip: 'New Chat / Find Friends',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
+            ),
+            child: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white),
           ),
           body: Column(
             children: [
@@ -449,6 +466,30 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                                     style: TextStyle(fontSize: 12, color: theme.colorScheme.primary),
                                   ),
                                 ],
+                              ),
+                              IconButton(
+                                tooltip: 'Add Friend',
+                                icon: Icon(Icons.person_add_alt_1_rounded,
+                                    size: 20, color: AppTheme.accentBlue),
+                                onPressed: () async {
+                                  try {
+                                    await ref.read(friendServiceProvider).sendRequest(
+                                          myUid: me.uid,
+                                          peerProfile: u,
+                                        );
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Friend request sent to @${u['username']}')),
+                                      );
+                                    }
+                                  } catch (_) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Could not send the request. Check your connection.')),
+                                      );
+                                    }
+                                  }
+                                },
                               ),
                             ],
                           ),

@@ -81,20 +81,23 @@ class RelayRepository {
     return (rows as List).isEmpty;
   }
 
-  /// Prefix search on usernames, limited to 10 profiles.
+  /// Directory search across username, display name and email (ILIKE,
+  /// contains match), excluding the current user. Powers both the Chats
+  /// search bar and the Find Friends screen.
   Future<List<Map<String, dynamic>>> searchUsersByHandle(
     String query,
     String myUid,
   ) async {
     await _supabase.ensureInitialized();
-    final clean = query.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
+    final clean = query.trim().replaceAll(RegExp(r'^@'), '');
     if (clean.isEmpty) return [];
 
+    final escaped = clean.replaceAll('%', '').replaceAll('_', '');
     final rows = await _client
         .from('profiles')
-        .select('id, username, display_name, avatar_url, identity_key, bio')
-        .ilike('username', '$clean%')
-        .limit(10);
+        .select('id, username, display_name, avatar_url, identity_key, bio, email')
+        .or('username.ilike.%$escaped%,display_name.ilike.%$escaped%,email.ilike.%$escaped%')
+        .limit(15);
     await _recordOp('read', (rows as List).length);
 
     final results = <Map<String, dynamic>>[];
@@ -111,6 +114,33 @@ class RelayRepository {
         'bio': data['bio'] ?? '',
       });
       unawaited(_cacheProfile(myUid, results.last));
+    }
+    return results;
+  }
+
+  /// Lists recent public profiles (Find Friends default view).
+  Future<List<Map<String, dynamic>>> listDiscoverableUsers(String myUid, {int limit = 30}) async {
+    await _supabase.ensureInitialized();
+    final rows = await _client
+        .from('profiles')
+        .select('id, username, display_name, avatar_url, identity_key, bio')
+        .order('last_seen', ascending: false)
+        .limit(limit + 1);
+    final results = <Map<String, dynamic>>[];
+    for (final row in rows as List<dynamic>) {
+      final data = Map<String, dynamic>.from(row as Map);
+      final uid = data['id'] as String?;
+      if (uid == null || uid == myUid) continue;
+      results.add({
+        'uid': uid,
+        'username': data['username'] ?? 'user',
+        'displayName': data['display_name'] ?? 'User',
+        'avatar': data['avatar_url'] ?? '🦊',
+        'identityKey': data['identity_key'] ?? '',
+        'bio': data['bio'] ?? '',
+      });
+      unawaited(_cacheProfile(myUid, results.last));
+      if (results.length >= limit) break;
     }
     return results;
   }

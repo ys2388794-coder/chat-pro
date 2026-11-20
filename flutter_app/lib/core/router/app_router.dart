@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -110,6 +111,35 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
               ref.read(relayRepositoryProvider).startInboxListener(active.uid);
               ref.read(webRtcP2pServiceProvider).startSignaling(active.uid);
               unawaited(ref.read(supabaseServiceProvider).touchPresence(active.uid));
+              // Auto-sync the profile on startup when authenticated so the
+              // user stays discoverable (unique username + last_seen).
+              unawaited(() async {
+                try {
+                  final supabase = ref.read(supabaseServiceProvider);
+                  final synced = await supabase.syncClerkProfile(
+                    userId: active.uid,
+                    username: active.username,
+                    displayName: active.displayName,
+                    email: active.email,
+                    avatarUrl: active.avatar,
+                    identityKey: active.publicKey,
+                  );
+                  if (synced != active.username) {
+                    await ref.read(appDatabaseProvider).accountsDao.upsertAndActivate(
+                          LocalAccountsCompanion(
+                            uid: Value(active.uid),
+                            email: Value(active.email),
+                            username: Value(synced),
+                            displayName: Value(active.displayName),
+                            avatar: Value(active.avatar),
+                            publicKey: Value(active.publicKey),
+                          ),
+                        );
+                  }
+                } catch (_) {
+                  // Profile sync retries on next sign-in / foreground.
+                }
+              }());
               // Keep presence fresh while the app is in the foreground.
               Timer.periodic(const Duration(seconds: 60), (_) async {
                 await ref.read(supabaseServiceProvider).touchPresence(active.uid);
@@ -217,11 +247,12 @@ class _AppLockScreenState extends ConsumerState<_AppLockScreen> {
   }
 }
 
-/// Floating-capsule navigation shell (Chat Pro design system):
-///  0: Chats (with total unread badge) + notes/stories tray
-///  1: Communities & Updates (Communities, Groups, Stories, Instants)
+/// Floating-capsule navigation shell (Telegram-style pill bar):
+///  0: Chats (with total unread badge) + stories/notes tray
+///  1: Instants (first-class feed tab, Instagram-style)
 ///  2: Calls
-///  3: Profile & Settings (avatar destination)
+///  3: Profile (avatar destination)
+/// Communities/Groups/Stories live on inside Chats via the hub button.
 /// The single Gemini assistant lives pinned inside the Chats tab.
 class MainNavigationShell extends ConsumerStatefulWidget {
   const MainNavigationShell({super.key});
@@ -250,7 +281,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
             index: _tabIndex,
             children: const [
               ChatListScreen(),
-              _CommunitiesHubTab(),
+              InstantsFeedScreen(),
               CallsScreen(),
               ProfileScreen(),
             ],
@@ -301,9 +332,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                     _capsuleItem(
                       context,
                       index: 1,
-                      icon: Icons.diversity_3_outlined,
-                      selectedIcon: Icons.diversity_3_rounded,
-                      label: 'Communities',
+                      icon: Icons.play_circle_outline_rounded,
+                      selectedIcon: Icons.play_circle_rounded,
+                      label: 'Instants',
                     ),
                     _capsuleItem(
                       context,
@@ -419,14 +450,15 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   }
 }
 
-/// Communities & Updates hub: Communities, Groups, 24h Stories, Instants.
-class _CommunitiesHubTab extends StatelessWidget {
-  const _CommunitiesHubTab();
+/// Communities & Updates hub page (pushed from the Chats app bar):
+/// Communities, Groups, 24h Stories.
+class CommunitiesHubScreen extends StatelessWidget {
+  const CommunitiesHubScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 4,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Communities & Updates'),
@@ -436,7 +468,6 @@ class _CommunitiesHubTab extends StatelessWidget {
               Tab(text: 'Communities'),
               Tab(text: 'Groups'),
               Tab(text: 'Stories'),
-              Tab(text: 'Instants'),
             ],
           ),
         ),
@@ -445,7 +476,6 @@ class _CommunitiesHubTab extends StatelessWidget {
             CommunitiesScreen(),
             GroupsScreen(),
             StoriesScreen(),
-            InstantsFeedScreen(),
           ],
         ),
       ),

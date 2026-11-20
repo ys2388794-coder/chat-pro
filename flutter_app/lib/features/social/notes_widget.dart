@@ -261,24 +261,44 @@ class NoteThoughtBubble extends StatelessWidget {
                 alignment: Alignment.bottomCenter,
                 clipBehavior: Clip.none,
                 children: [
-                  // Circular Avatar
+                  // Circular Avatar with Instagram-style gradient ring when
+                  // the contact has an active (unexpired) note/story.
                   Container(
-                    width: avatarRadius * 2,
-                    height: avatarRadius * 2,
+                    padding: EdgeInsets.all(hasContent ? 2.6 : 0),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: theme.colorScheme.surfaceContainerHigh,
-                      border: Border.all(
-                        color: hasContent && note!.audience == 'close'
-                            ? AppTheme.secondaryAccent
-                            : borderColor,
-                        width: hasContent && note!.audience == 'close' ? 2.5 : 1.5,
-                      ),
+                      gradient: hasContent
+                          ? const LinearGradient(
+                              colors: [
+                                Color(0xFFFEDA75),
+                                Color(0xFFFA7E1E),
+                                Color(0xFFD62976),
+                                Color(0xFF962FBF),
+                                Color(0xFF4F5BD5),
+                              ],
+                              begin: Alignment.bottomLeft,
+                              end: Alignment.topRight,
+                            )
+                          : null,
                     ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      avatar,
-                      style: TextStyle(fontSize: avatarRadius * 0.95),
+                    child: Container(
+                      width: avatarRadius * 2,
+                      height: avatarRadius * 2,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: theme.colorScheme.surfaceContainerHigh,
+                        border: Border.all(
+                          color: hasContent && note!.audience == 'close'
+                              ? AppTheme.secondaryAccent
+                              : borderColor,
+                          width: hasContent && note!.audience == 'close' ? 2.5 : 1.5,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        avatar,
+                        style: TextStyle(fontSize: avatarRadius * 0.95),
+                      ),
                     ),
                   ),
 
