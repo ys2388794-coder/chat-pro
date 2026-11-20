@@ -65,7 +65,7 @@ class _RingtoneTileState extends State<RingtoneTile> {
     var value = choice;
     if (choice == '__file__') {
       final result = await FilePicker.pickFiles(type: FileType.audio);
-      final path = result?.files.single.path;
+      final path = result.isEmpty ? null : result.single.path;
       if (path == null) return;
       value = path;
     }
