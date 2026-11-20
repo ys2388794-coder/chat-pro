@@ -78,8 +78,42 @@ class ClerkAuthService {
     return base;
   }
 
-  /// Clerk hosted sign-in page (used for Google OAuth via Clerk).
+  /// Clerk hosted sign-in page (fallback for Google OAuth via Clerk).
   Uri get hostedSignInUri => Uri.parse('$_base/sign-in');
+
+  String? _pendingGoogleSignInId;
+
+  /// Starts a Google OAuth sign-in through Clerk's Frontend API and
+  /// returns the Google consent URL to open in the browser. The sign-in
+  /// is bound to this app's Clerk client (persisted cookie), so
+  /// [tryCompleteGoogleSignIn] can finish it when the user returns.
+  Future<Uri?> startGoogleOAuth() async {
+    final data = await _post('/client/sign_ins', {
+      'strategy': 'oauth_google',
+      'redirect_url': '$_base/v1/oauth_callback',
+      'action_complete_redirect_url': '$_base/sign-in',
+    });
+    final signIn = _responseObject(data);
+    _pendingGoogleSignInId = signIn['id'] as String?;
+    final url = _findString(data, 'external_verification_redirect_url');
+    return url == null ? null : Uri.parse(url);
+  }
+
+  /// Completes a pending Google OAuth sign-in once the browser flow has
+  /// finished. Returns null (without throwing) when it is not done yet.
+  Future<ClerkUser?> tryCompleteGoogleSignIn() async {
+    final signInId = _pendingGoogleSignInId;
+    if (signInId == null) return null;
+    try {
+      final data = await _get('/client/sign_ins/$signInId');
+      final signIn = _responseObject(data);
+      if (signIn['status'] != 'complete') return null;
+      _pendingGoogleSignInId = null;
+      return _completeFromResponse(data);
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<ClerkUser> signIn({
     required String identifier,
@@ -247,6 +281,30 @@ class ClerkAuthService {
       }
     }
     return null;
+  }
+
+  Future<Map<String, dynamic>> _get(String path) async {
+    final cookie = await _storage.read(key: _cookieKey);
+    http.Response response;
+    try {
+      response = await _http.get(
+        Uri.parse('$_base$path'),
+        headers: {
+          if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+        },
+      ).timeout(const Duration(seconds: 20));
+    } catch (_) {
+      throw const BackendUnavailableException();
+    }
+    final setCookie = response.headers['set-cookie'];
+    if (setCookie != null && setCookie.isNotEmpty) {
+      await _storage.write(key: _cookieKey, value: setCookie.split(';').first);
+    }
+    try {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      throw const BackendUnavailableException();
+    }
   }
 
   Future<Map<String, dynamic>> _post(

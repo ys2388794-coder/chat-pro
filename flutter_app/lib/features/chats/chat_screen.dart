@@ -276,6 +276,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             type: 'text',
             body: text,
             replyToId: replyTo?.id,
+            notifyPeerUid: _targetUid,
+            senderName: me.displayName,
           );
       await _storeRemoteRow(me, sent, countUnread: false);
       _scrollToBottom();
@@ -464,6 +466,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
+              notifyPeerUid: _targetUid,
+              senderName: me.displayName,
               type: messageType,
               body: result.caption.isNotEmpty
                   ? result.caption
@@ -574,6 +578,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               senderId: me.uid,
               type: 'location',
               body: body,
+              notifyPeerUid: _targetUid,
+              senderName: me.displayName,
             );
         await _storeRemoteRow(me, sent, countUnread: false);
       } else {
@@ -706,6 +712,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
+              notifyPeerUid: _targetUid,
+              senderName: me.displayName,
               type: 'voice',
               body: 'Voice message',
               mediaUrl: url,

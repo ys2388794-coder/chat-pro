@@ -51,6 +51,54 @@ class SupabaseService {
     }
   }
 
+  /// Fire-and-forget push to a peer via the `send-push` Edge Function
+  /// (OneSignal). The REST API key never leaves the server; the public
+  /// OneSignal app id travels with the request as a fallback for when
+  /// the function's own env is not set. Never throws.
+  Future<void> notifyPeerPush({
+    required String peerUid,
+    required String kind, // message | call
+    String? senderId,
+    String? senderName,
+    String? messageType,
+    String? body,
+    String? conversationId,
+    String? callType,
+  }) async {
+    if (!isReady || peerUid.isEmpty) return;
+    final Map<String, dynamic> payload;
+    if (kind == 'call') {
+      payload = {
+        'appId': AppConfig.oneSignalAppId,
+        'table': 'call_signals',
+        'record': {
+          'kind': 'call-offer',
+          'to_user_id': peerUid,
+          'from_user_id': senderId,
+          'call_type': callType ?? 'voice',
+        },
+      };
+    } else {
+      payload = {
+        'appId': AppConfig.oneSignalAppId,
+        'table': 'messages',
+        'record': {
+          'recipient_id': peerUid,
+          'sender_id': senderId,
+          'sender_name': senderName ?? 'Chat Pro',
+          'type': messageType ?? 'text',
+          'body': body ?? '',
+          'conversation_id': conversationId,
+        },
+      };
+    }
+    try {
+      await client.functions.invoke('send-push', body: payload);
+    } catch (_) {
+      // Push is best-effort; message delivery never depends on it.
+    }
+  }
+
   /// Cleans a raw handle into a valid username: lowercase letters, digits,
   /// '_' or '.', 3–24 chars. Falls back to 'user'.
   static String cleanUsername(String raw) {

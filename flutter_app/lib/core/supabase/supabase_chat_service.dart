@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -129,6 +131,8 @@ class SupabaseChatService {
     int? fileSizeBytes,
     int? durationMs,
     String? replyToId,
+    String? notifyPeerUid,
+    String? senderName,
   }) async {
     await _supabase.ensureInitialized();
     try {
@@ -147,6 +151,17 @@ class SupabaseChatService {
           })
           .select()
           .single();
+      if (notifyPeerUid != null && notifyPeerUid != senderId) {
+        unawaited(_supabase.notifyPeerPush(
+          peerUid: notifyPeerUid,
+          kind: 'message',
+          senderId: senderId,
+          senderName: senderName,
+          messageType: type,
+          body: body,
+          conversationId: conversationId,
+        ));
+      }
       await _client
           .from('conversations')
           .update({'last_message_at': DateTime.now().toUtc().toIso8601String()})
