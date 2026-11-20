@@ -76,7 +76,7 @@ class SocialNoteModel {
       songUrl: row['music_url'] as String? ?? '',
     );
   }
-
+}
 
 Color _parseHexColor(String hex, Color fallback) {
   final clean = hex.replaceAll('#', '').trim();
