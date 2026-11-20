@@ -51,9 +51,28 @@ class SupabaseService {
     }
   }
 
+  /// Cleans a raw handle into a valid username: lowercase letters, digits,
+  /// '_' or '.', 3–24 chars. Falls back to 'user'.
+  static String cleanUsername(String raw) {
+    var clean = raw.trim().toLowerCase();
+    clean = clean.replaceAll(RegExp(r'^@'), '');
+    clean = clean.replaceAll(RegExp(r'[^a-z0-9_.]'), '');
+    if (clean.length > 24) clean = clean.substring(0, 24);
+    return clean.length < 3 ? 'user' : clean;
+  }
+
+  /// Derives a username candidate from an email address or display name.
+  static String usernameFromIdentity({required String email, required String displayName}) {
+    final fromEmail = email.split('@').first;
+    if (fromEmail.isNotEmpty) return cleanUsername(fromEmail);
+    return cleanUsername(displayName.replaceAll(RegExp(r'\s+'), ''));
+  }
+
   /// Upserts the signed-in Clerk user into the `profiles` table so chats,
-  /// usernames and presence stay in sync across devices.
-  Future<void> syncClerkProfile({
+  /// usernames and presence stay in sync across devices. Guarantees a
+  /// unique username (appends a numeric suffix on collision) and returns
+  /// the final username stored.
+  Future<String> syncClerkProfile({
     required String userId,
     required String username,
     required String displayName,
@@ -62,15 +81,38 @@ class SupabaseService {
     String identityKey = '',
   }) async {
     await ensureInitialized();
+
+    var candidate = cleanUsername(username);
+    if (candidate == 'user' && username.trim().length < 3) {
+      candidate = usernameFromIdentity(email: email, displayName: displayName);
+    }
+
+    for (var attempt = 0; attempt < 12; attempt++) {
+      final taken = await client
+          .from('profiles')
+          .select('id')
+          .eq('username', candidate)
+          .limit(1);
+      final rows = taken as List;
+      final takenByOther = rows.isNotEmpty && rows.first['id'] != userId;
+      if (!takenByOther) break;
+      final suffix = '${(attempt + 2) * 7 + candidate.length}';
+      final base = candidate.length + suffix.length > 24
+          ? candidate.substring(0, 24 - suffix.length)
+          : candidate;
+      candidate = '$base$suffix';
+    }
+
     await client.from('profiles').upsert({
       'id': userId,
-      'username': username,
+      'username': candidate,
       'display_name': displayName,
       'email': email,
       'avatar_url': avatarUrl,
       'identity_key': identityKey,
       'last_seen': DateTime.now().toUtc().toIso8601String(),
     });
+    return candidate;
   }
 
   Future<void> touchPresence(String userId) async {

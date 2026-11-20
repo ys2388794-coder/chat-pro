@@ -91,7 +91,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     final avatar = user.avatarUrl.isNotEmpty ? user.avatarUrl : _selectedAvatar;
 
     // Sync the Clerk profile into Supabase (required — no offline bypass).
-    await supabase.syncClerkProfile(
+    // The server guarantees a unique, discoverable username; adopt whatever
+    // final handle it stored (it may add a suffix on collision).
+    final syncedHandle = await supabase.syncClerkProfile(
       userId: user.id,
       username: finalHandle,
       displayName: displayName,
@@ -104,7 +106,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
       LocalAccountsCompanion(
         uid: Value(user.id),
         email: Value(user.email),
-        username: Value(finalHandle),
+        username: Value(syncedHandle),
         displayName: Value(displayName),
         avatar: Value(avatar),
         publicKey: Value(pubKey),

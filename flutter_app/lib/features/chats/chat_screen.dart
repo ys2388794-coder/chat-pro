@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -6,6 +7,9 @@ import 'package:flutter/cupertino.dart' show CupertinoDatePicker, CupertinoDateP
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show RealtimeChannel;
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
@@ -13,6 +17,8 @@ import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
+import '../../core/storage/supabase_storage_service.dart';
+import '../../core/supabase/supabase_chat_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import 'contact_info_screen.dart';
@@ -48,6 +54,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   bool _sending = false;
   bool _hasText = false;
+  String? _remoteConvId;
+  RealtimeChannel? _remoteChannel;
+  final AudioRecorder _recorder = AudioRecorder();
+  bool _recording = false;
+  DateTime? _recordStartedAt;
   Message? _replyTo;
   String? _presenceLabel;
   DateTime? _lastTypingSent;
@@ -71,10 +82,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
     unawaited(_loadPresence());
     unawaited(_flushDueScheduled());
+    unawaited(_initRemoteSync());
   }
 
   @override
   void dispose() {
+    final channel = _remoteChannel;
+    if (channel != null) {
+      unawaited(ref.read(supabaseChatServiceProvider).unsubscribe(channel));
+    }
+    unawaited(_recorder.dispose());
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -82,6 +99,103 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<LocalAccount?> _me() =>
       ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+
+  /// Direct chats are backed by Supabase `conversations`/`messages`:
+  /// ensures the conversation + memberships, loads history into the local
+  /// Drift cache (single render source), and subscribes to Realtime so
+  /// incoming messages appear instantly.
+  Future<void> _initRemoteSync() async {
+    if (_isGroup || _targetUid.isEmpty) return;
+    try {
+      final me = await _me();
+      if (me == null) return;
+      final chat = ref.read(supabaseChatServiceProvider);
+      final convId = await chat.ensureDirectConversation(myUid: me.uid, peerUid: _targetUid);
+      _remoteConvId = convId;
+
+      final history = await chat.fetchMessages(convId);
+      for (final row in history) {
+        await _storeRemoteRow(me, row, countUnread: false);
+      }
+      if (mounted) _scrollToBottom();
+
+      _remoteChannel = chat.subscribeToMessages(convId, (row) {
+        unawaited(() async {
+          final current = await _me();
+          if (current != null) await _storeRemoteRow(current, row, countUnread: true);
+          _scrollToBottom();
+        }());
+      });
+    } catch (_) {
+      // Supabase unavailable: the encrypted relay fallback keeps working.
+      _remoteConvId = null;
+    }
+  }
+
+  Future<void> _storeRemoteRow(LocalAccount me, Map<String, dynamic> row, {required bool countUnread}) async {
+    final db = ref.read(appDatabaseProvider);
+    final senderUid = row['sender_id'] as String? ?? '';
+    final isMe = senderUid == me.uid;
+    final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
+    final mediaUrl = row['media_key'] as String?;
+    try {
+      await db.messagesDao.insertMessage(
+        MessagesCompanion(
+          id: Value(row['id'] as String),
+          ownerUid: Value(me.uid),
+          conversationId: Value(_targetUid),
+          senderUid: Value(senderUid),
+          senderName: Value(isMe ? me.displayName : (widget.title ?? '')),
+          type: Value(row['type'] as String? ?? 'text'),
+          body: Value(row['body'] as String? ?? ''),
+          fileName: Value(row['file_name'] as String?),
+          fileSizeBytes: Value(row['file_size_bytes'] as int?),
+          durationMs: Value(row['duration_ms'] as int?),
+          metadataJson: Value(jsonEncode({'mediaUrl': mediaUrl})),
+          replyToId: Value(row['reply_to_id'] as String?),
+          deliveryStatus: Value(isMe ? 'sent' : 'delivered'),
+          createdAt: Value(created),
+        ),
+      );
+      final existing = await db.chatsDao.getConversation(me.uid, _targetUid);
+      await db.chatsDao.upsertConversation(
+        ConversationsCompanion(
+          id: Value(_targetUid),
+          ownerUid: Value(me.uid),
+          kind: const Value('direct'),
+          title: Value(widget.title ?? _targetUid),
+          avatar: Value(widget.avatar ?? '💬'),
+          lastMessagePreview: Value(_previewFor(row)),
+          lastMessageAt: Value(created),
+          unreadCount: Value(countUnread && !isMe
+              ? (existing?.unreadCount ?? 0) + 1
+              : (existing?.unreadCount ?? 0)),
+          isPinned: Value(existing?.isPinned ?? false),
+          isLocked: Value(existing?.isLocked ?? false),
+        ),
+      );
+    } catch (_) {}
+  }
+
+  String _previewFor(Map<String, dynamic> row) {
+    final body = row['body'] as String? ?? '';
+    return switch (row['type'] as String? ?? 'text') {
+      'image' => '📷 Photo',
+      'video' => '🎬 Video',
+      'voice' => '🎤 Voice message',
+      'file' => '📎 File',
+      _ => body,
+    };
+  }
+
+  Future<String?> _mediaUrlOf(Message msg) async {
+    try {
+      final meta = jsonDecode(msg.metadataJson) as Map<String, dynamic>;
+      final url = meta['mediaUrl'] as String?;
+      if (url != null && url.isNotEmpty) return url;
+    } catch (_) {}
+    return null;
+  }
 
   Future<void> _loadPresence() async {
     if (_isGroup || _targetUid.isEmpty) return;
@@ -132,6 +246,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _deliverText(LocalAccount me, String text, String msgId, {Message? replyTo}) async {
+    // Preferred path: Supabase public.messages (Realtime delivers it back
+    // into the local cache; we also store the returned row immediately).
+    final convId = _remoteConvId;
+    if (convId != null && !_isGroup) {
+      final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
+            conversationId: convId,
+            senderId: me.uid,
+            type: 'text',
+            body: text,
+            replyToId: replyTo?.id,
+          );
+      await _storeRemoteRow(me, sent, countUnread: false);
+      _scrollToBottom();
+      return;
+    }
     final db = ref.read(appDatabaseProvider);
     final relay = ref.read(relayRepositoryProvider);
     final now = DateTime.now();
@@ -311,6 +440,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (me == null) return;
     final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (picked == null) return;
+    final file = File(picked.path);
+    final size = await file.length();
+
+    final convId = _remoteConvId;
+    if (convId != null && !_isGroup) {
+      try {
+        final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
+              file: file,
+              folder: 'chats/${me.uid}',
+              contentType: 'image/jpeg',
+            );
+        final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
+              conversationId: convId,
+              senderId: me.uid,
+              type: 'image',
+              body: picked.name,
+              mediaUrl: url,
+              fileName: picked.name,
+              fileSizeBytes: size,
+            );
+        await _storeRemoteRow(me, sent, countUnread: false);
+        _scrollToBottom();
+        return;
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
+          );
+        }
+        return;
+      }
+    }
+
+    // Fallback (groups / offline): keep the photo locally.
     final now = DateTime.now();
     final db = ref.read(appDatabaseProvider);
     await db.messagesDao.insertMessage(
@@ -329,6 +492,78 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
     );
     _scrollToBottom();
+  }
+
+  /// Mic button: tap to start/stop a voice note. The recording is uploaded
+  /// to Supabase Storage and sent as a `voice` message.
+  Future<void> _toggleVoiceRecording() async {
+    final me = await _me();
+    if (me == null) return;
+    try {
+      if (_recording) {
+        final path = await _recorder.stop();
+        final started = _recordStartedAt;
+        setState(() {
+          _recording = false;
+          _recordStartedAt = null;
+        });
+        if (path == null) return;
+        final duration = started == null
+            ? Duration.zero
+            : DateTime.now().difference(started);
+        final convId = _remoteConvId;
+        if (convId != null && !_isGroup) {
+          final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
+                file: File(path),
+                folder: 'voice/${me.uid}',
+                contentType: 'audio/m4a',
+              );
+          final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
+                conversationId: convId,
+                senderId: me.uid,
+                type: 'voice',
+                body: 'Voice message',
+                mediaUrl: url,
+                fileName: 'voice.m4a',
+                durationMs: duration.inMilliseconds,
+              );
+          await _storeRemoteRow(me, sent, countUnread: false);
+          _scrollToBottom();
+        } else if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(_isArabic
+                ? 'المقاطع الصوتية تحتاج اتصالاً بالخدمة'
+                : 'Voice notes need the cloud service connection'),
+          ));
+        }
+        return;
+      }
+
+      if (!await _recorder.hasPermission()) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(_isArabic
+                ? 'اسمح بالوصول إلى الميكروفون لتسجيل مقطع صوتي'
+                : 'Allow microphone access to record a voice note'),
+          ));
+        }
+        return;
+      }
+      final dir = await getApplicationDocumentsDirectory();
+      final path = '${dir.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _recorder.start(const RecordConfig(encoder: AudioEncoder.aacLc), path: path);
+      setState(() {
+        _recording = true;
+        _recordStartedAt = DateTime.now();
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _recording = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
+        );
+      }
+    }
   }
 
   void _scrollToBottom() {
@@ -609,12 +844,45 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   child: Text(replyMsg.body, maxLines: 2, overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: fg.withValues(alpha: 0.85), fontSize: 12.5)),
                 ),
-              if (msg.type == 'image' && msg.localFilePath != null)
+              if (msg.type == 'image')
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(10),
-                    child: Image.file(File(msg.localFilePath!), fit: BoxFit.cover),
+                    child: msg.localFilePath != null
+                        ? Image.file(File(msg.localFilePath!), fit: BoxFit.cover)
+                        : FutureBuilder<String?>(
+                            future: _mediaUrlOf(msg),
+                            builder: (context, urlSnap) {
+                              final url = urlSnap.data;
+                              if (url == null) {
+                                return const SizedBox(
+                                  height: 120,
+                                  child: Center(child: Icon(Icons.image_rounded, size: 36)),
+                                );
+                              }
+                              return Image.network(url, fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const SizedBox(
+                                        height: 120,
+                                        child: Center(child: Icon(Icons.broken_image_rounded, size: 36)),
+                                      ));
+                            },
+                          ),
+                  ),
+                ),
+              if (msg.type == 'voice')
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.play_circle_fill_rounded, color: fg, size: 30),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${_isArabic ? 'مقطع صوتي' : 'Voice note'} · ${((msg.durationMs ?? 0) / 1000).ceil()}s',
+                        style: TextStyle(color: fg, fontWeight: FontWeight.w600),
+                      ),
+                    ],
                   ),
                 ),
               Row(
@@ -734,16 +1002,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       shape: BoxShape.circle,
                     ),
                     child: IconButton(
-                      icon: Icon(_hasText ? Icons.send_rounded : Icons.mic_rounded, color: Colors.white),
+                      icon: Icon(
+                        _recording
+                            ? Icons.stop_rounded
+                            : _hasText
+                                ? Icons.send_rounded
+                                : Icons.mic_rounded,
+                        color: Colors.white,
+                      ),
                       onPressed: _sending
                           ? null
                           : _hasText
                               ? _sendMessage
-                              : () => ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text(_isArabic
-                                        ? 'اضغط مطولاً على إرسال لجدولة رسالة'
-                                        : 'Type a message, then long-press Send to schedule it')),
-                                  ),
+                              : _toggleVoiceRecording,
                     ),
                   ),
                 ),

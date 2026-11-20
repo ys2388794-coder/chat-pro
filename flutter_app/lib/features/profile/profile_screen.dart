@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +8,9 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/db/app_database.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../chats/chat_screen.dart';
 import '../settings/settings_screen.dart';
+import '../social/friend_service.dart';
 import '../social/notes_widget.dart';
 import '../social/stories_screen.dart';
 import 'profile_model.dart';
@@ -47,6 +51,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   String _avatar = '🦊';
   RichProfileModel _profile = const RichProfileModel();
   String _sectionFilter = 'all'; // all | media | about
+  String _gridTab = 'posts'; // posts | stories
+  FriendStatus? _friendStatus;
+  int _mutualFriends = 0;
   String _coverHex = '#3390EC';
   String _work = '';
   String _education = '';
@@ -118,6 +125,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       _avatar = _peerContact?.avatar ?? '🦊';
       if (_peerContact != null) {
         _profile = RichProfileModel.fromJsonString(_peerContact!.profileJson);
+      }
+      try {
+        final friends = ref.read(friendServiceProvider);
+        _friendStatus = await friends.status(active.uid, peerUid);
+        final mine = await friends.friendIds(active.uid);
+        final theirs = await friends.friendIds(peerUid);
+        _mutualFriends = mine.intersection(theirs).length;
+      } catch (_) {
+        _friendStatus = FriendStatus.none;
       }
 
       try {
@@ -759,6 +775,40 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                   ),
                 if (!_isOwnProfile && _me != null) ...[
+                  const SizedBox(height: 14),
+                  // Facebook-style friend actions
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        Expanded(child: _friendButton()),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => ChatScreen(
+                                  peerUid: widget.peerUid,
+                                  title: _displayName,
+                                  avatar: _avatar,
+                                  kind: 'direct',
+                                ),
+                              ),
+                            ),
+                            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                            label: const Text('Message'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_mutualFriends > 0) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '$_mutualFriends mutual friends',
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -832,6 +882,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ],
             ),
           ),
+
+          if (_isOwnProfile && _me != null && _sectionFilter != 'about') ...[
+            _ownMediaSection(db, _me!),
+          ],
 
           // ── Icon-led details (About) ──
           if (_sectionFilter != 'media') ...[
@@ -946,6 +1000,196 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _friendButton() {
+    final status = _friendStatus ?? FriendStatus.none;
+    final me = _me;
+    if (me == null || widget.peerUid == null) return const SizedBox.shrink();
+    final peerUid = widget.peerUid!;
+
+    Future<void> act() async {
+      final friends = ref.read(friendServiceProvider);
+      try {
+        switch (status) {
+          case FriendStatus.none:
+            await friends.sendRequest(myUid: me.uid, peerProfile: {
+              'uid': peerUid,
+              'username': _username,
+              'displayName': _displayName,
+              'avatar': _avatar,
+              'identityKey': _peerContact?.identityKey ?? '',
+            });
+            setState(() => _friendStatus = FriendStatus.requestedOut);
+          case FriendStatus.requestedOut:
+          case FriendStatus.friends:
+            await friends.removeRelation(me.uid, peerUid);
+            setState(() => _friendStatus = FriendStatus.none);
+          case FriendStatus.requestedIn:
+            await friends.acceptRequest(me.uid, peerUid);
+            setState(() => _friendStatus = FriendStatus.friends);
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Something went wrong. Check your connection and try again.')),
+          );
+        }
+      }
+    }
+
+    return switch (status) {
+      FriendStatus.none => FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: AppTheme.accentBlue),
+          onPressed: act,
+          icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+          label: const Text('Add Friend'),
+        ),
+      FriendStatus.requestedOut => OutlinedButton.icon(
+          onPressed: act,
+          icon: const Icon(Icons.schedule_rounded, size: 18),
+          label: const Text('Cancel Request'),
+        ),
+      FriendStatus.requestedIn => FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: AppTheme.accentGreen),
+          onPressed: act,
+          icon: const Icon(Icons.check_rounded, size: 18),
+          label: const Text('Accept Request'),
+        ),
+      FriendStatus.friends => OutlinedButton.icon(
+          onPressed: act,
+          icon: const Icon(Icons.people_rounded, size: 18),
+          label: const Text('Friends'),
+        ),
+    };
+  }
+
+  /// Instagram-style highlights (own stories) + posts/stories media grid.
+  Widget _ownMediaSection(AppDatabase db, LocalAccount me) {
+    return StreamBuilder<List<LocalStory>>(
+      stream: db.socialDao.watchActiveStories(),
+      builder: (context, snap) {
+        final mine = (snap.data ?? []).where((s) => s.authorUid == me.uid).toList();
+        final imageStories = mine.where((s) => s.localMediaPath != null).toList();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (mine.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: Text('Highlights',
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+              ),
+              SizedBox(
+                height: 84,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  itemCount: mine.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  itemBuilder: (_, i) {
+                    final s = mine[i];
+                    return Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(2.4),
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              colors: [Color(0xFFFEDA75), Color(0xFFD62976), Color(0xFF4F5BD5)],
+                              begin: Alignment.bottomLeft,
+                              end: Alignment.topRight,
+                            ),
+                          ),
+                          child: CircleAvatar(
+                            radius: 27,
+                            backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+                            child: Text(s.authorAvatar, style: const TextStyle(fontSize: 24)),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(s.mediaType == 'text' ? 'Status' : 'Story',
+                            style: Theme.of(context).textTheme.labelSmall),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  for (final tab in const [('posts', Icons.grid_view_rounded), ('stories', Icons.auto_awesome_motion_rounded)])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        avatar: Icon(tab.$2, size: 16),
+                        label: Text(tab.$1 == 'posts' ? 'Posts' : 'Stories'),
+                        selected: _gridTab == tab.$1,
+                        onSelected: (_) => setState(() => _gridTab = tab.$1),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (_gridTab == 'stories' && mine.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: Text('No active stories. Add one from the Stories tab!')),
+              )
+            else if (_gridTab == 'posts' && imageStories.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: Text('Your photo posts will appear here.')),
+              )
+            else
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  crossAxisSpacing: 6,
+                  mainAxisSpacing: 6,
+                ),
+                itemCount: (_gridTab == 'stories' ? mine : imageStories).length,
+                itemBuilder: (_, i) {
+                  final s = (_gridTab == 'stories' ? mine : imageStories)[i];
+                  if (s.localMediaPath != null) {
+                    return ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.file(
+                        File(s.localMediaPath!),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(color: const Color(0xFF161E24)),
+                      ),
+                    );
+                  }
+                  return Container(
+                    decoration: BoxDecoration(
+                      color: _hexToColor(s.bgColorHex),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    padding: const EdgeInsets.all(8),
+                    child: Center(
+                      child: Text(
+                        s.textContent,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            const SizedBox(height: 16),
+          ],
+        );
+      },
     );
   }
 

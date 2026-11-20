@@ -159,6 +159,24 @@ create table if not exists public.community_channels (
   created_at   timestamptz not null default now()
 );
 
+-- Friend requests ride on public.contacts: a pair of directional rows
+-- (owner -> peer 'requested_out', peer -> owner 'requested_in', then both
+-- 'friends' on accept). Additive column for existing databases:
+alter table public.contacts add column if not exists status text not null default 'friends';
+
+-- Story audience targeting (WhatsApp Status privacy model):
+-- audience in ('contacts', 'except', 'only'); audience_uids carries the
+-- exception/inclusion list depending on the mode.
+alter table public.stories add column if not exists audience_uids text[] not null default '{}';
+alter table public.stories add column if not exists font_style text not null default 'default';
+
+create table if not exists public.story_views (
+  story_id   uuid not null references public.stories(id) on delete cascade,
+  user_id    text not null references public.profiles(id) on delete cascade,
+  viewed_at  timestamptz not null default now(),
+  primary key (story_id, user_id)
+);
+
 -- ── Stories / statuses, notes, instants ────────────────────────────────────
 create table if not exists public.stories (
   id          uuid primary key default gen_random_uuid(),
@@ -250,6 +268,7 @@ alter table public.community_members enable row level security;
 alter table public.community_channels enable row level security;
 alter table public.stories enable row level security;
 alter table public.story_reactions enable row level security;
+alter table public.story_views enable row level security;
 alter table public.notes enable row level security;
 alter table public.instants_posts enable row level security;
 alter table public.typing_indicators enable row level security;
@@ -310,6 +329,8 @@ create policy "channels create" on public.community_channels for insert with che
 
 create policy "stories readable" on public.stories for select using (true);
 create policy "stories own write" on public.stories for all
+create policy "story views own" on public.story_views for all
+  using (user_id = (auth.jwt() ->> 'sub')) with check (user_id = (auth.jwt() ->> 'sub'));
 create policy "story reactions own" on public.story_reactions for all
   using (user_id = (auth.jwt() ->> 'sub')) with check (user_id = (auth.jwt() ->> 'sub'));
   using (author_id = (auth.jwt() ->> 'sub')) with check (author_id = (auth.jwt() ->> 'sub'));
@@ -335,3 +356,20 @@ alter publication supabase_realtime add table public.profiles;
 alter publication supabase_realtime add table public.stories;
 alter publication supabase_realtime add table public.notes;
 alter publication supabase_realtime add table public.instants_posts;
+alter publication supabase_realtime add table public.contacts;
+alter publication supabase_realtime add table public.story_views;
+
+
+-- ── Supabase Storage: chat-pro-media bucket (free tier media) ─────────────
+insert into storage.buckets (id, name, public)
+values ('chat-pro-media', 'chat-pro-media', true)
+on conflict (id) do nothing;
+
+create policy "chat media public read" on storage.objects for select
+  using (bucket_id = 'chat-pro-media');
+create policy "chat media authenticated write" on storage.objects for insert
+  with check (bucket_id = 'chat-pro-media' and auth.role() = 'authenticated');
+create policy "chat media owner update" on storage.objects for update
+  using (bucket_id = 'chat-pro-media' and auth.role() = 'authenticated');
+create policy "chat media owner delete" on storage.objects for delete
+  using (bucket_id = 'chat-pro-media' and auth.role() = 'authenticated');

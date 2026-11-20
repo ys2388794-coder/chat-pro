@@ -3,11 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/auth/user_friendly_error.dart';
 import '../../core/supabase/supabase_service.dart';
 
-/// The single built-in AI assistant, powered by Google Gemini.
+/// The single built-in AI assistant.
 ///
-/// The Gemini API key lives only in the `gemini-chat` Supabase Edge
-/// Function (server-side secret). The APK sends chat turns to that proxy
-/// and receives the assistant reply — the key is never bundled in the app.
+/// Calls the `ai-chat` Supabase Edge Function, which routes to a free-tier
+/// provider in priority order: Groq (`GROQ_API_KEY`) -> OpenRouter
+/// (`OPENROUTER_API_KEY`) -> Gemini (`GEMINI_API_KEY`). All keys live only
+/// as server-side secrets — the APK never bundles an AI key. Falls back to
+/// the legacy `gemini-chat` function when `ai-chat` is not deployed.
 class GeminiService {
   GeminiService(this._supabase);
 
@@ -20,20 +22,20 @@ class GeminiService {
     final clean = prompt.trim();
     if (clean.isEmpty) return '';
     await _supabase.ensureInitialized();
-    try {
-      final response = await _supabase.client.functions.invoke(
-        'gemini-chat',
-        body: {'prompt': clean, 'history': history},
-      );
-      final data = response.data as Map<String, dynamic>?;
-      final text = data?['text'] as String? ?? '';
-      if (text.isEmpty) throw const BackendUnavailableException();
-      return text;
-    } on BackendUnavailableException {
-      rethrow;
-    } catch (_) {
-      throw const BackendUnavailableException();
+    for (final functionName in const ['ai-chat', 'gemini-chat']) {
+      try {
+        final response = await _supabase.client.functions.invoke(
+          functionName,
+          body: {'prompt': clean, 'history': history},
+        );
+        final data = response.data as Map<String, dynamic>?;
+        final text = data?['text'] as String? ?? '';
+        if (text.isNotEmpty) return text;
+      } catch (_) {
+        // Try the next function name, then give up politely below.
+      }
     }
+    throw const BackendUnavailableException();
   }
 }
 
