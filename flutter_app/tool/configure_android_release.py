@@ -196,7 +196,7 @@ def force_plugin_compile_sdk():
     if root_build is None:
         raise RuntimeError("Could not find generated Android root Gradle file")
     text = root_build.read_text()
-    marker = "Chat Pro plugin compileSdk pin"
+    marker = "Chat Pro plugin compileSdk pin"  # also forces Kotlin language 2.0
     if marker in text:
         return
     if root_build.suffix == ".kts":
@@ -213,6 +213,12 @@ gradle.beforeProject {
             }
             extensions.findByType(com.android.build.api.dsl.ApplicationExtension::class.java)?.let {
                 it.compileSdk = 36
+            }
+            // Some plugins (e.g. sentry_flutter) pin Kotlin languageVersion 1.6,
+            // which modern Kotlin compilers reject; force 2.0 for plugin compiles.
+            tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class.java).configureEach {
+                compilerOptions.languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
+                compilerOptions.apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
             }
         }
     }
@@ -234,6 +240,12 @@ gradle.beforeProject { project ->
             def applicationExtension = project.extensions.findByType(com.android.build.api.dsl.ApplicationExtension)
             if (applicationExtension != null) {
                 applicationExtension.compileSdk = 36
+            }
+            // Some plugins (e.g. sentry_flutter) pin Kotlin languageVersion 1.6,
+            // which modern Kotlin compilers reject; force 2.0 for plugin compiles.
+            project.tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+                compilerOptions.languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
+                compilerOptions.apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
             }
         }
     }
