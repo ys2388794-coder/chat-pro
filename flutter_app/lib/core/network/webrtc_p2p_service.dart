@@ -120,6 +120,15 @@ class WebRtcP2pService {
       'kind': kind,
       'payload': jsonEncode(payload),
     });
+    // Ring the callee's device even when the app is closed (OneSignal).
+    if (kind == 'offer' && payload['call'] == true) {
+      unawaited(_supabase.notifyPeerPush(
+        peerUid: toUid,
+        kind: 'call',
+        senderId: myUid,
+        callType: payload['video'] == true ? 'video' : 'voice',
+      ));
+    }
   }
 
   Future<void> _handleSignal(

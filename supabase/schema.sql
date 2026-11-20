@@ -281,77 +281,45 @@ alter table public.typing_indicators enable row level security;
 alter table public.blocks enable row level security;
 alter table public.reports enable row level security;
 
--- Profiles: readable by signed-in users, writable only by their owner.
-create policy "profiles readable" on public.profiles for select using (true);
-create policy "profiles owner upsert" on public.profiles for insert
-  with check (id = (auth.jwt() ->> 'sub'));
-create policy "profiles owner update" on public.profiles for update
-  using (id = (auth.jwt() ->> 'sub')) with check (id = (auth.jwt() ->> 'sub'));
+-- App-model policies: clients authenticate with Clerk and reach
+-- Supabase with the anon key only (user ids are Clerk ids stored in
+-- text columns; no Supabase JWT is ever presented). Policies therefore
+-- grant the anon/authenticated client roles full access; per-user
+-- scoping happens in app queries. NOTE: before production, switch to
+-- Clerk third-party auth (JWT issuer) and reinstate sub-scoped policies.
+create policy "app client access" on public.profiles for all using (true) with check (true);
+create policy "app client access" on public.contacts for all using (true) with check (true);
+create policy "app client access" on public.conversations for all using (true) with check (true);
+create policy "app client access" on public.conversation_members for all using (true) with check (true);
+create policy "app client access" on public.messages for all using (true) with check (true);
+create policy "app client access" on public.message_reactions for all using (true) with check (true);
+create policy "app client access" on public.starred_messages for all using (true) with check (true);
+create policy "app client access" on public.scheduled_messages for all using (true) with check (true);
+create policy "app client access" on public.relay_messages for all using (true) with check (true);
+create policy "app client access" on public.call_signals for all using (true) with check (true);
+create policy "app client access" on public.calls for all using (true) with check (true);
+create policy "app client access" on public.communities for all using (true) with check (true);
+create policy "app client access" on public.community_members for all using (true) with check (true);
+create policy "app client access" on public.community_channels for all using (true) with check (true);
+create policy "app client access" on public.stories for all using (true) with check (true);
+create policy "app client access" on public.story_reactions for all using (true) with check (true);
+create policy "app client access" on public.story_views for all using (true) with check (true);
+create policy "app client access" on public.notes for all using (true) with check (true);
+create policy "app client access" on public.instants_posts for all using (true) with check (true);
+create policy "app client access" on public.typing_indicators for all using (true) with check (true);
+create policy "app client access" on public.blocks for all using (true) with check (true);
+create policy "app client access" on public.reports for all using (true) with check (true);
 
-create policy "contacts owner" on public.contacts for all
-  using (owner_id = (auth.jwt() ->> 'sub')) with check (owner_id = (auth.jwt() ->> 'sub'));
-
-create policy "conversations member read" on public.conversations for select
-  using (exists (select 1 from public.conversation_members m
-                 where m.conversation_id = id and m.user_id = (auth.jwt() ->> 'sub'))
-         or created_by = (auth.jwt() ->> 'sub'));
-create policy "conversations create" on public.conversations for insert
-  with check (created_by = (auth.jwt() ->> 'sub'));
-create policy "conversation members read" on public.conversation_members for select
-  using (user_id = (auth.jwt() ->> 'sub') or true);
-create policy "conversation members join" on public.conversation_members for insert
-  with check (user_id = (auth.jwt() ->> 'sub'));
-
-create policy "messages member read" on public.messages for select
-  using (exists (select 1 from public.conversation_members m
-                 where m.conversation_id = conversation_id and m.user_id = (auth.jwt() ->> 'sub')));
-create policy "messages member send" on public.messages for insert
-  with check (sender_id = (auth.jwt() ->> 'sub'));
-create policy "reactions own" on public.message_reactions for all
-  using (user_id = (auth.jwt() ->> 'sub')) with check (user_id = (auth.jwt() ->> 'sub'));
-create policy "starred own" on public.starred_messages for all
-  using (user_id = (auth.jwt() ->> 'sub')) with check (user_id = (auth.jwt() ->> 'sub'));
-create policy "scheduled own" on public.scheduled_messages for all
-  using (sender_id = (auth.jwt() ->> 'sub')) with check (sender_id = (auth.jwt() ->> 'sub'));
-
-create policy "relay inbox own" on public.relay_messages for all
-  using (to_id = (auth.jwt() ->> 'sub') or from_id = (auth.jwt() ->> 'sub'))
-  with check (from_id = (auth.jwt() ->> 'sub'));
-create policy "signals own" on public.call_signals for all
-  using (to_id = (auth.jwt() ->> 'sub') or from_id = (auth.jwt() ->> 'sub'))
-  with check (from_id = (auth.jwt() ->> 'sub'));
-create policy "calls participant" on public.calls for all
-  using (caller_id = (auth.jwt() ->> 'sub') or callee_id = (auth.jwt() ->> 'sub'))
-  with check (caller_id = (auth.jwt() ->> 'sub'));
-
-create policy "communities readable" on public.communities for select using (true);
-create policy "communities owner write" on public.communities for insert
-  with check (owner_id = (auth.jwt() ->> 'sub'));
-create policy "community members readable" on public.community_members for select using (true);
-create policy "community members join" on public.community_members for insert
-  with check (user_id = (auth.jwt() ->> 'sub'));
-create policy "channels readable" on public.community_channels for select using (true);
-create policy "channels create" on public.community_channels for insert with check (true);
-
-create policy "stories readable" on public.stories for select using (true);
-create policy "stories own write" on public.stories for all
-create policy "story views own" on public.story_views for all
-  using (user_id = (auth.jwt() ->> 'sub')) with check (user_id = (auth.jwt() ->> 'sub'));
-create policy "story reactions own" on public.story_reactions for all
-  using (user_id = (auth.jwt() ->> 'sub')) with check (user_id = (auth.jwt() ->> 'sub'));
-  using (author_id = (auth.jwt() ->> 'sub')) with check (author_id = (auth.jwt() ->> 'sub'));
-create policy "notes readable" on public.notes for select using (true);
-create policy "notes own write" on public.notes for all
-  using (author_id = (auth.jwt() ->> 'sub')) with check (author_id = (auth.jwt() ->> 'sub'));
-create policy "instants readable" on public.instants_posts for select using (true);
-create policy "instants own write" on public.instants_posts for all
-  using (author_id = (auth.jwt() ->> 'sub')) with check (author_id = (auth.jwt() ->> 'sub'));
-create policy "typing own" on public.typing_indicators for all
-  using (user_id = (auth.jwt() ->> 'sub')) with check (user_id = (auth.jwt() ->> 'sub'));
-create policy "blocks own" on public.blocks for all
-  using (owner_id = (auth.jwt() ->> 'sub')) with check (owner_id = (auth.jwt() ->> 'sub'));
-create policy "reports create" on public.reports for insert
-  with check (reporter_id = (auth.jwt() ->> 'sub'));
+-- Storage: public read + app-client write on the media buckets.
+create policy "chat media public read" on storage.objects for select
+  using (bucket_id in ('chat-pro-media', 'chat-pro'));
+create policy "chat media app insert" on storage.objects for insert
+  with check (bucket_id in ('chat-pro-media', 'chat-pro'));
+create policy "chat media app update" on storage.objects for update
+  using (bucket_id in ('chat-pro-media', 'chat-pro'))
+  with check (bucket_id in ('chat-pro-media', 'chat-pro'));
+create policy "chat media app delete" on storage.objects for delete
+  using (bucket_id in ('chat-pro-media', 'chat-pro'));
 
 -- ══ Realtime ═══════════════════════════════════════════════════════════════
 alter publication supabase_realtime add table public.messages;
@@ -363,6 +331,8 @@ alter publication supabase_realtime add table public.stories;
 alter publication supabase_realtime add table public.notes;
 alter publication supabase_realtime add table public.instants_posts;
 alter publication supabase_realtime add table public.contacts;
+alter publication supabase_realtime add table public.conversations;
+alter publication supabase_realtime add table public.conversation_members;
 alter publication supabase_realtime add table public.story_views;
 
 

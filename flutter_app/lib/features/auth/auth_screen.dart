@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
@@ -28,7 +30,7 @@ class AuthScreen extends ConsumerStatefulWidget {
   ConsumerState<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends ConsumerState<AuthScreen> {
+class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObserver {
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
@@ -48,10 +50,47 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
 
   bool get _isArabic => mounted && Localizations.localeOf(context).languageCode == 'ar';
 
+  bool _googlePending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _googlePending && !_busy) {
+      _googlePending = false;
+      unawaited(_tryFinishGoogleSignIn());
+    }
+  }
+
+  Future<void> _tryFinishGoogleSignIn() async {
+    setState(() => _busy = true);
+    try {
+      final user = await ref.read(clerkAuthServiceProvider).tryCompleteGoogleSignIn();
+      if (user != null) {
+        await _completeSignIn(user);
+        return;
+      }
+      if (mounted) {
+        setState(() => _notice = _isArabic
+            ? 'أكمل تسجيل الدخول عبر جوجل في المتصفح، ثم عُد هنا وسجّل بنفس الحساب.'
+            : 'Finish Google sign-in in the browser, then return here and sign in with the same account.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = _friendly(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   String _friendly(Object error) => friendlyErrorMessage(error, isArabic: _isArabic);
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
     _usernameCtrl.dispose();
@@ -305,11 +344,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     });
     try {
       final clerk = ref.read(clerkAuthServiceProvider);
+      // Prefer the direct Google consent flow (Clerk OAuth strategy);
+      // fall back to Clerk's hosted sign-in page when unavailable.
+      Uri target = clerk.hostedSignInUri;
+      try {
+        target = await clerk.startGoogleOAuth() ?? target;
+      } catch (_) {}
       final launched = await launchUrl(
-        clerk.hostedSignInUri,
+        target,
         mode: LaunchMode.externalApplication,
       );
       if (!launched) throw const BackendUnavailableException();
+      _googlePending = true;
       if (mounted) {
         setState(() => _notice = _isArabic
             ? 'أكمل تسجيل الدخول عبر جوجل في المتصفح، ثم عُد هنا وسجّل بنفس الحساب.'

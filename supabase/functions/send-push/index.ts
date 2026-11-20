@@ -1,11 +1,13 @@
 // Chat Pro — OneSignal push fan-out (Supabase Edge Function).
 //
-// Invoked by Database Webhooks on INSERT into public.messages and
-// public.call_signals. Sends a OneSignal push to the recipient's
-// external id (their Clerk user id, registered via OneSignal.login).
+// Invoked by the app (SupabaseChatService / WebRtcP2pService) after a
+// message is sent or a call is offered; also compatible with Database
+// Webhook payloads on public.messages / public.call_signals. Sends a
+// OneSignal push to the recipient's external id (their Clerk user id,
+// registered via OneSignal.login).
 //
 // Required secret: ONESIGNAL_REST_API_KEY (server-side only).
-// App id is public config passed via ONESIGNAL_APP_ID env or default.
+// App id: ONESIGNAL_APP_ID env, or the public app id passed by the app.
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 
@@ -17,8 +19,13 @@ async function sendPush(
   title: string,
   body: string,
   data: Record<string, unknown>,
+  appIdOverride?: string,
 ) {
-  if (!ONESIGNAL_APP_ID || !ONESIGNAL_REST_API_KEY) {
+  // The app id is a public identifier shipped inside the app; accept it
+  // from the caller when the function env does not define it. The REST
+  // API key is server-side only and always required.
+  const appId = ONESIGNAL_APP_ID || appIdOverride || "";
+  if (!appId || !ONESIGNAL_REST_API_KEY) {
     return new Response("OneSignal is not configured", { status: 503 });
   }
   const res = await fetch("https://api.onesignal.com/notifications", {
@@ -28,7 +35,7 @@ async function sendPush(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      app_id: ONESIGNAL_APP_ID,
+      app_id: appId,
       include_aliases: { external_id: externalUserIds },
       target_channel: "push",
       headings: { en: title },
@@ -64,6 +71,7 @@ serve(async (req: Request) => {
         record.sender_name ?? "Chat Pro",
         String(body).slice(0, 140),
         { type: "message", conversationId: record.conversation_id },
+        payload?.appId,
       );
     }
 
@@ -76,6 +84,7 @@ serve(async (req: Request) => {
         "Incoming call",
         record.call_type === "video" ? "Incoming video call" : "Incoming voice call",
         { type: "call", from: record.from_user_id },
+        payload?.appId,
       );
     }
 
