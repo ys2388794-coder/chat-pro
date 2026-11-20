@@ -180,6 +180,8 @@ jobs:
                   output.extend(lines[index:index + 18])
               elif re.search(r': error:|cannot find symbol|symbol:|location:', line):
                   output.extend(lines[index:index + 3])
+              elif re.match(r'\s*e: ', line) or '.kt:' in line or 'Compilation error' in line:
+                  output.extend(lines[index:index + 2])
               elif re.search(r'Caused by:|No space left|Already watching path|OutOfMemory|NoSuchMethodError|R8:|Execution failed for task', line, re.I):
                   output.append(line)
           if not output:
