@@ -236,6 +236,12 @@ create table if not exists public.typing_indicators (
   primary key (conversation_id, user_id)
 );
 
+-- Archive / mute persistence at the conversation-member level.
+alter table public.conversation_members
+  add column if not exists is_archived boolean not null default false;
+alter table public.conversation_members
+  add column if not exists muted_until timestamptz;
+
 create table if not exists public.blocks (
   owner_id   text not null,
   target_id  text not null,

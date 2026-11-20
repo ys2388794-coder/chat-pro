@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:onesignal_flutter/onesignal_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -19,6 +20,15 @@ import 'l10n/app_localizations.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ErrorWidget.builder = (details) => const StartupFatalErrorWidget();
+
+  // Free push via OneSignal (safe fallback: skipped when not configured).
+  if (AppConfig.isOneSignalConfigured) {
+    try {
+      OneSignal.initialize(AppConfig.oneSignalAppId);
+    } catch (error) {
+      debugPrint('OneSignal unavailable on this device: $error');
+    }
+  }
 
   const app = ChatProBootstrap();
   if (AppConfig.isSentryConfigured) {

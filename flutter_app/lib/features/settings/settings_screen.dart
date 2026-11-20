@@ -14,6 +14,7 @@ import '../../core/router/app_router.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/home_widget_service.dart';
+import '../../core/widgets/ringtone_tile.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
 import '../profile/profile_screen.dart';
@@ -33,6 +34,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  bool _muteAllCalls = false;
   bool _hasPin = false;
   bool _biometricEnabled = false;
   bool _biometricAvailable = false;
@@ -65,6 +67,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final nMsg = (await db.settingsDao.getString('notify_messages')) != 'false';
     final nNotes = (await db.settingsDao.getString('notify_notes')) != 'false';
     final nStreaks = (await db.settingsDao.getString('notify_streaks')) != 'false';
+    final muteCalls = (await db.settingsDao.getString('mute_calls')) == 'true';
     final quota = await relay.getTodayQuotaUsage();
     final storageBytes = await _computeLocalStorageBytes();
 
@@ -475,6 +478,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         setState(() => _notifyStreaks = v);
                       },
                     ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      secondary: const Icon(Icons.phone_disabled_rounded),
+                      title: const Text('Mute all incoming calls'),
+                      subtitle: const Text('Incoming call popups stay silent'),
+                      value: _muteAllCalls,
+                      onChanged: (v) async {
+                        await db.settingsDao.setString('mute_calls', '$v');
+                        setState(() => _muteAllCalls = v);
+                      },
+                    ),
+                    const Divider(height: 1),
+                    const RingtoneTile(scope: 'global'),
                   ],
                 ),
               ),

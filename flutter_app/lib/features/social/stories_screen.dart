@@ -12,6 +12,7 @@ import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/widgets/one_time_tip.dart';
 import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -103,6 +104,12 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
                 decoration: const InputDecoration(hintText: 'Write your status update...'),
               ),
               const SizedBox(height: 10),
+              const OneTimeTip(
+                tipKey: 'tip_stories_privacy',
+                icon: Icons.privacy_tip_rounded,
+                message: 'Control exactly who sees this Status with the privacy audiences below.',
+              ),
+              const SizedBox(height: 8),
               // WhatsApp Status privacy: My Contacts / Contacts Except / Only Share With
               SegmentedButton<String>(
                 segments: const [

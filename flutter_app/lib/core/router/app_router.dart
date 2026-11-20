@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'package:onesignal_flutter/onesignal_flutter.dart';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/auth/auth_screen.dart';
+import '../../features/calls/call_screen.dart';
+import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/calls/calls_screen.dart';
 import '../../features/chats/chat_list_screen.dart';
 import '../../features/communities/communities_screen.dart';
@@ -12,11 +15,13 @@ import '../../features/social/groups/groups_screen.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/social/instants_feed_screen.dart';
 import '../../features/social/stories_screen.dart';
+import '../config/app_config.dart';
 import '../db/app_database.dart';
 import '../network/relay_repository.dart';
 import '../network/webrtc_p2p_service.dart';
 import '../security/security_service.dart';
 import '../supabase/supabase_service.dart';
+import '../theme/app_theme.dart';
 import '../widgets/startup_screen.dart';
 
 final themeModeProvider = StateProvider<ThemeMode>((_) => ThemeMode.system);
@@ -35,6 +40,8 @@ class AppRootGate extends ConsumerStatefulWidget {
 
 class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingObserver {
   String? _listenersStartedUid;
+  StreamSubscription<P2pEvent>? _callEventSub;
+  bool _callScreenOpen = false;
 
   @override
   void initState() {
@@ -44,12 +51,57 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
 
   @override
   void dispose() {
+    unawaited(_callEventSub?.cancel() ?? Future.value());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
+  /// Rings (pushes the CallScreen) when a real media call offer arrives,
+  /// unless calls are muted globally or for this contact.
+  void _listenForIncomingCalls(LocalAccount active) {
+    unawaited(_callEventSub?.cancel() ?? Future.value());
+    _callEventSub = ref.read(webRtcP2pServiceProvider).events.listen((event) async {
+      if (event is! P2pIncomingCallEvent || _callScreenOpen || !mounted) return;
+      try {
+        final db = ref.read(appDatabaseProvider);
+        final mutedGlobal = await db.settingsDao.getString('mute_calls') == 'true';
+        final mutedPeer = await db.settingsDao.getString('mute_calls_${event.peerUid}') == 'true';
+        if (mutedGlobal || mutedPeer) return;
+        final contact = await db.contactsDao.getContact(active.uid, event.peerUid);
+        if (!mounted || _callScreenOpen) return;
+        _callScreenOpen = true;
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => CallScreen(
+              peerUid: event.peerUid,
+              title: contact?.privateNickname ?? contact?.displayName,
+              avatar: contact?.avatar,
+              video: event.video,
+              incoming: true,
+            ),
+          ),
+        );
+        _callScreenOpen = false;
+      } catch (_) {
+        _callScreenOpen = false;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_onboardingPending) {
+      return MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        home: OnboardingScreen(
+          onDone: () {
+            if (mounted) setState(() => _onboardingPending = false);
+          },
+        ),
+      );
+    }
     final lockState = ref.watch(sessionLockProvider);
     final db = ref.watch(appDatabaseProvider);
 
@@ -110,6 +162,13 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
             try {
               ref.read(relayRepositoryProvider).startInboxListener(active.uid);
               ref.read(webRtcP2pServiceProvider).startSignaling(active.uid);
+              _listenForIncomingCalls(active);
+              // Link this device to the Clerk user for OneSignal push.
+              if (AppConfig.isOneSignalConfigured) {
+                try {
+                  OneSignal.login(active.uid);
+                } catch (_) {}
+              }
               unawaited(ref.read(supabaseServiceProvider).touchPresence(active.uid));
               // Auto-sync the profile on startup when authenticated so the
               // user stays discoverable (unique username + last_seen).
@@ -365,7 +424,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: const BoxDecoration(
-        color: Color(0xFF25D366),
+        color: AppTheme.badgeCoral,
         borderRadius: BorderRadius.all(Radius.circular(10)),
       ),
       child: Text(

@@ -14,6 +14,12 @@ class AppConfig {
   /// Sentry DSN (public client identifier, safe to ship).
   static const sentryDsn = String.fromEnvironment('SENTRY_DSN');
 
+  /// OneSignal app id (public client identifier, safe to ship). Push is
+  /// disabled gracefully when this is empty.
+  static const oneSignalAppId = String.fromEnvironment('ONESIGNAL_APP_ID');
+
+  static bool get isOneSignalConfigured => oneSignalAppId.isNotEmpty;
+
   static bool get isClerkConfigured => clerkPublishableKey.isNotEmpty;
   static bool get isSupabaseConfigured =>
       supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty;
