@@ -192,6 +192,31 @@ class ClerkAuthService {
     return _completeFromResponse(data);
   }
 
+  /// Starts a passwordless email-code sign-in (also the recovery path
+  /// for forgotten passwords). Throws [VerificationNeededException]
+  /// once Clerk has emailed the code; finish with [verifySignInCode].
+  Future<void> startEmailCodeSignIn({required String identifier}) async {
+    final data = await _post('/client/sign_ins', {
+      'strategy': 'email_code',
+      'identifier': identifier.trim(),
+    });
+    final signIn = _responseObject(data);
+    if (signIn['status'] == 'complete') return;
+    final signInId = signIn['id'] as String?;
+    if (signInId == null) {
+      throw const BackendUnavailableException(
+          'Clerk email-code sign-in returned no sign-in id.');
+    }
+    // Clerk usually sends the code on create; prepare explicitly when
+    // it has not (best-effort — an already-sent code stays valid).
+    try {
+      await _post('/client/sign_ins/$signInId/prepare_first_factor', {
+        'strategy': 'email_code',
+      });
+    } catch (_) {}
+    throw VerificationNeededException(signInId);
+  }
+
   /// Completes a sign-in paused by [VerificationNeededException].
   Future<ClerkUser> verifySignInCode({
     required String signInId,

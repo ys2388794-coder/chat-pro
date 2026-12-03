@@ -1021,7 +1021,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               decoration: BoxDecoration(
                 color: theme.brightness == Brightness.dark
                     ? AppTheme.whatsappBg
-                    : const Color(0xFFECE5DD),
+                    : const Color(0xFFEFEDFA),
               ),
               child: CustomPaint(
                 painter: _DoodlePainter(theme.brightness == Brightness.dark),
@@ -1038,17 +1038,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         final messages = snap.data ?? [];
                         if (messages.isEmpty) {
                           return Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.surfaceContainerLow,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                _isArabic
-                                    ? '🔒 الرسائل مشفرة من الطرف إلى الطرف'
-                                    : '🔒 Messages are end-to-end encrypted',
-                                style: theme.textTheme.bodySmall,
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                    decoration: BoxDecoration(
+                                      color: theme.colorScheme.surfaceContainerLow,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      _isArabic
+                                          ? '🔒 الرسائل مشفرة من الطرف إلى الطرف'
+                                          : '🔒 Messages are end-to-end encrypted',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  Text(
+                                    _isArabic
+                                        ? 'لا توجد رسائل بعد — قل مرحباً لبدء المحادثة 👋'
+                                        : 'No messages yet — say hello to start the conversation 👋',
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.bodyMedium?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           );
