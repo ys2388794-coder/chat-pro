@@ -42,6 +42,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
 
   bool _isRegister = false;
   bool _busy = false;
+  String? _busyAction; // email | google | code
   bool _obscurePassword = true;
   String? _error;
   String? _notice;
@@ -78,7 +79,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
     if (uri.scheme != 'chatpro' || uri.host != 'oauth-callback') return;
     if (_busy) return;
     _googlePending = false;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _busyAction = 'google';
+    });
     try {
       final clerk = ref.read(clerkAuthServiceProvider);
       final user = await clerk.completeGoogleOAuthFromUri(uri);
@@ -88,8 +92,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       }
       if (mounted) {
         setState(() => _notice = _isArabic
-            ? 'أكمل تسجيل الدخول عبر جوجل في المتصفح، ثم عُد هنا وسجّل بنفس الحساب.'
-            : 'Finish Google sign-in in the browser, then return here and sign in with the same account.');
+            ? 'أكمل تسجيل الدخول في المتصفح — ستعود إلى التطبيق تلقائياً عند الانتهاء.'
+            : 'Continue in your browser — you will return to the app automatically when done.');
       }
     } catch (e) {
       if (mounted) setState(() => _error = _friendly(e));
@@ -116,8 +120,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       }
       if (mounted) {
         setState(() => _notice = _isArabic
-            ? 'أكمل تسجيل الدخول عبر جوجل في المتصفح، ثم عُد هنا وسجّل بنفس الحساب.'
-            : 'Finish Google sign-in in the browser, then return here and sign in with the same account.');
+            ? 'أكمل تسجيل الدخول في المتصفح — ستعود إلى التطبيق تلقائياً عند الانتهاء.'
+            : 'Continue in your browser — you will return to the app automatically when done.');
       }
     } catch (e) {
       if (mounted) setState(() => _error = _friendly(e));
@@ -307,6 +311,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() {
       _busy = true;
+      _busyAction = 'email';
       _error = null;
       _notice = null;
     });
@@ -386,13 +391,62 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
         });
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyAction = null;
+        });
+      }
+    }
+  }
+
+  /// Passwordless sign-in / forgotten-password recovery via email code.
+  Future<void> _signInWithEmailCode() async {
+    final identifier = _emailCtrl.text.trim();
+    if (!identifier.contains('@')) {
+      setState(() => _error = _isArabic
+          ? 'أدخل بريدك الإلكتروني أولاً لتصلك رمز تسجيل الدخول.'
+          : 'Enter your email above first so we can send you a sign-in code.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _busyAction = 'code';
+      _error = null;
+      _notice = null;
+    });
+    try {
+      final clerk = ref.read(clerkAuthServiceProvider);
+      try {
+        await clerk.startEmailCodeSignIn(identifier: identifier);
+      } on VerificationNeededException catch (v) {
+        if (!mounted) return;
+        final code = await _promptVerificationCode();
+        if (code == null || code.isEmpty) {
+          throw UserFacingException(
+            english: 'Email verification was cancelled. You can request a new code by trying again.',
+            arabic: 'تم إلغاء التحقق من البريد. يمكنك طلب رمز جديد بالمحاولة مرة أخرى.',
+          );
+        }
+        final user = await clerk.verifySignInCode(signInId: v.flowId, code: code);
+        await _completeSignIn(user);
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = _friendly(e));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyAction = null;
+        });
+      }
     }
   }
 
   Future<void> _signInWithGoogle() async {
     setState(() {
       _busy = true;
+      _busyAction = 'google';
       _error = null;
       _notice = null;
     });
@@ -412,8 +466,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       _googlePending = true;
       if (mounted) {
         setState(() => _notice = _isArabic
-            ? 'أكمل تسجيل الدخول عبر جوجل في المتصفح، ثم عُد هنا وسجّل بنفس الحساب.'
-            : 'Finish Google sign-in in the browser, then return here and sign in with the same account.');
+            ? 'أكمل تسجيل الدخول في المتصفح — ستعود إلى التطبيق تلقائياً عند الانتهاء.'
+            : 'Continue in your browser — you will return to the app automatically when done.');
       }
     } catch (e) {
       if (mounted) setState(() => _error = _friendly(e));
@@ -432,7 +486,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
+            padding: EdgeInsets.fromLTRB(
+              20, 20, 20, 20 + MediaQuery.viewInsetsOf(context).bottom,
+            ),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: FlatSurfaceCard(
@@ -443,7 +499,21 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Icon(Icons.lock_person_rounded, size: 48, color: theme.colorScheme.primary),
+                      Center(
+                        child: Container(
+                          width: 72,
+                          height: 72,
+                          decoration: const BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [AppTheme.primaryIndigo, AppTheme.accentGreen],
+                            ),
+                          ),
+                          child: const Icon(Icons.lock_person_rounded, size: 36, color: Colors.white),
+                        ),
+                      ),
                       const SizedBox(height: 12),
                       Text(
                         'Chat Pro',
@@ -492,6 +562,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                         const SizedBox(height: 14),
                         TextFormField(
                           controller: _usernameCtrl,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [AutofillHints.username],
                           decoration: InputDecoration(
                             labelText: _isArabic ? 'اسم مستخدم فريد @' : 'Unique @username',
                             prefixIcon: const Icon(Icons.alternate_email_rounded),
@@ -509,6 +583,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                         const SizedBox(height: 12),
                         TextFormField(
                           controller: _displayNameCtrl,
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [AutofillHints.name],
                           decoration: InputDecoration(
                             labelText: _isArabic ? 'الاسم الظاهر' : 'Display Name',
                             prefixIcon: const Icon(Icons.badge_outlined),
@@ -522,18 +598,33 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                       TextFormField(
                         controller: _emailCtrl,
                         keyboardType: TextInputType.emailAddress,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        textInputAction: TextInputAction.next,
+                        autofillHints: const [AutofillHints.email],
                         decoration: InputDecoration(
                           labelText: _isArabic ? 'البريد الإلكتروني' : 'Email Address',
                           prefixIcon: const Icon(Icons.email_outlined),
                         ),
-                        validator: (v) => (v == null || !v.contains('@'))
-                            ? (_isArabic ? 'أدخل بريداً صحيحاً' : 'Enter a valid email')
-                            : null,
+                        validator: (v) {
+                          final value = (v ?? '').trim();
+                          final valid = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(value);
+                          return valid
+                              ? null
+                              : (_isArabic ? 'أدخل بريداً صحيحاً' : 'Enter a valid email');
+                        },
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _passwordCtrl,
                         obscureText: _obscurePassword,
+                        textInputAction: TextInputAction.done,
+                        autofillHints: [
+                          _isRegister ? AutofillHints.newPassword : AutofillHints.password,
+                        ],
+                        onFieldSubmitted: (_) {
+                          if (!_busy) _submitEmailAuth();
+                        },
                         decoration: InputDecoration(
                           labelText: _isArabic ? 'كلمة المرور' : 'Password',
                           prefixIcon: const Icon(Icons.password_rounded),
@@ -554,9 +645,22 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                             color: theme.colorScheme.errorContainer,
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Text(
-                            _error!,
-                            style: TextStyle(color: theme.colorScheme.onErrorContainer, fontSize: 13),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(Icons.error_outline_rounded,
+                                    size: 18, color: theme.colorScheme.onErrorContainer),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _error!,
+                                    style: TextStyle(color: theme.colorScheme.onErrorContainer, fontSize: 13),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
@@ -568,16 +672,29 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                             color: theme.colorScheme.primaryContainer,
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Text(
-                            _notice!,
-                            style: TextStyle(color: theme.colorScheme.onPrimaryContainer, fontSize: 13),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(Icons.info_outline_rounded,
+                                    size: 18, color: theme.colorScheme.onPrimaryContainer),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _notice!,
+                                    style: TextStyle(color: theme.colorScheme.onPrimaryContainer, fontSize: 13),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
                       const SizedBox(height: 18),
                       FilledButton(
                         onPressed: _busy ? null : _submitEmailAuth,
-                        child: _busy
+                        child: _busy && _busyAction == 'email'
                             ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
                             : Text(_isRegister
                                 ? (_isArabic ? 'إنشاء حساب مشفر' : 'Create Encrypted Account')
@@ -586,9 +703,45 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                       const SizedBox(height: 10),
                       OutlinedButton.icon(
                         onPressed: _busy ? null : _signInWithGoogle,
-                        icon: const Icon(Icons.g_mobiledata_rounded, size: 26),
+                        icon: _busy && _busyAction == 'google'
+                            ? const SizedBox(
+                                height: 20, width: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Container(
+                                width: 22,
+                                height: 22,
+                                alignment: Alignment.center,
+                                decoration: const BoxDecoration(
+                                  color: Colors.white,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Text(
+                                  'G',
+                                  style: TextStyle(
+                                    color: Color(0xFF4285F4),
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
                         label: Text(_isArabic ? 'المتابعة عبر جوجل' : 'Continue with Google'),
                       ),
+                      if (!_isRegister) ...[
+                        const SizedBox(height: 4),
+                        TextButton.icon(
+                          onPressed: _busy ? null : _signInWithEmailCode,
+                          icon: _busy && _busyAction == 'code'
+                              ? const SizedBox(
+                                  height: 16, width: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.mark_email_read_outlined, size: 18),
+                          label: Text(_isArabic
+                              ? 'تسجيل الدخول برمز عبر البريد (نسيت كلمة المرور؟)'
+                              : 'Sign in with an email code (forgot password?)'),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       TextButton(
                         onPressed: _busy
@@ -597,6 +750,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                                   _isRegister = !_isRegister;
                                   _error = null;
                                   _notice = null;
+                                  _formKey.currentState?.reset();
                                 }),
                         child: Text(
                           _isRegister

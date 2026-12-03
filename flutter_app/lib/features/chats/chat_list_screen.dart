@@ -712,35 +712,48 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           };
                         }).toList();
                         if (chats.isEmpty) {
+                          final isAr = Localizations.localeOf(context).languageCode == 'ar';
+                          final (emptyIcon, emptyText) = _showLockedVault
+                              ? (Icons.lock_rounded, isAr ? 'لا توجد محادثات مقفلة في الخزنة.' : 'No locked chats in your vault.')
+                              : _showArchived
+                                  ? (Icons.archive_outlined, isAr ? 'لا توجد محادثات مؤرشفة بعد. اضغط مطولاً على أي محادثة لأرشفتها.' : 'No archived chats yet. Long-press any chat to archive it.')
+                                  : switch (_filter) {
+                                      'unread' => (Icons.mark_chat_read_rounded, isAr ? 'أنت على اطلاع بكل شيء — لا رسائل غير مقروءة.' : 'You are all caught up — no unread chats.'),
+                                      'favorites' => (Icons.star_outline_rounded, isAr ? 'لا مفضلة بعد. حدّد الأصدقاء المقربين بنجمة لتراهم هنا.' : 'No favorites yet. Star close friends to pin them here.'),
+                                      'groups' => (Icons.groups_outlined, isAr ? 'لا توجد مجموعات بعد.' : 'No groups yet.'),
+                                      _ => (Icons.forum_outlined, isAr ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة مشفرة.' : 'Search a @username above to start an E2EE conversation.'),
+                                    };
                           return Center(
                             child: Padding(
                               padding: const EdgeInsets.all(32),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    _showLockedVault ? Icons.lock_rounded : Icons.forum_outlined,
-                                    size: 54,
-                                    color: theme.colorScheme.outline,
-                                  ),
+                                  Icon(emptyIcon, size: 54, color: theme.colorScheme.outline),
                                   const SizedBox(height: 12),
                                   Text(
-                                    _showLockedVault
-                                        ? 'No locked chats in your vault.'
-                                        : 'Search a @username above to start an E2EE conversation.',
+                                    emptyText,
                                     textAlign: TextAlign.center,
                                     style: theme.textTheme.bodyMedium?.copyWith(
                                       color: theme.colorScheme.onSurfaceVariant,
                                     ),
                                   ),
-                                  if (!_showLockedVault) ...[
+                                  if (!_showLockedVault && !_showArchived && _filter == 'all') ...[
                                     const SizedBox(height: 14),
+                                    FilledButton.icon(
+                                      onPressed: () => Navigator.of(context).push(
+                                        MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
+                                      ),
+                                      icon: const Icon(Icons.person_search_rounded),
+                                      label: Text(isAr ? 'العثور على الأصدقاء' : 'Find Friends'),
+                                    ),
+                                    const SizedBox(height: 8),
                                     OutlinedButton.icon(
                                       onPressed: () => Navigator.of(context).push(
                                         MaterialPageRoute<void>(builder: (_) => const MigrationAndImportScreen()),
                                       ),
                                       icon: const Icon(Icons.upload_file_rounded),
-                                      label: const Text('Import WhatsApp .txt History'),
+                                      label: Text(isAr ? 'استيراد سجل واتساب (.txt)' : 'Import WhatsApp .txt History'),
                                     ),
                                   ],
                                 ],

@@ -162,8 +162,8 @@ class ChatBubbleColors extends ThemeExtension<ChatBubbleColors> {
   factory ChatBubbleColors.forBrightness(Brightness b, ColorScheme scheme) {
     final isDark = b == Brightness.dark;
     return ChatBubbleColors(
-      outgoingBg: isDark ? AppTheme.outgoingBubble : const Color(0xFFD9FDD3),
-      outgoingFg: isDark ? Colors.white : const Color(0xFF111B21),
+      outgoingBg: isDark ? AppTheme.outgoingBubble : AppTheme.primaryIndigo,
+      outgoingFg: Colors.white,
       incomingBg: isDark ? AppTheme.elevatedCard : const Color(0xFFFFFFFF),
       incomingFg: scheme.onSurface,
       replyBarColor: AppTheme.accentGreen,
