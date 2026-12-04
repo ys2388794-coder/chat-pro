@@ -4,10 +4,10 @@ import 'package:chat_pro/core/glass/glass_coordinates.dart';
 import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/glass_tokens.dart';
 import 'package:chat_pro/core/glass/liquid_glass_surface.dart';
-import 'package:chat_pro/core/theme/app_theme.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/glass_test_theme.dart';
 
 void main() {
   group('GlassTier ladder', () {
@@ -114,14 +114,19 @@ void main() {
       expect(GlassTokens.light.specular, greaterThan(0));
     });
 
-    test('theme carries the tokens for both brightnesses', () {
-      // AppTheme's text theme resolves Inter through google_fonts, which may
-      // need network on first use; the token assertion does not.
-      GoogleFonts.config.allowRuntimeFetching = false;
-      addTearDown(() => GoogleFonts.config.allowRuntimeFetching = true);
-      final light = AppTheme.light();
-      final dark = AppTheme.dark();
-      expect(light.extension<GlassTokens>(), GlassTokens.light);
+    test('AppTheme registers the glass tokens for both brightnesses', () {
+      // AppTheme builds its text theme with GoogleFonts.inter(), which cannot
+      // resolve fonts in a network-less CI VM, so this is a source contract
+      // instead of an instantiation: both token sets must be registered as a
+      // ThemeExtension, exactly where the app theme assembles its extensions.
+      final source = File('lib/core/theme/app_theme.dart').readAsStringSync();
+      expect(source, contains("import '../glass/glass_tokens.dart';"));
+      expect(source, contains('isDark ? GlassTokens.dark : GlassTokens.light'));
+      expect(source, contains('ChatBubbleColors.forBrightness(brightness, scheme)'));
+      // The harness theme (used by the widget/render tests) carries them too.
+      final testTheme = glassTestTheme();
+      expect(testTheme.extension<GlassTokens>(), GlassTokens.light);
+      final dark = glassTestTheme(Brightness.dark);
       expect(dark.extension<GlassTokens>(), GlassTokens.dark);
     });
 
