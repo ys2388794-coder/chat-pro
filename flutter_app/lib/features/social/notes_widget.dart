@@ -1,82 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/db/app_database.dart';
-import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
-import '../chats/chat_service.dart';
+import 'notes_model.dart';
+import 'notes_repository.dart';
 
-/// Data model representing a 24-hour Instagram-style Note stored in Supabase `notes` (one row per author).
-class SocialNoteModel {
-  SocialNoteModel({
-    required this.uid,
-    required this.username,
-    required this.displayName,
-    required this.avatar,
-    required this.text,
-    required this.bgColorHex,
-    required this.textColorHex,
-    required this.audience,
-    required this.closeFriendUids,
-    required this.likedBy,
-    required this.viewedBy,
-    required this.createdAt,
-    required this.expiresAt,
-    this.songTitle = '',
-    this.songArtist = '',
-    this.songUrl = '',
-  });
-
-  final String uid;
-  final String username;
-  final String displayName;
-  final String avatar;
-  final String text;
-  final String bgColorHex;
-  final String textColorHex;
-  final String audience; // 'mutual' | 'close'
-  final List<String> closeFriendUids;
-  final List<String> likedBy;
-  final List<String> viewedBy;
-  final DateTime createdAt;
-  final DateTime expiresAt;
-  final String songTitle;
-  final String songArtist;
-  final String songUrl;
-
-  bool get hasMusic => songTitle.trim().isNotEmpty;
-  bool get isExpired => DateTime.now().isAfter(expiresAt);
-
- factory SocialNoteModel.fromRow(Map<String, dynamic> row) {
-    final created = DateTime.tryParse(row['created_at'] as String? ?? '') ?? DateTime.now();
-    final expires = DateTime.tryParse(row['expires_at'] as String? ?? '') ??
-        created.add(const Duration(hours: 24));
-
-    return SocialNoteModel(
-      uid: row['author_id'] as String? ?? '',
-      username: row['username'] as String? ?? 'user',
-      displayName: row['display_name'] as String? ?? 'User',
-      avatar: row['avatar_url'] as String? ?? '🦊',
-      text: row['text'] as String? ?? '',
-      bgColorHex: row['bg_hex'] as String? ?? '#FFFFFF',
-      textColorHex: row['text_hex'] as String? ?? '#111827',
-      audience: row['audience'] as String? ?? 'mutual',
-      closeFriendUids: List<String>.from(row['close_friend_uids'] as List? ?? const []),
-      likedBy: List<String>.from(row['liked_by'] as List? ?? const []),
-      viewedBy: List<String>.from(row['viewed_by'] as List? ?? const []),
-      createdAt: created,
-      expiresAt: expires,
-      songTitle: row['song_title'] as String? ?? '',
-      songArtist: row['song_artist'] as String? ?? '',
-      songUrl: row['music_url'] as String? ?? '',
-    );
-  }
-}
+export 'notes_model.dart';
+export 'notes_repository.dart';
 
 Color _parseHexColor(String hex, Color fallback) {
   final clean = hex.replaceAll('#', '').trim();
@@ -90,18 +27,33 @@ Color _parseHexColor(String hex, Color fallback) {
   return fallback;
 }
 
-String _formatRelativeTime(DateTime dt) {
-  final diff = DateTime.now().difference(dt);
+String _formatRelativeTime(DateTime dt, {DateTime? now}) {
+  final clock = (now ?? DateTime.now()).toUtc();
+  final diff = clock.difference(dt.toUtc());
   if (diff.inMinutes < 1) return 'now';
   if (diff.inHours < 1) return '${diff.inMinutes}m';
   if (diff.inHours < 24) return '${diff.inHours}h';
   return '1d';
 }
 
+String _formatExpiryRemaining(SocialNoteModel note, {DateTime? now}) {
+  final remaining = note.timeRemainingAt(now ?? DateTime.now());
+  if (remaining == Duration.zero) return 'Expired';
+  if (remaining.inHours >= 1) return '${remaining.inHours}h left';
+  if (remaining.inMinutes >= 1) return '${remaining.inMinutes}m left';
+  return '<1m left';
+}
+
 /// Animated 3-bar audio waveform (`|||`) shown when a Note has a music track attached.
 class AnimatedAudioWaveform extends StatefulWidget {
-  const AnimatedAudioWaveform({super.key, required this.color});
+  const AnimatedAudioWaveform({
+    super.key,
+    required this.color,
+    this.animate = true,
+  });
+
   final Color color;
+  final bool animate;
 
   @override
   State<AnimatedAudioWaveform> createState() => _AnimatedAudioWaveformState();
@@ -109,29 +61,44 @@ class AnimatedAudioWaveform extends StatefulWidget {
 
 class _AnimatedAudioWaveformState extends State<AnimatedAudioWaveform>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
+  AnimationController? _ctrl;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 650),
-    )..repeat(reverse: true);
+    if (widget.animate) {
+      _ctrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 650),
+      )..repeat(reverse: true);
+    }
   }
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _ctrl?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final disabled = !widget.animate || MediaQuery.disableAnimationsOf(context);
+    final ctrl = _ctrl;
+    if (disabled || ctrl == null) {
+      return SizedBox(
+        width: 14,
+        height: 14,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [_bar(7), _bar(11), _bar(6)],
+        ),
+      );
+    }
     return AnimatedBuilder(
-      animation: _ctrl,
+      animation: ctrl,
       builder: (_, __) {
-        final t = _ctrl.value;
+        final t = ctrl.value;
         final h1 = 4.0 + (t * 8.0);
         final h2 = 12.0 - (t * 7.0);
         final h3 = 5.0 + ((1.0 - t) * 7.0);
@@ -164,9 +131,15 @@ class _AnimatedAudioWaveformState extends State<AnimatedAudioWaveform>
 
 /// Auto-scrolling marquee text for Song Title & Artist inside the thought bubble.
 class _AutoScrollMarquee extends StatefulWidget {
-  const _AutoScrollMarquee({required this.text, required this.style});
+  const _AutoScrollMarquee({
+    required this.text,
+    required this.style,
+    this.animate = true,
+  });
+
   final String text;
   final TextStyle style;
+  final bool animate;
 
   @override
   State<_AutoScrollMarquee> createState() => _AutoScrollMarqueeState();
@@ -179,7 +152,13 @@ class _AutoScrollMarqueeState extends State<_AutoScrollMarquee> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _startScroll());
+    if (widget.animate) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !MediaQuery.disableAnimationsOf(context)) {
+          _startScroll();
+        }
+      });
+    }
   }
 
   void _startScroll() {
@@ -205,17 +184,29 @@ class _AutoScrollMarqueeState extends State<_AutoScrollMarquee> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.animate || MediaQuery.disableAnimationsOf(context)) {
+      return Text(
+        widget.text,
+        style: widget.style,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      );
+    }
     return SingleChildScrollView(
       controller: _scrollCtrl,
       scrollDirection: Axis.horizontal,
       physics: const NeverScrollableScrollPhysics(),
-      child: Text('${widget.text}    •    ${widget.text}', style: widget.style, maxLines: 1),
+      child: Text(
+        '${widget.text}    •    ${widget.text}',
+        style: widget.style,
+        maxLines: 1,
+      ),
     );
   }
 }
 
-/// Core Instagram-Style Thought Bubble floating directly above a circular Avatar,
-/// complete with two descending circular tail dots connecting to the top-left of the avatar.
+/// Flat Material 3 Thought Bubble floating above a circular Avatar,
+/// complete with two descending circular tail dots connecting to the avatar.
 class NoteThoughtBubble extends StatelessWidget {
   const NoteThoughtBubble({
     super.key,
@@ -224,6 +215,8 @@ class NoteThoughtBubble extends StatelessWidget {
     this.note,
     this.isOwnEmptyPlaceholder = false,
     this.avatarRadius = 32,
+    this.now,
+    this.animate = true,
     this.onTap,
   });
 
@@ -232,21 +225,35 @@ class NoteThoughtBubble extends StatelessWidget {
   final SocialNoteModel? note;
   final bool isOwnEmptyPlaceholder;
   final double avatarRadius;
+  final DateTime? now;
+  final bool animate;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final clock = now ?? DateTime.now();
 
     final defaultBg = isDark ? const Color(0xFF242B3B) : Colors.white;
     final defaultFg = theme.colorScheme.onSurface;
 
-    final bgColor = note != null ? _parseHexColor(note!.bgColorHex, defaultBg) : defaultBg;
-    final fgColor = note != null ? _parseHexColor(note!.textColorHex, defaultFg) : defaultFg;
-    final borderColor = isDark ? const Color(0xFF333D52) : const Color(0xFFE0E4EB);
+    final hasContent = note != null && !note!.isExpiredAt(clock);
+    final isCloseFriends =
+        hasContent && note!.audience == NoteAudience.closeFriends;
 
-    final hasContent = note != null && !note!.isExpired;
+    final bgColor = hasContent
+        ? _parseHexColor(note!.bgColorHex, defaultBg)
+        : defaultBg;
+    final fgColor = hasContent
+        ? _parseHexColor(note!.textColorHex, defaultFg)
+        : defaultFg;
+    final borderColor =
+        isDark ? const Color(0xFF333D52) : const Color(0xFFE0E4EB);
+
+    final ringColor = isCloseFriends
+        ? AppTheme.accentGreen
+        : theme.colorScheme.primary;
 
     return GestureDetector(
       onTap: onTap,
@@ -256,29 +263,18 @@ class NoteThoughtBubble extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              height: (avatarRadius * 2) + 38,
+              height: (avatarRadius * 2) + 42,
               child: Stack(
                 alignment: Alignment.bottomCenter,
                 clipBehavior: Clip.none,
                 children: [
-                  // Circular Avatar with Instagram-style gradient ring when
-                  // the contact has an active (unexpired) note/story.
+                  // Circular Avatar with flat Material 3 ring when active.
                   Container(
-                    padding: EdgeInsets.all(hasContent ? 2.6 : 0),
+                    padding: EdgeInsets.all(hasContent ? 2.5 : 0),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      gradient: hasContent
-                          ? const LinearGradient(
-                              colors: [
-                                Color(0xFFFEDA75),
-                                Color(0xFFFA7E1E),
-                                Color(0xFFD62976),
-                                Color(0xFF962FBF),
-                                Color(0xFF4F5BD5),
-                              ],
-                              begin: Alignment.bottomLeft,
-                              end: Alignment.topRight,
-                            )
+                      border: hasContent
+                          ? Border.all(color: ringColor, width: 2.5)
                           : null,
                     ),
                     child: Container(
@@ -287,22 +283,41 @@ class NoteThoughtBubble extends StatelessWidget {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: theme.colorScheme.surfaceContainerHigh,
-                        border: Border.all(
-                          color: hasContent && note!.audience == 'close'
-                              ? AppTheme.secondaryAccent
-                              : borderColor,
-                          width: hasContent && note!.audience == 'close' ? 2.5 : 1.5,
-                        ),
+                        border: Border.all(color: borderColor, width: 1),
                       ),
                       alignment: Alignment.center,
                       child: Text(
                         avatar,
-                        style: TextStyle(fontSize: avatarRadius * 0.95),
+                        style: TextStyle(fontSize: avatarRadius * 0.92),
                       ),
                     ),
                   ),
 
-                  // Floating Thought Bubble + Descending Tail Dots
+                  // Close-friends star indicator badge on the avatar.
+                  if (isCloseFriends)
+                    Positioned(
+                      right: 10,
+                      bottom: 2,
+                      child: Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: AppTheme.accentGreen,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: theme.scaffoldBackgroundColor,
+                            width: 1.5,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.star_rounded,
+                          size: 11,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+
+                  // Floating Thought Bubble + Descending Tail Dots.
                   if (hasContent || isOwnEmptyPlaceholder)
                     Positioned(
                       top: 0,
@@ -314,18 +329,14 @@ class NoteThoughtBubble extends StatelessWidget {
                         children: [
                           Container(
                             width: double.infinity,
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 7,
+                            ),
                             decoration: BoxDecoration(
                               color: bgColor,
                               borderRadius: BorderRadius.circular(16),
                               border: Border.all(color: borderColor, width: 1),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 3),
-                                ),
-                              ],
                             ),
                             child: hasContent
                                 ? Column(
@@ -334,11 +345,15 @@ class NoteThoughtBubble extends StatelessWidget {
                                       if (note!.hasMusic) ...[
                                         Row(
                                           children: [
-                                            AnimatedAudioWaveform(color: fgColor),
+                                            AnimatedAudioWaveform(
+                                              color: fgColor,
+                                              animate: animate,
+                                            ),
                                             const SizedBox(width: 5),
                                             Expanded(
                                               child: _AutoScrollMarquee(
-                                                text: '${note!.songTitle} · ${note!.songArtist}',
+                                                text: note!.song!.displayLabel,
+                                                animate: animate,
                                                 style: TextStyle(
                                                   fontSize: 10.5,
                                                   fontWeight: FontWeight.w700,
@@ -348,7 +363,8 @@ class NoteThoughtBubble extends StatelessWidget {
                                             ),
                                           ],
                                         ),
-                                        if (note!.text.trim().isNotEmpty) const SizedBox(height: 2),
+                                        if (note!.text.trim().isNotEmpty)
+                                          const SizedBox(height: 2),
                                       ],
                                       if (note!.text.trim().isNotEmpty)
                                         Text(
@@ -375,7 +391,7 @@ class NoteThoughtBubble extends StatelessWidget {
                                     ),
                                   ),
                           ),
-                          // Two descending circular tail dots connecting bubble to top-left of avatar
+                          // Two descending circular tail dots connecting bubble to avatar.
                           Padding(
                             padding: const EdgeInsets.only(left: 16),
                             child: Container(
@@ -384,7 +400,8 @@ class NoteThoughtBubble extends StatelessWidget {
                               decoration: BoxDecoration(
                                 color: bgColor,
                                 shape: BoxShape.circle,
-                                border: Border.all(color: borderColor, width: 1),
+                                border:
+                                    Border.all(color: borderColor, width: 1),
                               ),
                             ),
                           ),
@@ -396,7 +413,8 @@ class NoteThoughtBubble extends StatelessWidget {
                               decoration: BoxDecoration(
                                 color: bgColor,
                                 shape: BoxShape.circle,
-                                border: Border.all(color: borderColor, width: 1),
+                                border:
+                                    Border.all(color: borderColor, width: 1),
                               ),
                             ),
                           ),
@@ -428,105 +446,178 @@ class NoteThoughtBubble extends StatelessWidget {
 
 /// Horizontal scrollable Notes Tray placed at the top of `ChatListScreen`.
 class NotesTray extends ConsumerWidget {
-  const NotesTray({super.key, required this.me});
+  const NotesTray({
+    super.key,
+    required this.me,
+    this.contactsOverride,
+    this.now,
+    this.animate = true,
+  });
+
   final LocalAccount me;
 
-  @override
-  Future<List<SocialNoteModel>> _loadNotes() async {
-    try {
-      await supabaseService.ensureInitialized();
-      final rows = await supabaseService.client
-          .from('notes')
-          .select()
-          .gt('expires_at', DateTime.now().toUtc().toIso8601String())
-          .limit(40);
-      return (rows as List)
-          .map((r) => SocialNoteModel.fromRow(Map<String, dynamic>.from(r as Map)))
-          .where((n) => !n.isExpired)
-          .toList();
-    } catch (_) {
-      return const [];
-    }
-  }
+  /// Optional override for widget tests (skips SQLite contact stream when set).
+  final List<Contact>? contactsOverride;
+
+  /// Optional clock override for deterministic expiry testing.
+  final DateTime? now;
+
+  /// Controls waveform/marquee animation (set false in deterministic widget tests).
+  final bool animate;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final override = contactsOverride;
+    if (override != null) {
+      return _buildWithContacts(context, ref, override);
+    }
     final db = ref.watch(appDatabaseProvider);
-
     return StreamBuilder<List<Contact>>(
       stream: db.contactsDao.watchContacts(me.uid),
       builder: (context, contactSnap) {
-        final contacts = contactSnap.data ?? [];
-        final contactMap = {for (final c in contacts) c.peerUid: c};
+        return _buildWithContacts(context, ref, contactSnap.data ?? const []);
+      },
+    );
+  }
 
-        return FutureBuilder<List<SocialNoteModel>>(
-          future: _loadNotes(),
-          builder: (context, notesSnap) {
-            final parsed = notesSnap.data ?? [];
+  Widget _buildWithContacts(
+    BuildContext context,
+    WidgetRef ref,
+    List<Contact> contacts,
+  ) {
+    // Watching the refresh trigger reloads notes whenever one is posted, liked, replied to, or deleted.
+    final refreshTick = ref.watch(notesRefreshTriggerProvider);
+    final repo = ref.watch(notesRepositoryProvider);
+    final clock = now ?? DateTime.now();
 
-            final myNote = parsed.where((n) => n.uid == me.uid).firstOrNull;
-            final friendNotes = parsed.where((n) {
-              if (n.uid == me.uid) return false;
-              if (!contactMap.containsKey(n.uid)) return false;
-              if (n.audience == 'close' && !n.closeFriendUids.contains(me.uid)) return false;
-              return true;
-            }).toList();
+    final contactMap = {for (final c in contacts) c.peerUid: c};
+    final localContactIds = contactMap.keys.toSet();
 
-            return SizedBox(
-              height: 126,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                itemCount: (friendNotes.length + 1).toInt(),
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  if (index == 0) {
-                    return NoteThoughtBubble(
-                      avatar: me.avatar,
-                      labelBelow: 'Your note',
-                      note: myNote,
-                      isOwnEmptyPlaceholder: myNote == null,
-                      onTap: () {
-                        if (myNote == null) {
-                          NoteComposerSheet.show(context, ref, me);
-                        } else {
-                          OwnNoteSheet.show(context, ref, me, myNote, contactMap);
-                        }
-                      },
-                    );
-                  }
+    return FutureBuilder<List<SocialNoteModel>>(
+      key: ValueKey('notes-tray-$refreshTick-${me.uid}'),
+      future: repo.fetchActiveNotes(
+        viewerClerkUserId: me.uid,
+        localContactClerkUserIds: localContactIds,
+        now: clock,
+      ),
+      builder: (context, notesSnap) {
+        final activeNotes = (notesSnap.data ?? const <SocialNoteModel>[])
+            .where((n) => !n.isExpiredAt(clock))
+            .toList();
 
-                  final fNote = friendNotes[index - 1];
-                  final c = contactMap[fNote.uid];
-                  final label = c?.privateNickname ?? c?.displayName ?? fNote.displayName;
+        final myNote =
+            activeNotes.where((n) => n.clerkUserId == me.uid).firstOrNull;
+        final friendNotes =
+            activeNotes.where((n) => n.clerkUserId != me.uid).toList();
 
-                  return NoteThoughtBubble(
-                    avatar: c?.avatar ?? fNote.avatar,
-                    labelBelow: label,
-                    note: fNote,
-                    onTap: () => FriendNoteSheet.show(context, ref, me, fNote, label),
-                  );
-                },
-              ),
-            );
-          },
+        return SizedBox(
+          key: const Key('notes_tray'),
+          height: 144,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            itemCount: friendNotes.length + 1,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return NoteThoughtBubble(
+                  key: const Key('note_bubble_own'),
+                  avatar: me.avatar,
+                  labelBelow: 'Your note',
+                  note: myNote,
+                  isOwnEmptyPlaceholder: myNote == null,
+                  now: clock,
+                  animate: animate,
+                  onTap: () {
+                    if (myNote == null) {
+                      NoteComposerSheet.show(
+                        context,
+                        ref,
+                        me,
+                        now: now,
+                        animate: animate,
+                      );
+                    } else {
+                      OwnNoteSheet.show(
+                        context,
+                        ref,
+                        me,
+                        myNote,
+                        contactMap,
+                        now: now,
+                        animate: animate,
+                      );
+                    }
+                  },
+                );
+              }
+
+              final fNote = friendNotes[index - 1];
+              final c = contactMap[fNote.clerkUserId];
+              final label =
+                  c?.privateNickname ?? c?.displayName ?? fNote.displayName;
+
+              return NoteThoughtBubble(
+                key: Key('note_bubble_${fNote.clerkUserId}'),
+                avatar: c?.avatar ?? fNote.avatar,
+                labelBelow: label,
+                note: fNote,
+                now: clock,
+                animate: animate,
+                onTap: () => FriendNoteSheet.show(
+                  context,
+                  ref,
+                  me,
+                  fNote,
+                  label,
+                  now: now,
+                  animate: animate,
+                ),
+              );
+            },
+          ),
         );
       },
     );
   }
 }
 
-/// Interactive Note Composer Bottom Sheet (max 60 chars, music search/attach, custom bubble colors, audience selector).
+/// Interactive Flat Material 3 Note Composer Bottom Sheet:
+///  - Strict 60-character limit with live counter
+///  - Custom bubble background & text colors (presets + custom swatches)
+///  - Optional song attachment (free iTunes search + manual entry)
+///  - Audience selector: Mutuals vs Close Friends
 class NoteComposerSheet extends ConsumerStatefulWidget {
-  const NoteComposerSheet({super.key, required this.me, this.existing});
+  const NoteComposerSheet({
+    super.key,
+    required this.me,
+    this.existing,
+    this.now,
+    this.animate = true,
+  });
+
   final LocalAccount me;
   final SocialNoteModel? existing;
+  final DateTime? now;
+  final bool animate;
 
-  static Future<void> show(BuildContext context, WidgetRef ref, LocalAccount me, {SocialNoteModel? existing}) {
+  static Future<void> show(
+    BuildContext context,
+    WidgetRef ref,
+    LocalAccount me, {
+    SocialNoteModel? existing,
+    DateTime? now,
+    bool animate = true,
+  }) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => NoteComposerSheet(me: me, existing: existing),
+      builder: (_) => NoteComposerSheet(
+        me: me,
+        existing: existing,
+        now: now,
+        animate: animate,
+      ),
     );
   }
 
@@ -537,37 +628,38 @@ class NoteComposerSheet extends ConsumerStatefulWidget {
 class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
   late final TextEditingController _textCtrl;
   final _musicQueryCtrl = TextEditingController();
+  final _manualTitleCtrl = TextEditingController();
+  final _manualArtistCtrl = TextEditingController();
 
   String _bgColorHex = '#FFFFFF';
   String _textColorHex = '#111827';
-  String _audience = 'mutual'; // 'mutual' | 'close'
+  NoteAudience _audience = NoteAudience.mutuals;
   String _songTitle = '';
   String _songArtist = '';
   String _songUrl = '';
   bool _searchingMusic = false;
-  List<Map<String, dynamic>> _musicResults = [];
+  bool _showManualSong = false;
+  bool _showCustomColors = false;
+  List<Map<String, String>> _musicResults = [];
+  String? _errorText;
   bool _saving = false;
-
-  static const _colorPresets = [
-    {'bg': '#FFFFFF', 'fg': '#111827', 'label': 'Classic'},
-    {'bg': '#1E2433', 'fg': '#F9FAFB', 'label': 'Midnight'},
-    {'bg': '#5B4BDB', 'fg': '#FFFFFF', 'label': 'Indigo'},
-    {'bg': '#00A884', 'fg': '#FFFFFF', 'label': 'Emerald'},
-    {'bg': '#FDE68A', 'fg': '#78350F', 'label': 'Amber'},
-    {'bg': '#FCE7F3', 'fg': '#831843', 'label': 'Rose'},
-  ];
 
   @override
   void initState() {
     super.initState();
-    _textCtrl = TextEditingController(text: widget.existing?.text ?? '');
-    if (widget.existing != null) {
-      _bgColorHex = widget.existing!.bgColorHex;
-      _textColorHex = widget.existing!.textColorHex;
-      _audience = widget.existing!.audience;
-      _songTitle = widget.existing!.songTitle;
-      _songArtist = widget.existing!.songArtist;
-      _songUrl = widget.existing!.songUrl;
+    final existing = widget.existing;
+    _textCtrl = TextEditingController(
+      text: existing != null
+          ? NoteValidation.truncateToLimit(existing.text)
+          : '',
+    );
+    if (existing != null) {
+      _bgColorHex = existing.bgColorHex;
+      _textColorHex = existing.textColorHex;
+      _audience = existing.audience;
+      _songTitle = existing.songTitle;
+      _songArtist = existing.songArtist;
+      _songUrl = existing.songUrl;
     }
   }
 
@@ -575,10 +667,12 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
   void dispose() {
     _textCtrl.dispose();
     _musicQueryCtrl.dispose();
+    _manualTitleCtrl.dispose();
+    _manualArtistCtrl.dispose();
     super.dispose();
   }
 
-  /// Free iTunes Search API (no API key required, $0) to attach real song metadata & YouTube Music deep link.
+  /// Free iTunes Search API (no API key required, $0) to attach real song metadata.
   Future<void> _searchSongs(String query) async {
     if (query.trim().isEmpty) return;
     setState(() => _searchingMusic = true);
@@ -586,60 +680,88 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
       final uri = Uri.parse(
         'https://itunes.apple.com/search?term=${Uri.encodeComponent(query.trim())}&media=music&limit=6',
       );
-      final res = await http.get(uri);
+      final res = await http.get(uri).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200) {
         final body = jsonDecode(res.body) as Map<String, dynamic>;
         final items = (body['results'] as List<dynamic>? ?? []);
-        setState(() {
-          _musicResults = items.map((e) {
-            final track = e['trackName'] as String? ?? 'Unknown Track';
-            final artist = e['artistName'] as String? ?? 'Artist';
-            final ytSearch = Uri.encodeComponent('$track $artist');
-            return {
-              'title': track,
-              'artist': artist,
-              'url': 'https://music.youtube.com/search?q=$ytSearch',
-            };
-          }).toList();
-        });
+        if (mounted) {
+          setState(() {
+            _musicResults = items.map((e) {
+              final map = e as Map<String, dynamic>;
+              final track = map['trackName'] as String? ?? 'Unknown Track';
+              final artist = map['artistName'] as String? ?? 'Artist';
+              final ytSearch = Uri.encodeComponent('$track $artist');
+              return {
+                'title': track,
+                'artist': artist,
+                'url': 'https://music.youtube.com/search?q=$ytSearch',
+              };
+            }).toList();
+          });
+        }
       }
+    } catch (_) {
+      // Network unavailable — manual entry remains available.
     } finally {
       if (mounted) setState(() => _searchingMusic = false);
     }
   }
 
+  void _attachManualSong() {
+    final title = _manualTitleCtrl.text.trim();
+    final artist = _manualArtistCtrl.text.trim();
+    if (title.isEmpty) return;
+    final query = Uri.encodeComponent(
+      artist.isEmpty ? title : '$title $artist',
+    );
+    setState(() {
+      _songTitle = title;
+      _songArtist = artist;
+      _songUrl = 'https://music.youtube.com/search?q=$query';
+      _showManualSong = false;
+      _errorText = null;
+      _manualTitleCtrl.clear();
+      _manualArtistCtrl.clear();
+    });
+  }
+
   Future<void> _publishNote() async {
-    if (_textCtrl.text.trim().isEmpty && _songTitle.isEmpty) return;
-    setState(() => _saving = true);
+    final song = _songTitle.trim().isNotEmpty
+        ? NoteSong(title: _songTitle, artist: _songArtist, url: _songUrl)
+        : null;
+    final validationError = NoteValidation.validateNoteInput(
+      text: _textCtrl.text,
+      song: song,
+    );
+    if (validationError != null) {
+      setState(() => _errorText = validationError);
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _errorText = null;
+    });
 
     try {
-      final db = ref.read(appDatabaseProvider);
-      final closeFriends = _audience == 'close'
-          ? await db.contactsDao.getCloseFriendUids(widget.me.uid)
-          : <String>[];
-
-      final now = DateTime.now();
-      final expires = now.add(const Duration(hours: 24));
-
-      await supabaseService.ensureInitialized();
-      await supabaseService.client.from('notes').upsert({
-        'author_id': widget.me.uid,
-        'text': _textCtrl.text.trim(),
-        'bg_hex': _bgColorHex,
-        'text_hex': _textColorHex,
-        'audience': _audience,
-        'close_friend_uids': closeFriends,
-        'song_title': _songTitle,
-        'song_artist': _songArtist,
-        'music_url': _songUrl,
-        'liked_by': <String>[],
-        'viewed_by': <String>[],
-        'created_at': now.toUtc().toIso8601String(),
-        'expires_at': expires.toUtc().toIso8601String(),
-        'updated_at': now.toUtc().toIso8601String(),
-      });
-
+      await ref.read(notesRepositoryProvider).upsertNote(
+            clerkUserId: widget.me.uid,
+            username: widget.me.username,
+            displayName: widget.me.displayName,
+            avatar: widget.me.avatar,
+            text: _textCtrl.text.trim(),
+            bgColorHex: _bgColorHex,
+            textColorHex: _textColorHex,
+            audience: _audience,
+            song: song,
+            now: widget.now,
+          );
+      ref.read(notesRefreshTriggerProvider.notifier).state++;
       if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorText = e.toString());
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -648,8 +770,13 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final clock = widget.now ?? DateTime.now();
+    final charCount = NoteValidation.charCount(_textCtrl.text);
+    final overLimit = charCount > NoteValidation.maxTextLength;
+
     final previewNote = SocialNoteModel(
-      uid: widget.me.uid,
+      id: widget.existing?.id ?? 'preview',
+      clerkUserId: widget.me.uid,
       username: widget.me.username,
       displayName: widget.me.displayName,
       avatar: widget.me.avatar,
@@ -657,18 +784,20 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
       bgColorHex: _bgColorHex,
       textColorHex: _textColorHex,
       audience: _audience,
-      closeFriendUids: const [],
-      likedBy: const [],
-      viewedBy: const [],
-      createdAt: DateTime.now(),
-      expiresAt: DateTime.now().add(const Duration(hours: 24)),
+      createdAt: clock,
+      expiresAt: clock.add(NoteValidation.noteTtl),
       songTitle: _songTitle,
       songArtist: _songArtist,
       songUrl: _songUrl,
     );
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 14, 16, MediaQuery.of(context).viewInsets.bottom + 20),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        14,
+        16,
+        MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -676,9 +805,14 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
           children: [
             Row(
               children: [
-                Text('New Note (24h)', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+                Text(
+                  'New Note (24h)',
+                  style: theme.textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
+                ),
                 const Spacer(),
                 FilledButton(
+                  key: const Key('note_composer_share_btn'),
                   onPressed: _saving ? null : _publishNote,
                   child: const Text('Share'),
                 ),
@@ -691,49 +825,153 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
                 labelBelow: '@${widget.me.username}',
                 note: previewNote,
                 avatarRadius: 38,
+                now: clock,
+                animate: widget.animate,
               ),
             ),
             const SizedBox(height: 14),
             TextField(
+              key: const Key('note_composer_text_field'),
               controller: _textCtrl,
-              maxLength: 60,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
+              maxLength: NoteValidation.maxTextLength,
+              maxLengthEnforcement: MaxLengthEnforcement.enforced,
+              inputFormatters: [
+                LengthLimitingTextInputFormatter(NoteValidation.maxTextLength),
+              ],
+              onChanged: (_) => setState(() => _errorText = null),
+              decoration: InputDecoration(
                 hintText: 'Share a thought (up to 60 chars)...',
+                errorText: _errorText,
+                counterText: '',
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 4, right: 8),
+              child: Text(
+                '$charCount/${NoteValidation.maxTextLength}',
+                key: const Key('note_composer_char_count'),
+                textAlign: TextAlign.end,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: overLimit
+                      ? theme.colorScheme.error
+                      : theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
             const SizedBox(height: 8),
-            // Bubble Style Presets
-            SizedBox(
-              height: 38,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _colorPresets.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final preset = _colorPresets[i];
-                  final selected = preset['bg'] == _bgColorHex;
-                  return ChoiceChip(
-                    label: Text(preset['label']!),
-                    selected: selected,
-                    onSelected: (_) => setState(() {
-                      _bgColorHex = preset['bg']!;
-                      _textColorHex = preset['fg']!;
-                    }),
-                  );
-                },
-              ),
+            // Bubble Style Presets + Custom Colour toggle
+            Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 38,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: NoteColorPreset.presets.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, i) {
+                        final preset = NoteColorPreset.presets[i];
+                        final selected = preset.bgHex == _bgColorHex &&
+                            preset.textHex == _textColorHex;
+                        return ChoiceChip(
+                          label: Text(preset.label),
+                          selected: selected,
+                          onSelected: (_) => setState(() {
+                            _bgColorHex = preset.bgHex;
+                            _textColorHex = preset.textHex;
+                          }),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                IconButton(
+                  key: const Key('note_composer_custom_color_toggle'),
+                  tooltip: 'Custom colors',
+                  icon: Icon(
+                    _showCustomColors
+                        ? Icons.palette_rounded
+                        : Icons.palette_outlined,
+                  ),
+                  onPressed: () =>
+                      setState(() => _showCustomColors = !_showCustomColors),
+                ),
+              ],
             ),
+            if (_showCustomColors) ...[
+              const SizedBox(height: 8),
+              FlatSurfaceCard(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Bubble color',
+                      style: theme.textTheme.labelMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final hex in NoteColorPreset.customBgSwatches)
+                          _ColorSwatchDot(
+                            key: Key('note_bg_swatch_$hex'),
+                            hex: hex,
+                            selected: _bgColorHex.toUpperCase() == hex,
+                            onTap: () => setState(() => _bgColorHex = hex),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Text color',
+                      style: theme.textTheme.labelMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final hex in NoteColorPreset.customTextSwatches)
+                          _ColorSwatchDot(
+                            key: Key('note_fg_swatch_$hex'),
+                            hex: hex,
+                            selected: _textColorHex.toUpperCase() == hex,
+                            onTap: () => setState(() => _textColorHex = hex),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
-            // Music Attachment Section
+            // Optional Song Attachment Section
             if (_songTitle.isNotEmpty)
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 12),
                 tileColor: theme.colorScheme.surfaceContainerLow,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
                 leading: const Icon(Icons.music_note_rounded),
-                title: Text(_songTitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Text(_songArtist, maxLines: 1, overflow: TextOverflow.ellipsis),
+                title: Text(
+                  _songTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: _songArtist.isNotEmpty
+                    ? Text(
+                        _songArtist,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      )
+                    : null,
                 trailing: IconButton(
                   icon: const Icon(Icons.close_rounded),
                   onPressed: () => setState(() {
@@ -756,6 +994,48 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
                 ),
                 onSubmitted: _searchSongs,
               ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  key: const Key('note_composer_manual_song_toggle'),
+                  onPressed: () =>
+                      setState(() => _showManualSong = !_showManualSong),
+                  icon: const Icon(Icons.edit_note_rounded, size: 18),
+                  label: Text(
+                    _showManualSong ? 'Hide manual song' : 'Type song manually',
+                  ),
+                ),
+              ),
+              if (_showManualSong)
+                FlatSurfaceCard(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        key: const Key('note_composer_song_title_field'),
+                        controller: _manualTitleCtrl,
+                        decoration: const InputDecoration(
+                          hintText: 'Song title',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        key: const Key('note_composer_song_artist_field'),
+                        controller: _manualArtistCtrl,
+                        decoration: const InputDecoration(
+                          hintText: 'Artist (optional)',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      FilledButton.tonal(
+                        key: const Key('note_composer_attach_song_btn'),
+                        onPressed: _attachManualSong,
+                        child: const Text('Attach song'),
+                      ),
+                    ],
+                  ),
+                ),
               if (_searchingMusic) const LinearProgressIndicator(),
               for (final track in _musicResults)
                 ListTile(
@@ -769,20 +1049,21 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
                     _songUrl = track['url']!;
                     _musicResults = [];
                     _musicQueryCtrl.clear();
+                    _errorText = null;
                   }),
                 ),
             ],
             const SizedBox(height: 12),
-            // Audience Selector: Mutual Contacts vs Close Friends
-            SegmentedButton<String>(
+            // Audience Selector: Mutuals vs Close Friends
+            SegmentedButton<NoteAudience>(
               segments: const [
-                ButtonSegment(
-                  value: 'mutual',
+                ButtonSegment<NoteAudience>(
+                  value: NoteAudience.mutuals,
                   icon: Icon(Icons.people_alt_outlined),
-                  label: Text('Mutual Contacts'),
+                  label: Text('Mutuals'),
                 ),
-                ButtonSegment(
-                  value: 'close',
+                ButtonSegment<NoteAudience>(
+                  value: NoteAudience.closeFriends,
                   icon: Icon(Icons.stars_rounded),
                   label: Text('Close Friends'),
                 ),
@@ -797,49 +1078,80 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
   }
 }
 
-/// Read-modify-write helper for the notes array columns (liked_by/viewed_by).
-Future<void> _appendNoteArray(String authorId, String column, String uid, {required bool add}) async {
-  try {
-    await supabaseService.ensureInitialized();
-    final row = await supabaseService.client
-        .from('notes')
-        .select(column)
-        .eq('author_id', authorId)
-        .maybeSingle();
-    final current = List<String>.from((row?[column] as List?) ?? const []);
-    if (add && !current.contains(uid)) current.add(uid);
-    if (!add) current.remove(uid);
-    await supabaseService.client.from('notes').update({column: current}).eq('author_id', authorId);
-  } catch (_) {}
+class _ColorSwatchDot extends StatelessWidget {
+  const _ColorSwatchDot({
+    super.key,
+    required this.hex,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String hex;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = _parseHexColor(hex, Colors.white);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 28,
+        height: 28,
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: selected
+                ? theme.colorScheme.primary
+                : theme.colorScheme.outlineVariant,
+            width: selected ? 3 : 1.2,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
-/// Bottom Sheet when tapping a Friend's Note: shows note, music link, quick emoji reactions, Heart toggle & direct E2EE reply.
+/// Bottom Sheet when tapping a Friend's Note:
+/// shows note bubble, optional song link, likes (count + likers + heart toggle),
+/// replies list, quick emoji reactions, and direct 1:1 reply routing to the author's chat.
 class FriendNoteSheet extends ConsumerStatefulWidget {
   const FriendNoteSheet({
     super.key,
     required this.me,
     required this.note,
     required this.displayName,
+    this.now,
+    this.animate = true,
   });
 
   final LocalAccount me;
   final SocialNoteModel note;
   final String displayName;
+  final DateTime? now;
+  final bool animate;
 
   static Future<void> show(
     BuildContext context,
     WidgetRef ref,
     LocalAccount me,
     SocialNoteModel note,
-    String displayName,
-  ) {
-    // Record view (best-effort).
-    unawaited(_appendNoteArray(note.uid, 'viewed_by', me.uid, add: true));
-
+    String displayName, {
+    DateTime? now,
+    bool animate = true,
+  }) {
     return showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => FriendNoteSheet(me: me, note: note, displayName: displayName),
+      builder: (_) => FriendNoteSheet(
+        me: me,
+        note: note,
+        displayName: displayName,
+        now: now,
+        animate: animate,
+      ),
     );
   }
 
@@ -849,14 +1161,20 @@ class FriendNoteSheet extends ConsumerStatefulWidget {
 
 class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
   final _replyCtrl = TextEditingController();
+  late List<NoteLike> _likes;
+  late List<NoteReply> _replies;
   late bool _liked;
+  bool _sendingReply = false;
 
   static const _quickEmojis = ['❤️', '😂', '🔥', '😮', '👏', '🥹'];
 
   @override
   void initState() {
     super.initState();
-    _liked = widget.note.likedBy.contains(widget.me.uid);
+    _likes = List<NoteLike>.from(widget.note.likes);
+    _replies = List<NoteReply>.from(widget.note.replies);
+    _liked = widget.note.isLikedBy(widget.me.uid);
+    unawaited(_refreshActivity());
   }
 
   @override
@@ -865,32 +1183,96 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
     super.dispose();
   }
 
+  Future<void> _refreshActivity() async {
+    try {
+      final repo = ref.read(notesRepositoryProvider);
+      final freshLikes = await repo.fetchLikes(widget.note.id);
+      final freshReplies = await repo.fetchReplies(widget.note.id);
+      if (!mounted) return;
+      setState(() {
+        if (freshLikes.isNotEmpty || _likes.isEmpty) {
+          _likes = freshLikes;
+          _liked = _likes.any((l) => l.clerkUserId == widget.me.uid);
+        }
+        if (freshReplies.isNotEmpty || _replies.isEmpty) {
+          _replies = freshReplies;
+        }
+      });
+    } catch (_) {}
+  }
+
   Future<void> _toggleLike() async {
-    setState(() => _liked = !_liked);
-    await _appendNoteArray(widget.note.uid, 'liked_by', widget.me.uid, add: _liked);
+    final repo = ref.read(notesRepositoryProvider);
+    final currentSnapshot = widget.note.copyWith(likes: _likes);
+    final nowLiked = await repo.toggleLike(
+      note: currentSnapshot,
+      likerClerkUserId: widget.me.uid,
+      likerDisplayName: widget.me.displayName,
+      likerUsername: widget.me.username,
+      likerAvatar: widget.me.avatar,
+    );
+    if (!mounted) return;
+    setState(() {
+      _liked = nowLiked;
+      if (nowLiked) {
+        if (!_likes.any((l) => l.clerkUserId == widget.me.uid)) {
+          _likes = [
+            NoteLike(
+              id: '${widget.note.id}_${widget.me.uid}',
+              noteId: widget.note.id,
+              clerkUserId: widget.me.uid,
+              displayName: widget.me.displayName,
+              username: widget.me.username,
+              avatar: widget.me.avatar,
+              createdAt: (widget.now ?? DateTime.now()).toUtc(),
+            ),
+            ..._likes,
+          ];
+        }
+      } else {
+        _likes = _likes.where((l) => l.clerkUserId != widget.me.uid).toList();
+      }
+    });
+    ref.read(notesRefreshTriggerProvider.notifier).state++;
   }
 
   Future<void> _sendReply(String text) async {
     final clean = text.trim();
-    if (clean.isEmpty) return;
+    if (clean.isEmpty || _sendingReply) return;
 
-    final noteSnippet = widget.note.text.isNotEmpty
-        ? '"${widget.note.text}"'
-        : '🎵 ${widget.note.songTitle}';
-    final quotedBody = 'Replied to your note ($noteSnippet):\n$clean';
+    setState(() => _sendingReply = true);
+    try {
+      final result = await ref.read(notesRepositoryProvider).replyToNote(
+            note: widget.note,
+            replierClerkUserId: widget.me.uid,
+            replierDisplayName: widget.me.displayName,
+            replierUsername: widget.me.username,
+            replierAvatar: widget.me.avatar,
+            replyText: clean,
+            now: widget.now,
+          );
+      _replyCtrl.clear();
+      ref.read(notesRefreshTriggerProvider.notifier).state++;
 
-    await ref.read(chatServiceProvider).sendTextMessage(
-          myUid: widget.me.uid,
-          myName: widget.me.displayName,
-          peerUid: widget.note.uid,
-          body: quotedBody,
-        );
-
-    if (mounted) {
-      Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Sent E2EE reply to @${widget.note.username}')),
+      if (!mounted) return;
+      final openChat = ref.read(openDirectChatProvider);
+      final navigator = Navigator.of(context);
+      final parentContext = navigator.context;
+      navigator.pop();
+      await openChat(
+        parentContext,
+        peerClerkUserId: result.targetPeerClerkUserId,
+        title: widget.displayName,
+        avatar: widget.note.avatar,
       );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not send reply: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _sendingReply = false);
     }
   }
 
@@ -898,242 +1280,325 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final n = widget.note;
+    final clock = widget.now ?? DateTime.now();
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).viewInsets.bottom + 20),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                child: Text(n.avatar, style: const TextStyle(fontSize: 22)),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
+      padding: EdgeInsets.fromLTRB(
+        16,
+        16,
+        16,
+        MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                CircleAvatar(
+                  radius: 22,
+                  backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                  child: Text(n.avatar, style: const TextStyle(fontSize: 22)),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              widget.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          if (n.audience == NoteAudience.closeFriends) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppTheme.accentGreen
+                                    .withValues(alpha: 0.16),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Text(
+                                'Close Friends',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.accentGreen,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      Text(
+                        '@${n.username} · ${_formatRelativeTime(n.createdAt, now: clock)} · ${_formatExpiryRemaining(n, now: clock)}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: const Key('note_like_button'),
+                  tooltip: _liked ? 'Unlike note' : 'Like note',
+                  icon: Icon(
+                    _liked
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    color: _liked ? Colors.red : null,
+                  ),
+                  onPressed: _toggleLike,
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FlatSurfaceCard(
+                color: _parseHexColor(
+                  n.bgColorHex,
+                  theme.colorScheme.surfaceContainerLow,
+                ),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(widget.displayName, style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                    Text(
-                      '@${n.username} · ${_formatRelativeTime(n.createdAt)}',
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                    ),
+                    if (n.hasMusic)
+                      InkWell(
+                        onTap: () {
+                          if (n.songUrl.isNotEmpty) {
+                            launchUrl(
+                              Uri.parse(n.songUrl),
+                              mode: LaunchMode.externalApplication,
+                            );
+                          }
+                        },
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            AnimatedAudioWaveform(
+                              color: _parseHexColor(
+                                n.textColorHex,
+                                theme.colorScheme.onSurface,
+                              ),
+                              animate: widget.animate,
+                            ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                n.song!.displayLabel,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: _parseHexColor(
+                                    n.textColorHex,
+                                    theme.colorScheme.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Icon(
+                              Icons.open_in_new_rounded,
+                              size: 14,
+                              color: _parseHexColor(
+                                n.textColorHex,
+                                theme.colorScheme.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (n.hasMusic && n.text.isNotEmpty)
+                      const SizedBox(height: 8),
+                    if (n.text.isNotEmpty)
+                      Text(
+                        n.text,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: _parseHexColor(
+                            n.textColorHex,
+                            theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
-              IconButton(
-                icon: Icon(
-                  _liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                  color: _liked ? Colors.red : null,
-                ),
-                onPressed: _toggleLike,
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          SizedBox(
-            width: double.infinity,
-            child: FlatSurfaceCard(
-              color: _parseHexColor(n.bgColorHex, theme.colorScheme.surfaceContainerLow),
+            ),
+            const SizedBox(height: 12),
+            // Likes summary & list
+            Container(
+              key: const Key('note_likes_section'),
               child: Column(
-                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (n.hasMusic)
-                    InkWell(
-                      onTap: () {
-                        if (n.songUrl.isNotEmpty) {
-                          launchUrl(Uri.parse(n.songUrl), mode: LaunchMode.externalApplication);
-                        }
-                      },
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          AnimatedAudioWaveform(
-                            color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              '${n.songTitle} — ${n.songArtist}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
-                              ),
+                  Row(
+                    children: [
+                      const Icon(Icons.favorite_rounded,
+                          size: 16, color: Colors.red),
+                      const SizedBox(width: 6),
+                      Text(
+                        _likes.length == 1
+                            ? '1 like'
+                            : '${_likes.length} likes',
+                        key: const Key('note_like_count'),
+                        style: theme.textTheme.labelLarge
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                  if (_likes.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final like in _likes.take(8))
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            avatar: Text(
+                              like.avatar.isNotEmpty ? like.avatar : '🦊',
+                            ),
+                            label: Text(
+                              like.displayName.isNotEmpty
+                                  ? like.displayName
+                                  : (like.username.isNotEmpty
+                                      ? '@${like.username}'
+                                      : like.clerkUserId),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.open_in_new_rounded,
-                            size: 14,
-                            color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
-                          ),
-                        ],
-                      ),
+                      ],
                     ),
-                  if (n.hasMusic && n.text.isNotEmpty) const SizedBox(height: 8),
-                  if (n.text.isNotEmpty)
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            // Replies section
+            Container(
+              key: const Key('note_replies_section'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _replies.length == 1
+                        ? '1 reply'
+                        : '${_replies.length} replies',
+                    style: theme.textTheme.labelLarge
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  if (_replies.isEmpty)
                     Text(
-                      n.text,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: _parseHexColor(n.textColorHex, theme.colorScheme.onSurface),
+                      'No replies yet — reply below to message @${n.username} in 1:1 chat.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 150),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: _replies.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 6),
+                        itemBuilder: (_, i) {
+                          final r = _replies[i];
+                          final name = r.displayName.isNotEmpty
+                              ? r.displayName
+                              : (r.username.isNotEmpty
+                                  ? '@${r.username}'
+                                  : r.clerkUserId);
+                          return FlatSurfaceCard(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            radius: 12,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  r.avatar.isNotEmpty ? r.avatar : '🦊',
+                                  style: const TextStyle(fontSize: 18),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '$name · ${_formatRelativeTime(r.createdAt, now: clock)}',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(r.body),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: _quickEmojis
-                .map(
-                  (emoji) => InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => _sendReply(emoji),
-                    child: Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Text(emoji, style: const TextStyle(fontSize: 24)),
-                    ),
-                  ),
-                )
-                .toList(),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _replyCtrl,
-                  decoration: InputDecoration(
-                    hintText: 'Reply to @${n.username}...',
-                  ),
-                  onSubmitted: _sendReply,
-                ),
-              ),
-              const SizedBox(width: 8),
-              IconButton.filled(
-                icon: const Icon(Icons.send_rounded),
-                onPressed: () => _sendReply(_replyCtrl.text),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Bottom Sheet when tapping "Your note": shows text, audience badge, liked/viewed friends with quick DM icons,
-/// plus "Leave a new note" & "Delete note".
-class OwnNoteSheet extends ConsumerWidget {
-  const OwnNoteSheet({
-    super.key,
-    required this.me,
-    required this.note,
-    required this.contactMap,
-  });
-
-  final LocalAccount me;
-  final SocialNoteModel note;
-  final Map<String, Contact> contactMap;
-
-  static Future<void> show(
-    BuildContext context,
-    WidgetRef ref,
-    LocalAccount me,
-    SocialNoteModel note,
-    Map<String, Contact> contactMap,
-  ) {
-    return showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => OwnNoteSheet(me: me, note: note, contactMap: contactMap),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
-    final audienceText = note.audience == 'close'
-        ? 'Shared with Close Friends'
-        : 'Shared with mutual friends';
-
-    final interactionUids = {...note.likedBy, ...note.viewedBy}.toList();
-
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: NoteThoughtBubble(
-                avatar: me.avatar,
-                labelBelow: audienceText,
-                note: note,
-                avatarRadius: 36,
-              ),
-            ),
-            const SizedBox(height: 14),
-            if (interactionUids.isNotEmpty) ...[
-              Text(
-                'Activity (${note.likedBy.length} likes · ${note.viewedBy.length} views)',
-                style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 180),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: interactionUids.length,
-                  itemBuilder: (_, i) {
-                    final uid = interactionUids[i];
-                    final c = contactMap[uid];
-                    final liked = note.likedBy.contains(uid);
-                    return ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: CircleAvatar(child: Text(c?.avatar ?? '🦊')),
-                      title: Text(c?.privateNickname ?? c?.displayName ?? uid),
-                      subtitle: Text(liked ? '❤️ Liked your note' : '👁 Viewed'),
-                      trailing: IconButton(
-                        tooltip: 'Send message',
-                        icon: const Icon(Icons.send_outlined, size: 20),
-                        onPressed: () {
-                          Navigator.of(context).pop();
-                        },
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: _quickEmojis
+                  .map(
+                    (emoji) => InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: _sendingReply ? null : () => _sendReply(emoji),
+                      child: Padding(
+                        padding: const EdgeInsets.all(6),
+                        child: Text(emoji, style: const TextStyle(fontSize: 24)),
                       ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
-            FilledButton(
-              onPressed: () {
-                Navigator.of(context).pop();
-                NoteComposerSheet.show(context, ref, me, existing: note);
-              },
-              child: const Text('Leave a new note'),
+                    ),
+                  )
+                  .toList(),
             ),
-            const SizedBox(height: 8),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
-              onPressed: () async {
-                try {
-                  await supabaseService.ensureInitialized();
-                  await supabaseService.client.from('notes').delete().eq('author_id', me.uid);
-                } catch (_) {}
-                if (context.mounted) Navigator.of(context).pop();
-              },
-              child: const Text('Delete note'),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const Key('note_reply_field'),
+                    controller: _replyCtrl,
+                    decoration: InputDecoration(
+                      hintText: 'Reply to @${n.username}...',
+                    ),
+                    onSubmitted: _sendReply,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filled(
+                  key: const Key('note_reply_send_btn'),
+                  icon: const Icon(Icons.send_rounded),
+                  onPressed:
+                      _sendingReply ? null : () => _sendReply(_replyCtrl.text),
+                ),
+              ],
             ),
           ],
         ),
@@ -1142,36 +1607,316 @@ class OwnNoteSheet extends ConsumerWidget {
   }
 }
 
-/// Profile Header Avatar wrapper displaying the user's active Thought Bubble hovering above their profile avatar.
-class ProfileNoteAvatar extends ConsumerWidget {
-  const ProfileNoteAvatar({super.key, required this.me});
-  final LocalAccount me;
+/// Bottom Sheet when tapping "Your note": shows note preview, audience badge,
+/// expiry countdown, likes list, replies list (tap to jump to 1:1 chat),
+/// plus "Leave a new note" & "Delete note".
+class OwnNoteSheet extends ConsumerStatefulWidget {
+  const OwnNoteSheet({
+    super.key,
+    required this.me,
+    required this.note,
+    required this.contactMap,
+    this.now,
+    this.animate = true,
+  });
 
-  @override
-  Future<SocialNoteModel?> _loadMyNote() async {
-    try {
-      await supabaseService.ensureInitialized();
-      final row = await supabaseService.client
-          .from('notes')
-          .select()
-          .eq('author_id', me.uid)
-          .maybeSingle();
-      if (row == null) return null;
-      final parsed = SocialNoteModel.fromRow(Map<String, dynamic>.from(row));
-      return parsed.isExpired ? null : parsed;
-    } catch (_) {
-      return null;
-    }
+  final LocalAccount me;
+  final SocialNoteModel note;
+  final Map<String, Contact> contactMap;
+  final DateTime? now;
+  final bool animate;
+
+  static Future<void> show(
+    BuildContext context,
+    WidgetRef ref,
+    LocalAccount me,
+    SocialNoteModel note,
+    Map<String, Contact> contactMap, {
+    DateTime? now,
+    bool animate = true,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => OwnNoteSheet(
+        me: me,
+        note: note,
+        contactMap: contactMap,
+        now: now,
+        animate: animate,
+      ),
+    );
   }
 
   @override
+  ConsumerState<OwnNoteSheet> createState() => _OwnNoteSheetState();
+}
+
+class _OwnNoteSheetState extends ConsumerState<OwnNoteSheet> {
+  late List<NoteLike> _likes;
+  late List<NoteReply> _replies;
+
+  @override
+  void initState() {
+    super.initState();
+    _likes = List<NoteLike>.from(widget.note.likes);
+    _replies = List<NoteReply>.from(widget.note.replies);
+    unawaited(_refreshActivity());
+  }
+
+  Future<void> _refreshActivity() async {
+    try {
+      final repo = ref.read(notesRepositoryProvider);
+      final freshLikes = await repo.fetchLikes(widget.note.id);
+      final freshReplies = await repo.fetchReplies(widget.note.id);
+      if (!mounted) return;
+      setState(() {
+        if (freshLikes.isNotEmpty || _likes.isEmpty) _likes = freshLikes;
+        if (freshReplies.isNotEmpty || _replies.isEmpty) {
+          _replies = freshReplies;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _openChatWith(String peerClerkUserId, String name, String avatar) async {
+    final openChat = ref.read(openDirectChatProvider);
+    final navigator = Navigator.of(context);
+    final parentContext = navigator.context;
+    navigator.pop();
+    await openChat(
+      parentContext,
+      peerClerkUserId: peerClerkUserId,
+      title: name,
+      avatar: avatar,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final clock = widget.now ?? DateTime.now();
+    final audienceText =
+        '${widget.note.audience.sharedLabel} · ${_formatExpiryRemaining(widget.note, now: clock)}';
+
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: NoteThoughtBubble(
+                  avatar: widget.me.avatar,
+                  labelBelow: '',
+                  note: widget.note,
+                  avatarRadius: 36,
+                  now: clock,
+                  animate: widget.animate,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Center(
+                child: Text(
+                  audienceText,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: widget.note.audience == NoteAudience.closeFriends
+                        ? AppTheme.accentGreen
+                        : theme.colorScheme.onSurfaceVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              // Likes section
+              Container(
+                key: const Key('note_likes_section'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Likes (${_likes.length})',
+                      key: const Key('note_like_count'),
+                      style: theme.textTheme.labelLarge
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    if (_likes.isEmpty)
+                      Text(
+                        'No likes yet.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 150),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: _likes.length,
+                          itemBuilder: (_, i) {
+                            final like = _likes[i];
+                            final c = widget.contactMap[like.clerkUserId];
+                            final name = c?.privateNickname ??
+                                c?.displayName ??
+                                (like.displayName.isNotEmpty
+                                    ? like.displayName
+                                    : like.clerkUserId);
+                            final avatar = c?.avatar ??
+                                (like.avatar.isNotEmpty ? like.avatar : '🦊');
+                            return ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(child: Text(avatar)),
+                              title: Text(name),
+                              subtitle: const Text('❤️ Liked your note'),
+                              trailing: IconButton(
+                                tooltip: 'Open 1:1 chat',
+                                icon:
+                                    const Icon(Icons.send_outlined, size: 20),
+                                onPressed: () =>
+                                    _openChatWith(like.clerkUserId, name, avatar),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Replies section
+              Container(
+                key: const Key('note_replies_section'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Replies (${_replies.length})',
+                      style: theme.textTheme.labelLarge
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    if (_replies.isEmpty)
+                      Text(
+                        'No replies yet.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 180),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: _replies.length,
+                          itemBuilder: (_, i) {
+                            final reply = _replies[i];
+                            final c = widget.contactMap[reply.clerkUserId];
+                            final name = c?.privateNickname ??
+                                c?.displayName ??
+                                (reply.displayName.isNotEmpty
+                                    ? reply.displayName
+                                    : reply.clerkUserId);
+                            final avatar = c?.avatar ??
+                                (reply.avatar.isNotEmpty ? reply.avatar : '🦊');
+                            return ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: CircleAvatar(child: Text(avatar)),
+                              title: Text(name),
+                              subtitle: Text(reply.body),
+                              trailing: IconButton(
+                                tooltip: 'Reply in 1:1 chat',
+                                icon:
+                                    const Icon(Icons.chat_bubble_outline, size: 20),
+                                onPressed: () => _openChatWith(
+                                  reply.clerkUserId,
+                                  name,
+                                  avatar,
+                                ),
+                              ),
+                              onTap: () => _openChatWith(
+                                reply.clerkUserId,
+                                name,
+                                avatar,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              FilledButton(
+                key: const Key('own_note_edit_btn'),
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  NoteComposerSheet.show(
+                    context,
+                    ref,
+                    widget.me,
+                    existing: widget.note,
+                    now: widget.now,
+                    animate: widget.animate,
+                  );
+                },
+                child: const Text('Leave a new note'),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                key: const Key('own_note_delete_btn'),
+                style: TextButton.styleFrom(
+                  foregroundColor: theme.colorScheme.error,
+                ),
+                onPressed: () async {
+                  await ref.read(notesRepositoryProvider).deleteNote(
+                        clerkUserId: widget.me.uid,
+                        noteId: widget.note.id,
+                      );
+                  ref.read(notesRefreshTriggerProvider.notifier).state++;
+                  if (context.mounted) Navigator.of(context).pop();
+                },
+                child: const Text('Delete note'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Profile Header Avatar wrapper displaying the user's active Thought Bubble
+/// hovering above their profile avatar.
+class ProfileNoteAvatar extends ConsumerWidget {
+  const ProfileNoteAvatar({
+    super.key,
+    required this.me,
+    this.now,
+    this.animate = true,
+  });
+
+  final LocalAccount me;
+  final DateTime? now;
+  final bool animate;
+
+  @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final refreshTick = ref.watch(notesRefreshTriggerProvider);
+    final repo = ref.watch(notesRepositoryProvider);
     final db = ref.watch(appDatabaseProvider);
+    final clock = now ?? DateTime.now();
 
     return FutureBuilder<SocialNoteModel?>(
-      future: _loadMyNote(),
+      key: ValueKey('profile-note-$refreshTick-${me.uid}'),
+      future: repo.fetchUserNote(clerkUserId: me.uid, now: clock),
       builder: (context, snap) {
-        final activeNote = snap.data;
+        final activeNote =
+            snap.data != null && !snap.data!.isExpiredAt(clock) ? snap.data : null;
 
         return NoteThoughtBubble(
           avatar: me.avatar,
@@ -1179,15 +1924,30 @@ class ProfileNoteAvatar extends ConsumerWidget {
           note: activeNote,
           isOwnEmptyPlaceholder: activeNote == null,
           avatarRadius: 42,
+          now: clock,
+          animate: animate,
           onTap: () async {
-            final note = activeNote;
-            if (note == null) {
-              await NoteComposerSheet.show(context, ref, me);
+            if (activeNote == null) {
+              await NoteComposerSheet.show(
+                context,
+                ref,
+                me,
+                now: now,
+                animate: animate,
+              );
             } else {
               final contacts = await db.contactsDao.watchContacts(me.uid).first;
               final map = {for (final c in contacts) c.peerUid: c};
               if (context.mounted) {
-                await OwnNoteSheet.show(context, ref, me, note, map);
+                await OwnNoteSheet.show(
+                  context,
+                  ref,
+                  me,
+                  activeNote,
+                  map,
+                  now: now,
+                  animate: animate,
+                );
               }
             }
           },
