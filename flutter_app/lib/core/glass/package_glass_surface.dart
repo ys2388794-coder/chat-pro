@@ -100,7 +100,12 @@ class PackageGlassSurface extends StatelessWidget {
                 ),
               ),
             ),
-          if (content != null) content,
+          if (content != null)
+            // The surface's content is interactive (TextField, InkResponse) and
+            // the glass shape sits above the Scaffold's Material, so provide a
+            // transparent one here. It must be the same Material library as
+            // the widgets inside, or the lookup misses.
+            Material(type: MaterialType.transparency, child: content),
         ],
       ),
     );
