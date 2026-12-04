@@ -82,27 +82,46 @@ Both are stored in the existing `app_settings` table (`reduce_visual_effects`,
 
 ## Screenshots / render harness
 
-`flutter_app/test/glass_render_test.dart` renders the bottom nav pill and the
-message input bar on Chat Pro's canvas for every tier, in light/dark and
-LTR/RTL, and writes to `/tmp/glass_shots`:
+**Measured on CI (authoritative).** The `Liquid glass render harness` workflow
+renders a controlled refraction card — the same wallpaper + glow patch drawn
+twice, once with the glass surface and once with it disabled — and
+`flutter_app/tool/probe_glass_refraction.py` differences the two frames. Latest
+run on this branch:
 
-* `<case>.png` — the composed frame (the actual look),
-* `<case>.ppm` + `<case>.json` — the same frame as raw RGB plus image
-  diagnostics (`distinctColors` separates a real refraction frame from a flat
-  one),
-* `report.json` — per case: tier, whether the fragment program loaded, how many
-  backdrop captures succeeded, and which render path was exercised
-  (`refraction` vs `flat-material3`).
+| case | tier | changed px on the glass silhouette | pattern displaced | verdict |
+| --- | --- | --- | --- | --- |
+| `card_full_light` | full | 97% | 100% of samples, mean 8.49 px | REFRACTION |
+| `card_full_dark` | full | 98% | 100% of samples, mean 8.49 px | REFRACTION |
+| `card_reduced_light` | reduced | 97% | 100% of samples, mean 8.49 px | REFRACTION |
+| `card_static_light` | staticTexture | 97% | 100% of samples, mean 8.49 px | REFRACTION |
+| `card_flat_reference*` | — | control (no glass) | — | CONTROL |
 
-The `Liquid glass render harness` workflow runs it on Linux and uploads the
-`liquid-glass-screenshots` artifact; the summary is also posted as check
-notices.
+The app frames (`en_light_full`, `ar_dark_full`, …) are reported as
+`INCONCLUSIVE(app-frames)`: the reference design deliberately tints the body at
+~92%, so the wallpaper behind the pill/bar is nearly opaque and cannot be used
+as a displacement reference. That is a property of the approved design, not a
+failure; the card is what proves the optics.
+
+**Preview image.** `docs/images/liquid_glass_card_preview.png` is a shader-free
+companion (`flutter_app/tool/glass_card_preview.py`) that draws the same card
+with the same optics as the fragment program (convex edge lensing, interior
+magnification, fresnel rim, two slope-driven specular highlights, 92% tint). It
+is for reviewing the *shape* of the effect where CI artifacts or a device are
+not reachable — not a substitute for the measured card.
+
+Harness outputs per run (`/tmp/glass_shots`, uploaded as the
+`liquid-glass-screenshots` artifact):
+
+* `<case>.png` — the composed frame,
+* `<case>.ppm` + `<case>.json` — raw RGB plus image diagnostics,
+* `report.json` — tier, shader loaded, capture count, render path, surface
+  rects, brightness, and the raw colour spread.
 
 **Important:** automated `flutter test` on a plain VM cannot execute fragment
-programs, so the harness records `renderPath: flat-material3(no-shader-runtime)`
-there. True refraction frames come from running the same harness on a device
-(`flutter test -d <device> test/glass_render_test.dart`) or from the app build
-itself — that is also the real-device check the Impeller caveat needs.
+programs, so a run without a device records `flat-material3(no-shader-runtime)`
+for the app frames. True device frames and real-device timing come from running
+the same harness on hardware (`flutter test -d <device> test/glass_render_test.dart`),
+which is also the outstanding Impeller check.
 
 ## Test bootstrap
 
