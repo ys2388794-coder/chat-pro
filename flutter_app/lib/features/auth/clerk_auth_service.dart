@@ -76,6 +76,16 @@ class ClerkAuthService {
   String? _pendingSignUpId;
   String? _pendingSignUpClientId;
 
+  /// In-memory copy of the Clerk client token. The whole sign-up /
+  /// sign-in flow on this instance rides on this one token, so flow
+  /// continuity never depends on secure-storage round-trip timing
+  /// (a stale/absent storage read mid-flow made attempt_verification
+  /// look the sign-up up on a different, anonymous client -> 404
+  /// resource_not_found). Updated on every response that rotates the
+  /// token; mirrored to secure storage for app restarts; cleared on
+  /// sign-out so the next flow bootstraps a fresh client.
+  String? _cachedClientToken;
+
   ClerkUser? _currentUser;
   ClerkUser? get currentUser => _currentUser;
 
@@ -273,10 +283,9 @@ class ClerkAuthService {
   /// calls (prepare_verification, attempt_*) fail with `signed_out`.
   Future<void> _ensureClient() async {
     try {
-      final existing = await _storage.read(key: _clientTokenKey);
+      final hadToken = await _tokenPresent();
       // ignore: avoid_print
-      print('CLERK-DIAG bootstrap GET /client '
-          'hadToken=${existing != null && existing.isNotEmpty}');
+      print('CLERK-DIAG bootstrap GET /client hadToken=$hadToken');
       await _get('/client');
       // ignore: avoid_print
       print('CLERK-DIAG bootstrap token after GET /client: '
@@ -391,15 +400,17 @@ class ClerkAuthService {
     _currentUser = null;
     _pendingSignUpId = null;
     _pendingSignUpClientId = null;
+    // Drop the client token (memory + storage) and every flow id:
+    // after sign-out the next flow must bootstrap a FRESH client via
+    // GET /v1/client and must never reuse the old session/sign-up
+    // ids. Within a flow the token is pinned in memory
+    // (_cachedClientToken), so this clear cannot strand an in-flight
+    // sign-up — it only happens once the session has ended.
+    _cachedClientToken = null;
     await _storage.delete(key: _tokenKey);
     await _storage.delete(key: _userKey);
     await _storage.delete(key: _sessionKey);
-    // The client token is deliberately KEPT: on this cookieless
-    // instance the client is the device-level identity (ClerkJS keeps
-    // the same client across sign-out; only its sessions end).
-    // Clearing it forced every new user flow onto a brand-new client,
-    // which is what made follow-up attempts land on a client that did
-    // not own them (resource_forbidden).
+    await _storage.delete(key: _clientTokenKey);
     await Sentry.configureScope((scope) => scope.setUser(null));
   }
 
@@ -507,15 +518,21 @@ class ClerkAuthService {
   }
 
   Future<Map<String, String>> _nativeHeaders() async {
-    final token = await _storage.read(key: _clientTokenKey);
-    return {
-      if (token != null && token.isNotEmpty) 'Authorization': token,
-    };
+    final token = _cachedClientToken ??
+        await _storage.read(key: _clientTokenKey);
+    if (token != null && token.isNotEmpty) {
+      _cachedClientToken = token;
+      return {'Authorization': token};
+    }
+    return {};
   }
 
-  /// Whether a client token is currently stored — state only, the
+  /// Whether a client token is currently held — state only, the
   /// token value itself is never printed.
   Future<bool> _tokenPresent() async {
+    if (_cachedClientToken != null && _cachedClientToken!.isNotEmpty) {
+      return true;
+    }
     final token = await _storage.read(key: _clientTokenKey);
     return token != null && token.isNotEmpty;
   }
@@ -607,6 +624,7 @@ class ClerkAuthService {
     // ignore: avoid_print
     print('CLERK-DIAG token: stored client Authorization '
         '(len ${authorization.length})');
+    _cachedClientToken = authorization;
     await _storage.write(key: _clientTokenKey, value: authorization);
   }
 
