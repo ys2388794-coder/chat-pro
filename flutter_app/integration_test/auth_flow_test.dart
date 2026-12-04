@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:chat_pro/core/auth/user_friendly_error.dart';
@@ -6,6 +7,7 @@ import 'package:chat_pro/core/supabase/supabase_chat_service.dart';
 import 'package:chat_pro/core/supabase/supabase_service.dart';
 import 'package:chat_pro/features/auth/clerk_auth_service.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:integration_test/integration_test.dart';
 
 /// On-device end-to-end auth + messaging verification against the real
@@ -197,6 +199,111 @@ void main() {
       });
     },
     timeout: const Timeout(Duration(minutes: 5)),
+  );
+
+  // TEMPORARY diagnostics: raw Clerk client/sign-up mechanics under
+  // three continuity strategies (cookie / none / Authorization header).
+  // Prints statuses, error codes and Set-Cookie NAMES only (no values,
+  // no passwords). Remove once the sign-up flow is confirmed fixed.
+  testWidgets(
+    'probe: clerk client continuity',
+    (tester) async {
+      if (!AppConfig.isClerkConfigured) return;
+      await tester.runAsync(() async {
+        final base = AppConfig.frontendApiV1FromPublishableKey(
+          AppConfig.clerkPublishableKey,
+        );
+        final stamp = DateTime.now().millisecondsSinceEpoch;
+        String? clientCookie;
+
+        Future<http.Response> call(
+          String label,
+          String method,
+          String path, {
+          Map<String, String>? body,
+          bool withCookie = false,
+          bool withAuthHeader = false,
+        }) async {
+          final headers = <String, String>{
+            if (withCookie && clientCookie != null) 'Cookie': clientCookie!,
+            if (withAuthHeader) ...{
+              'Authorization': 'Bearer ${AppConfig.clerkPublishableKey}',
+              'Clerk-API-Version': '2025-04-10',
+            },
+          };
+          final uri = Uri.parse('$base$path');
+          final resp = method == 'GET'
+              ? await http.get(uri, headers: headers)
+              : await http.post(uri, headers: headers, body: body);
+          final setCookie = resp.headers['set-cookie'] ?? '';
+          final m = RegExp(r'__client=[^;,]+').firstMatch(setCookie);
+          if (m != null) clientCookie = m.group(0);
+          final names = RegExp(r'(?:^|, )([A-Za-z0-9_\-]+)=')
+              .allMatches(setCookie)
+              .map((x) => x.group(1))
+              .toSet()
+              .join(',');
+          final snippet =
+              resp.body.length > 260 ? resp.body.substring(0, 260) : resp.body;
+          // ignore: avoid_print
+          print('PROBE $label HTTP ${resp.statusCode} '
+              'cookies=[$names] hasClient=${m != null} body=$snippet');
+          return resp;
+        }
+
+        Map<String, String> signUpBody(String tag) => {
+              'email_address': 'probe$tag$stamp+clerk_test@example.com',
+              'password': 'Probe${_randomPassword()}',
+              'username': 'probe$tag$stamp',
+              'first_name': 'Probe',
+            };
+
+        String? responseId(http.Response r) {
+          try {
+            final data = jsonDecode(r.body) as Map<String, dynamic>;
+            final response = data['response'] as Map<String, dynamic>?;
+            return response?['id'] as String?;
+          } catch (_) {
+            return null;
+          }
+        }
+
+        // A: __client cookie continuity (what ClerkAuthService does).
+        await call('A1 GET client', 'GET', '/client');
+        final a2 = await call('A2 sign_up cookie', 'POST', '/client/sign_ups',
+            body: signUpBody('a'), withCookie: true);
+        final aId = responseId(a2);
+        // ignore: avoid_print
+        print('PROBE A signUpId=$aId');
+        if (aId != null) {
+          await call('A3 prepare cookie', 'POST',
+              '/client/sign_ups/$aId/prepare_verification',
+              body: {'strategy': 'email_code'}, withCookie: true);
+        }
+
+        // B: no cookie continuity at all.
+        final b1 = await call('B1 sign_up nocookie', 'POST', '/client/sign_ups',
+            body: signUpBody('b'));
+        final bId = responseId(b1);
+        if (bId != null) {
+          await call('B2 prepare nocookie', 'POST',
+              '/client/sign_ups/$bId/prepare_verification',
+              body: {'strategy': 'email_code'});
+        }
+
+        // C: Authorization publishable-key header, no cookie.
+        clientCookie = null;
+        final c1 = await call('C1 sign_up authhdr', 'POST', '/client/sign_ups',
+            body: signUpBody('c'), withAuthHeader: true);
+        final cId = responseId(c1);
+        if (cId != null) {
+          await call('C2 prepare authhdr', 'POST',
+              '/client/sign_ups/$cId/prepare_verification',
+              body: {'strategy': 'email_code'}, withAuthHeader: true);
+        }
+      });
+    },
+    timeout: const Timeout(Duration(minutes: 6)),
   );
 
   // Any Gmail-shaped address must work: dots, plus-tags and uppercase
