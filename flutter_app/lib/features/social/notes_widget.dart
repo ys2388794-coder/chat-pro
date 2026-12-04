@@ -167,18 +167,25 @@ class _AnimatedAudioWaveformState extends State<AnimatedAudioWaveform>
 }
 
 /// Auto-scrolling marquee text for Song Title & Artist inside the thought bubble.
-class _AutoScrollMarquee extends StatefulWidget {
-  const _AutoScrollMarquee({required this.text, required this.style});
+class AutoScrollMarquee extends StatefulWidget {
+  const AutoScrollMarquee({required this.text, required this.style});
   final String text;
   final TextStyle style;
 
   @override
-  State<_AutoScrollMarquee> createState() => _AutoScrollMarqueeState();
+  State<AutoScrollMarquee> createState() => AutoScrollMarqueeState();
 }
 
-class _AutoScrollMarqueeState extends State<_AutoScrollMarquee> {
+class AutoScrollMarqueeState extends State<AutoScrollMarquee> {
   final _scrollCtrl = ScrollController();
   Timer? _timer;
+
+  /// True while the 45 ms scroll timer is alive. Test hook: the timer must be
+  /// gone whenever there is nothing to scroll.
+  bool get isAutoScrolling => _timer != null;
+
+  /// Current horizontal offset, for tests that assert the marquee moved.
+  double get scrollOffset => _scrollCtrl.hasClients ? _scrollCtrl.offset : 0;
 
   @override
   void initState() {
@@ -187,10 +194,17 @@ class _AutoScrollMarqueeState extends State<_AutoScrollMarquee> {
   }
 
   void _startScroll() {
+    _timer?.cancel();
     _timer = Timer.periodic(const Duration(milliseconds: 45), (_) {
-      if (!_scrollCtrl.hasClients) return;
+      if (!mounted || !_scrollCtrl.hasClients) return;
       final max = _scrollCtrl.position.maxScrollExtent;
-      if (max <= 0) return;
+      // Nothing overflows: stop the timer instead of waking 22 times a second
+      // forever.
+      if (max <= 0) {
+        _timer?.cancel();
+        _timer = null;
+        return;
+      }
       final next = _scrollCtrl.offset + 1.2;
       if (next >= max) {
         _scrollCtrl.jumpTo(0);
@@ -198,6 +212,14 @@ class _AutoScrollMarqueeState extends State<_AutoScrollMarquee> {
         _scrollCtrl.jumpTo(next);
       }
     });
+  }
+
+  @override
+  void didUpdateWidget(AutoScrollMarquee oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text && _timer == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _startScroll());
+    }
   }
 
   @override
@@ -341,7 +363,7 @@ class NoteThoughtBubble extends StatelessWidget {
                                             AnimatedAudioWaveform(color: fgColor),
                                             const SizedBox(width: 5),
                                             Expanded(
-                                              child: _AutoScrollMarquee(
+                                              child: AutoScrollMarquee(
                                                 text: '${note!.songTitle} · ${note!.songArtist}',
                                                 style: TextStyle(
                                                   fontSize: 10.5,
