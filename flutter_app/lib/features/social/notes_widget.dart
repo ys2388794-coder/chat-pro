@@ -14,6 +14,7 @@ import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../chats/chat_service.dart';
+import '../../core/widgets/user_avatar.dart';
 
 /// Data model representing a 24-hour Instagram-style Note stored in Supabase `notes` (one row per author).
 class SocialNoteModel {
@@ -338,22 +339,20 @@ class NoteThoughtBubble extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: bgColor,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(color: borderColor, width: 1),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.08),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 3),
-                                ),
-                              ],
+                          CustomPaint(
+                            painter: _NoteBubbleSurfacePainter(
+                              clipper: _NoteBubbleClipper(rtl: Directionality.of(context) == TextDirection.rtl),
+                              fill: bgColor,
+                              stroke: borderColor,
+                              shadowAlpha: isDark ? 0.35 : 0.08,
                             ),
-                            child: hasContent
+                            child: ClipPath(
+                              clipper: _NoteBubbleClipper(rtl: Directionality.of(context) == TextDirection.rtl),
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.fromLTRB(10, 7, 10, 16),
+                                decoration: BoxDecoration(color: bgColor),
+                                child: hasContent
                                 ? Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -401,30 +400,7 @@ class NoteThoughtBubble extends StatelessWidget {
                                     ),
                                   ),
                           ),
-                          // Two descending circular tail dots connecting bubble to top-left of avatar
-                          Padding(
-                            padding: const EdgeInsets.only(left: 16),
-                            child: Container(
-                              width: 9,
-                              height: 9,
-                              decoration: BoxDecoration(
-                                color: bgColor,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: borderColor, width: 1),
-                              ),
-                            ),
                           ),
-                          Padding(
-                            padding: const EdgeInsets.only(left: 22, top: 1),
-                            child: Container(
-                              width: 5.5,
-                              height: 5.5,
-                              decoration: BoxDecoration(
-                                color: bgColor,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: borderColor, width: 1),
-                              ),
-                            ),
                           ),
                         ],
                       ),
@@ -1110,11 +1086,7 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
         children: [
           Row(
             children: [
-              CircleAvatar(
-                radius: 22,
-                backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                child: Text(n.avatar, style: const TextStyle(fontSize: 22)),
-              ),
+              UserAvatar(value: n.avatar, size: 44),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -1400,4 +1372,88 @@ class ProfileNoteAvatar extends ConsumerWidget {
       },
     );
   }
+}
+
+/// The note bubble as one continuous silhouette: a rounded rectangle whose tail
+/// grows out of the bottom edge, pointing at the avatar below. The path is
+/// mirrored for Arabic instead of flipping the widget, so the text stays
+/// readable.
+class _NoteBubbleClipper extends CustomClipper<Path> {
+  const _NoteBubbleClipper({required this.rtl});
+
+  final bool rtl;
+
+  static const double radius = 18;
+  static const double tailHeight = 12;
+  static const double tailWidth = 18;
+
+  @override
+  Path getClip(Size size) {
+    final w = size.width;
+    final h = size.height - tailHeight;
+    final r = radius;
+    final base = rtl ? w - 12 : 12.0;
+    final tip = rtl ? w - 22 : 22.0;
+    final farBase = rtl ? base - tailWidth : base + tailWidth;
+
+    return Path()
+      ..moveTo(r, 0)
+      ..lineTo(w - r, 0)
+      ..quadraticBezierTo(w, 0, w, r)
+      ..lineTo(w, h - r)
+      ..quadraticBezierTo(w, h, w - r, h)
+      ..lineTo(farBase, h)
+      ..cubicTo(
+        rtl ? farBase + tailWidth * 0.25 : farBase - tailWidth * 0.25,
+        h + tailHeight * 0.6,
+        tip,
+        h + tailHeight * 0.5,
+        tip,
+        h + tailHeight,
+      )
+      ..cubicTo(tip, h + tailHeight * 0.3, base, h + tailHeight * 0.2, base, h)
+      ..lineTo(r, h)
+      ..quadraticBezierTo(0, h, 0, h - r)
+      ..lineTo(0, r)
+      ..quadraticBezierTo(0, 0, r, 0)
+      ..close();
+  }
+
+  @override
+  bool shouldReclip(_NoteBubbleClipper old) => old.rtl != rtl;
+}
+
+/// Fills, shadows and strokes the single note-bubble path, so the edge and the
+/// shadow survive the clip. The tail height is part of the body padding, so no
+/// text sits under the tail.
+class _NoteBubbleSurfacePainter extends CustomPainter {
+  const _NoteBubbleSurfacePainter({
+    required this.clipper,
+    required this.fill,
+    required this.stroke,
+    required this.shadowAlpha,
+  });
+
+  final _NoteBubbleClipper clipper;
+  final Color fill;
+  final Color stroke;
+  final double shadowAlpha;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = clipper.getClip(size);
+    canvas.drawShadow(path, Colors.black.withValues(alpha: shadowAlpha), 3, false);
+    canvas.drawPath(path, Paint()..color = fill);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1
+        ..color = stroke,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_NoteBubbleSurfacePainter old) =>
+      old.fill != fill || old.stroke != stroke || old.shadowAlpha != shadowAlpha;
 }

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme/editorial_tokens.dart';
+import '../../core/widgets/user_avatar.dart';
 
 /// Editorial presentation of the chat list.
 ///
@@ -23,6 +24,7 @@ class EditorialChatList extends StatelessWidget {
     this.leading,
     this.scrollController,
     this.onNewChat,
+    this.onRequests,
   });
 
   /// Already-filtered, already-ordered rows.
@@ -51,12 +53,17 @@ class EditorialChatList extends StatelessWidget {
   /// Header action, right-aligned on the title baseline. Null hides it.
   final VoidCallback? onNewChat;
 
+  /// Opens the message requests inbox. Null hides the entry point.
+  final VoidCallback? onRequests;
+
   @override
   Widget build(BuildContext context) {
     final t = EditorialTokens.of(context);
     return ColoredBox(
       color: t.paper,
-      child: CustomScrollView(
+      child: Stack(
+        children: [
+          CustomScrollView(
         controller: scrollController,
         slivers: [
           if (leading != null)
@@ -68,6 +75,7 @@ class EditorialChatList extends StatelessWidget {
               countLine: countLine,
               tokens: t,
               onNewChat: onNewChat,
+              onRequests: onRequests,
             ),
           ),
           if (rows.isEmpty)
@@ -90,6 +98,31 @@ class EditorialChatList extends StatelessWidget {
           ),
         ],
       ),
+          // Rows fade under the composer instead of being cut in half by it.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 210,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      t.paper.withValues(alpha: 0),
+                      t.paper,
+                      t.paper,
+                    ],
+                    stops: const [0, 0.32, 1],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -103,6 +136,7 @@ class EditorialChatRow {
     required this.preview,
     required this.timestamp,
     this.unreadCount = 0,
+    this.photoUrl,
   });
 
   final String id;
@@ -110,6 +144,9 @@ class EditorialChatRow {
   final String preview;
   final DateTime? timestamp;
   final int unreadCount;
+
+  /// The contact's photo, when the screen has one.
+  final String? photoUrl;
 
   bool get unread => unreadCount > 0;
 }
@@ -121,6 +158,7 @@ class _Header extends StatelessWidget {
     required this.countLine,
     required this.tokens,
     this.onNewChat,
+    this.onRequests,
   });
 
   final String title;
@@ -128,6 +166,8 @@ class _Header extends StatelessWidget {
   final String countLine;
   final EditorialTokens tokens;
   final VoidCallback? onNewChat;
+  /// Opens the message requests inbox. Null hides the entry point.
+  final VoidCallback? onRequests;
 
   @override
   Widget build(BuildContext context) {
@@ -166,6 +206,22 @@ class _Header extends StatelessWidget {
                   ),
                 ),
               ),
+              // Requests sits on the title baseline, left of compose.
+              if (onRequests != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12, right: 14),
+                  child: GestureDetector(
+                    onTap: onRequests,
+                    child: Text(
+                      Localizations.localeOf(context).languageCode == 'ar' ? 'الطلبات' : 'Requests',
+                      style: TextStyle(
+                        color: tokens.accent,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
               // Findable in the header, not behind a floating button.
               if (onNewChat != null)
                 Padding(
@@ -196,6 +252,8 @@ class _Header extends StatelessWidget {
 }
 
 /// One text-only conversation row.
+/// One conversation row: a circular photo, the name, the last line and, when
+/// there is something waiting, a dot at the far edge.
 class EditorialChatTile extends StatelessWidget {
   const EditorialChatTile({
     super.key,
@@ -214,7 +272,8 @@ class EditorialChatTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final time = row.timestamp == null ? '' : DateFormat.Hm().format(row.timestamp!);
+    final time = row.timestamp == null ? '' : _shortTime(row.timestamp!);
+    final second = time.isEmpty ? row.preview : '${row.preview} · $time';
     return Semantics(
       button: true,
       label: row.preview.isEmpty ? row.name : '${row.name}, ${row.preview}',
@@ -224,98 +283,68 @@ class EditorialChatTile extends StatelessWidget {
         splashColor: tokens.accent.withValues(alpha: 0.06),
         highlightColor: tokens.accent.withValues(alpha: 0.04),
         child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(
-            EditorialTokens.rowPaddingH,
-            EditorialTokens.rowPaddingV,
-            EditorialTokens.rowPaddingH,
-            EditorialTokens.rowPaddingV,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 12),
+          child: Row(
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Expanded(
-                    child: Text(
+              UserAvatar(value: row.photoUrl, size: 52),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
                       row.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: tokens.ink,
-                        fontSize: EditorialTokens.nameSize,
-                        fontWeight: row.unread ? FontWeight.w700 : FontWeight.w500,
-                        letterSpacing: EditorialTokens.nameTracking,
-                        height: 1.15,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: -0.1,
+                        height: 1.2,
                       ),
                     ),
-                  ),
-                  if (time.isNotEmpty) ...[
-                    const SizedBox(width: 12),
+                    const SizedBox(height: 3),
                     Text(
-                      time,
-                      style: TextStyle(
-                        color: tokens.inkAt(0.55),
-                        fontSize: EditorialTokens.timeSize,
-                        letterSpacing: EditorialTokens.timeTracking,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-              const SizedBox(height: 5),
-              Row(
-                children: [
-                  if (row.unread) ...[
-                    Container(
-                      width: EditorialTokens.unreadDotSize,
-                      height: EditorialTokens.unreadDotSize,
-                      decoration: BoxDecoration(
-                        color: tokens.accent,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Expanded(
-                    child: Text(
-                      row.preview,
+                      second,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: tokens.inkAt(EditorialTokens.previewOpacity),
-                        fontSize: EditorialTokens.previewSize,
+                        fontSize: 13,
                         fontWeight: FontWeight.w400,
-                        height: 1.3,
+                        height: 1.25,
                       ),
                     ),
-                  ),
-                ],
-              ),
-              if (showDivider)
-                Padding(
-                  padding: const EdgeInsets.only(top: EditorialTokens.rowPaddingV),
-                  // 0.5 px at 20% ink. The row's own 28 px start padding is the
-                  // inset, so the rule lines up with the name and never reaches
-                  // the screen edge.
-                  child: Container(
-                    height: EditorialTokens.dividerThickness,
-                    color: tokens.ruleInk.withValues(alpha: EditorialTokens.dividerOpacity),
-                  ),
+                  ],
                 ),
+              ),
+              if (row.unread) ...[
+                const SizedBox(width: 8),
+                Container(
+                  width: EditorialTokens.unreadDotSize,
+                  height: EditorialTokens.unreadDotSize,
+                  decoration: BoxDecoration(color: tokens.accent, shape: BoxShape.circle),
+                ),
+              ],
             ],
           ),
         ),
       ),
     );
   }
+
+  /// "8m", "2h", "3d": short enough to sit on the second line.
+  static String _shortTime(DateTime when) {
+    final d = DateTime.now().difference(when);
+    if (d.inMinutes < 1) return 'now';
+    if (d.inMinutes < 60) return '${d.inMinutes}m';
+    if (d.inHours < 24) return '${d.inHours}h';
+    if (d.inDays < 7) return '${d.inDays}d';
+    return DateFormat.Md().format(when);
+  }
 }
 
-/// The New chat affordance, in the Editorial voice. The same widget is used in
-/// the list header and in the first-run page, so the two never read as
-/// different controls.
 class NewChatAction extends StatelessWidget {
   const NewChatAction({
     super.key,
