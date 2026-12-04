@@ -78,6 +78,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   String _searchQuery = '';
   final _uuid = const Uuid();
 
+  // Streams are created once and reused. StreamBuilder resubscribes whenever
+  // the stream instance differs, so building them in build() tore down both
+  // subscriptions and re-ran both queries on every setState, then re-emitted
+  // the whole thread.
+  Stream<LocalAccount?>? _accountsStream;
+  Stream<List<Message>>? _messagesStream;
+  String? _messagesUid;
+
+  Stream<LocalAccount?> get _accountStream =>
+      _accountsStream ??= ref
+          .read(appDatabaseProvider)
+          .accountsDao
+          .watchAllAccounts()
+          .map((list) => list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull);
+
+  Stream<List<Message>> _messageStream(String uid) {
+    if (_messagesStream == null || _messagesUid != uid) {
+      _messagesUid = uid;
+      _messagesStream =
+          ref.read(appDatabaseProvider).messagesDao.watchMessages(uid, _targetUid);
+    }
+    return _messagesStream!;
+  }
+
   bool _sending = false;
   bool _hasText = false;
 
@@ -1168,7 +1192,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final db = ref.watch(appDatabaseProvider);
     final title = (widget.title != null && widget.title!.isNotEmpty) ? widget.title! : _targetUid;
 
     // Liquid glass host for the composer: the scaffold is captured as the
@@ -1271,14 +1294,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 child: CustomPaint(
                   painter: _DoodlePainter(theme.brightness == Brightness.dark),
                   child: StreamBuilder<LocalAccount?>(
-                    stream: db.accountsDao.watchAllAccounts().map(
-                          (list) => list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull,
-                        ),
+                    stream: _accountStream,
                     builder: (context, accSnap) {
                       final me = accSnap.data;
                       if (me == null) return const SizedBox.shrink();
                       return StreamBuilder<List<Message>>(
-                        stream: db.messagesDao.watchMessages(me.uid, _targetUid),
+                        stream: _messageStream(me.uid),
                         builder: (context, snap) {
                           final allMessages = snap.data ?? [];
                           final messages = _filterBySearch(allMessages);
