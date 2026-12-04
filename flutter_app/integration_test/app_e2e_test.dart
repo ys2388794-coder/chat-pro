@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:chat_pro/core/config/app_config.dart';
+import 'package:chat_pro/core/push/one_signal_service.dart';
 import 'package:chat_pro/core/storage/supabase_storage_service.dart';
 import 'package:chat_pro/core/supabase/supabase_chat_service.dart';
 import 'package:chat_pro/core/supabase/supabase_service.dart';
@@ -198,6 +199,13 @@ Future<void> _uiSignIn(
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // pumpWidget does not run main(), so the OneSignal plugin would stay
+  // uninitialized and any identity call would throw PlatformException
+  // ("Must call 'initWithContext' first") — including as a late async
+  // error after test completion. Initialize it here, once, through the
+  // same memoized service the app uses.
+  setUpAll(() async => await OneSignalService.instance.initialize());
 
   testWidgets(
     'full UI traversal, two-user chat, attachment, settings, profile',

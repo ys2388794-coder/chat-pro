@@ -4,11 +4,11 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
-import 'package:onesignal_flutter/onesignal_flutter.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import '../../core/auth/user_friendly_error.dart';
 import '../../core/config/app_config.dart';
+import '../../core/push/one_signal_service.dart';
 
 /// The signed-in user as reported by Clerk (synced into Supabase + Drift).
 class ClerkUser {
@@ -328,9 +328,23 @@ class ClerkAuthService {
     // ignore: avoid_print
     print('CLERK-DIAG sign-up $signUpId bound to '
         'client=$_pendingSignUpClientId');
-    await _post('/client/sign_ups/$signUpId/prepare_verification', {
+    // DIAG (temporary): full evidence for the 422 form_code_incorrect
+    // investigation — prepare timestamp, sign_up id, client id and the
+    // FULL prepare response body, so the artifact can prove whether a
+    // second prepare or a sign-up update lands between prepare and
+    // attempt (a stale challenge would show exactly that). This is the
+    // ONLY prepare_verification call site in the codebase.
+    final prepT0 = DateTime.now().toUtc().toIso8601String();
+    // ignore: avoid_print
+    print('CLERK-DIAG prepare_verification t=$prepT0 signUp=$signUpId '
+        'client=$_pendingSignUpClientId');
+    final prep = await _post('/client/sign_ups/$signUpId/prepare_verification', {
       'strategy': 'email_code',
     });
+    final prepT1 = DateTime.now().toUtc().toIso8601String();
+    // ignore: avoid_print
+    print('CLERK-DIAG prepare_verification response t=$prepT1 '
+        'body=${jsonEncode(prep)}');
     return ClerkSignUpResult(signUpId: signUpId, needsVerification: true);
   }
 
@@ -344,8 +358,9 @@ class ClerkAuthService {
     // the attempt into Clerk's resource_forbidden.
     final boundClient =
         _pendingSignUpId == signUpId ? _pendingSignUpClientId : null;
+    final attemptT0 = DateTime.now().toUtc().toIso8601String();
     // ignore: avoid_print
-    print('CLERK-DIAG attempt_verification signUp=$signUpId '
+    print('CLERK-DIAG attempt_verification t=$attemptT0 signUp=$signUpId '
         'boundClient=$boundClient');
     // Refresh the client (and with it the sign-up's verification
     // object) before attempting the code. prepare_verification ran
@@ -365,6 +380,13 @@ class ClerkAuthService {
       'strategy': 'email_code',
       'code': code.trim(),
     });
+    // DIAG: attempt outcome timestamp + the verification state Clerk
+    // returned, so first-attempt vs retry behavior is provable from
+    // the artifact (never logs the code itself).
+    // ignore: avoid_print
+    print('CLERK-DIAG attempt_verification response '
+        't=${DateTime.now().toUtc().toIso8601String()} signUp=$signUpId '
+        'verification=${_emailVerificationStateOf(data)}');
     if (_pendingSignUpId == signUpId) {
       _pendingSignUpId = null;
       _pendingSignUpClientId = null;
@@ -402,17 +424,14 @@ class ClerkAuthService {
     } catch (_) {
       // Local sign-out always proceeds.
     }
-    // OneSignal is only initialized by main() (before runApp) and
-    // only when configured. In tests main() never runs, so the
-    // plugin is uninitialized and logout() throws PlatformException
-    // ("Must call initWithContext first") — synchronously and as a
-    // late async error that fails tests after completion. Guard it
-    // exactly like every other OneSignal call site in the app.
-    if (AppConfig.isOneSignalConfigured) {
-      try {
-        OneSignal.logout();
-      } catch (_) {}
-    }
+    // Unlink push identity through the single serialized service
+    // (memoized init, queued ops, stale-op discard). Never a direct
+    // plugin call: in tests main() never runs, so an unguarded
+    // OneSignal.logout() throws PlatformException("Must call
+    // 'initWithContext' first") as a late async error that fails
+    // tests after completion. The service initializes on demand and
+    // never throws — push identity is best-effort.
+    await OneSignalService.instance.setIdentity(null);
     _currentUser = null;
     _pendingSignUpId = null;
     _pendingSignUpClientId = null;
@@ -561,6 +580,24 @@ class ClerkAuthService {
 
   /// Extracts the Clerk client id from a Frontend API response body
   /// (diagnostics: proves whether a flow stays on one client).
+  /// DIAG: compact "status/attempts=N" of the sign-up's email
+  /// verification from an attempt_verification response body.
+  String _emailVerificationStateOf(Map<String, dynamic> data) {
+    final response = data['response'];
+    if (response is Map<String, dynamic>) {
+      final verifications = response['verifications'];
+      if (verifications is Map<String, dynamic>) {
+        final email = verifications['email_address'];
+        if (email is Map<String, dynamic>) {
+          return '${email['status']}/attempts=${email['attempts']}';
+        }
+      }
+      final status = response['status'];
+      if (status is String) return status;
+    }
+    return 'unknown';
+  }
+
   String? _clientIdOf(Map<String, dynamic> data) {
     final meta = data['meta'];
     if (meta is Map<String, dynamic>) {
@@ -689,11 +726,14 @@ class ClerkAuthService {
 
     if (response.statusCode >= 400) {
       // DIAG (temporary): surface exactly what Clerk answered — real
-      // HTTP status and raw body — instead of collapsing the failure
-      // into a bare AuthFailure(code) in logs and test output.
+      // HTTP status, client id and the FULL raw error JSON (meta
+      // included) — instead of collapsing the failure into a bare
+      // AuthFailure(code) and truncating at 800 chars. The 422
+      // investigation needs meta.client.id and the verification state
+      // verbatim; the ~4 KB annotation cap cut it off before.
       // ignore: avoid_print
       print('CLERK-DIAG POST $path -> HTTP ${response.statusCode} '
-          'body=${response.body.length > 800 ? response.body.substring(0, 800) : response.body}');
+          'client=${_clientIdOf(data)} body=${response.body}');
       final errors = data['errors'] as List<dynamic>?;
       if (errors != null && errors.isNotEmpty) {
         final first = errors.first as Map<String, dynamic>;
