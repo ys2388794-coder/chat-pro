@@ -1,9 +1,13 @@
 name: Build Flutter APK
 
 on:
+  # Pushes to main used to start a full APK build, and every build publishes a
+  # GitHub Release tagged Latest. That meant any commit to main quietly replaced
+  # the release the user downloads with an APK built from main, which carries
+  # none of the release branch work. Release builds are dispatched by hand.
   push:
     branches:
-      - main
+      - 'release/**'
   workflow_dispatch:
 
 permissions:
