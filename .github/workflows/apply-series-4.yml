@@ -82,8 +82,10 @@ jobs:
           set -euo pipefail
           cd flutter_app/assets/fonts
           for pair in 4:Inter-Regular 5:Inter-Medium 6:Inter-Light 7:NotoSansArabic-Regular 8:NotoSansArabic-Medium 9:NotoSansArabic-Light; do
-            src="${pair}.ttf"
-            dst="${pair##*:}.ttf"
+            num="${pair%%:*}"
+            name="${pair##*:}"
+            src="${num}-${name}.ttf"
+            dst="${name}.ttf"
             if [ -f "$src" ]; then
               echo "renaming $src -> $dst"
               git mv "$src" "$dst"
