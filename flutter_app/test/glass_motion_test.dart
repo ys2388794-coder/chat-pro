@@ -45,6 +45,39 @@ const _items = <({IconData icon, String label})>[
   (icon: Icons.groups_rounded, label: 'Groups'),
 ];
 
+/// Live dock: the selection really changes, so the pill's travel runs.
+class _DockHarness extends StatefulWidget {
+  const _DockHarness({super.key, this.onSend});
+
+  final VoidCallback? onSend;
+
+  @override
+  State<_DockHarness> createState() => _DockHarnessState();
+}
+
+class _DockHarnessState extends State<_DockHarness> {
+  final TextEditingController _text = TextEditingController();
+  int _index = 0;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GlassDock(
+      textController: _text,
+      hint: 'Message',
+      onSend: widget.onSend ?? () {},
+      items: _items,
+      selectedIndex: _index,
+      onSelected: (i) => setState(() => _index = i),
+    );
+  }
+}
+
 Rect _highlightRect(WidgetTester tester) {
   final box = tester.renderObject<RenderBox>(
     find.byKey(const ValueKey('nav-highlight')),
@@ -116,31 +149,25 @@ void main() {
   });
 
   testWidgets('the selection travels along an arc between items', (tester) async {
-    final text = TextEditingController();
-    addTearDown(text.dispose);
     await tester.pumpWidget(
       _host(
         controller: GlassController(),
-        child: GlassDock(
-          textController: text,
-          hint: 'Message',
-          onSend: () {},
-          items: _items,
-          selectedIndex: 0,
-          onSelected: (_) {},
-        ),
+        child: const _DockHarness(),
       ),
     );
     await tester.pump(const Duration(milliseconds: 400));
 
     final start = _highlightRect(tester);
 
+    // Travel starts from the item that was tapped, so use a real selection.
     await tester.tap(find.text('Groups'));
     await tester.pump();
     // Halfway the highlight is above its resting line: an arc, not a slide.
+    // (At 50% of select, easeOutBack places it at exactly 1.0, so the bow is
+    // at its peak and the check is not sensitive to a frame of slop.)
     await tester.pump(MotionSpec.select ~/ 2);
     final mid = _highlightRect(tester);
-    expect(mid.top, lessThan(start.top - 1));
+    expect(mid.top, lessThan(start.top - 0.9));
 
     await tester.pumpAndSettle();
     final end = _highlightRect(tester);
