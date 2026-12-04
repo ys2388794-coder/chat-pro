@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import '../glass/glass_tokens.dart';
 import 'editorial_tokens.dart';
@@ -44,13 +43,16 @@ class AppTheme {
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
+      fontFamily: 'Inter',
+      fontFamilyFallback: const ['NotoSansArabic'],
       scaffoldBackgroundColor: scheme.surface,
       dividerColor: isDark ? const Color(0xFF222D34) : const Color(0xFFE0E4EB),
       splashFactory: InkSparkle.splashFactory,
     );
 
     final textTheme = base.textTheme.apply(
-      fontFamily: GoogleFonts.inter().fontFamily,
+      fontFamily: 'Inter',
+      fontFamilyFallback: const ['NotoSansArabic'],
       bodyColor: scheme.onSurface,
       displayColor: scheme.onSurface,
     );
