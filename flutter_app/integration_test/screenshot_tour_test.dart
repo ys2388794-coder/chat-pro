@@ -364,9 +364,27 @@ void main() {
         await _tap(tester, find.text('Already have an account? Sign In'),
             'mode toggle to sign-in');
         await _require(tester, find.text('Email Address'), 'back to sign-in');
+        // Wait until the register-only fields are gone so we are really on
+        // the sign-in form, then let the mode animation settle.
+        final regGone = DateTime.now().add(const Duration(seconds: 20));
+        while (find.text('Unique @username').evaluate().isNotEmpty &&
+            DateTime.now().isBefore(regGone)) {
+          await tester.pump(const Duration(milliseconds: 250));
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+        }
+        await _pumpFor(tester, const Duration(seconds: 2));
 
         // Real sign-in as Alice (Device Trust code dialog handled).
-        await _uiSignIn(tester, email: emailA, password: password);
+        try {
+          await _uiSignIn(tester, email: emailA, password: password);
+        } catch (e) {
+          // ignore: avoid_print
+          print('SIGNIN-FAILED: $e');
+          try {
+            await _shot(tester, '98_signin_failure_state');
+          } catch (_) {}
+          rethrow;
+        }
 
         // ── Chat list (real seeded conversation + notes tray) ───────
         await _require(tester, find.text('Bob Tour'), 'conversation in list',
