@@ -1,11 +1,15 @@
+import '../../core/widgets/user_avatar.dart';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/storage/avatar_service.dart';
+import '../../core/theme/editorial_tokens.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../chats/chat_screen.dart';
@@ -183,6 +187,117 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     await launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
+  bool get _isArabic => Localizations.localeOf(context).languageCode == 'ar';
+
+  /// Share text for the own profile. The app has no profile deep link (the
+  /// only registered link is the `chatpro://oauth-callback` sign-in return),
+  /// so this is a plain line with the username, not a URL.
+  String _shareProfileText() => _isArabic
+      ? 'أنا @$_username على Chat Pro. ابحث عن اسم المستخدم هذا في "العثور على أصدقاء" لتضيفني.'
+      : "I'm @$_username on Chat Pro. Search this username under Find Friends to add me.";
+
+  Future<void> _shareProfile() async {
+    if (_username.isEmpty) return;
+    await SharePlus.instance.share(
+      ShareParams(
+        text: _shareProfileText(),
+        subject: _isArabic ? 'ملفي على Chat Pro' : 'My Chat Pro profile',
+      ),
+    );
+  }
+
+  /// Photo upload block inside the edit sheet. The avatar value is only
+  /// replaced after the upload succeeded; any failure leaves the previous
+  /// avatar in place and says so on screen.
+  Widget _buildPhotoAvatarSection({
+    required BuildContext ctx,
+    required String uid,
+    required String current,
+    required bool uploading,
+    required String? error,
+    required VoidCallback onStart,
+    required void Function(String url) onDone,
+    required VoidCallback onCancelled,
+    required void Function(String message) onFailed,
+  }) {
+    final ed = EditorialTokens.of(ctx);
+    final ar = _isArabic;
+    Future<void> pick() async {
+      final service = ref.read(avatarServiceProvider);
+      onStart();
+      try {
+        final file = await service.pickAndCrop(cropTitle: ar ? 'قص الصورة' : 'Crop photo');
+        if (file == null) {
+          onCancelled();
+          return;
+        }
+        final bytes = await service.prepare(file);
+        final url = await service.upload(uid: uid, bytes: bytes);
+        onDone(url);
+      } on FormatException {
+        onFailed(ar
+            ? 'تعذر قراءة هذه الصورة. لم يتغير ملفك الشخصي.'
+            : "Couldn't read that image. Your avatar was not changed.");
+      } catch (_) {
+        onFailed(ar
+            ? 'فشل رفع الصورة. ما زالت صورتك السابقة كما هي. حاول مرة أخرى.'
+            : 'Upload failed. Your previous avatar is unchanged. Try again.');
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          ar ? 'صورة الملف الشخصي' : 'PHOTO',
+          style: TextStyle(
+            color: ed.accent,
+            fontSize: EditorialTokens.datelineSize,
+            letterSpacing: EditorialTokens.datelineTracking,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            UserAvatar(avatar: current, radius: 32),
+            const SizedBox(width: 14),
+            Expanded(
+              child: uploading
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(ar ? 'جارٍ الرفع…' : 'Uploading…'),
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(color: ed.accent),
+                      ],
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: pick,
+                      icon: const Icon(Icons.photo_library_outlined, size: 18),
+                      label: Text(ar ? 'اختر صورة' : 'Choose photo'),
+                    ),
+            ),
+          ],
+        ),
+        if (error != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.error_outline_rounded, size: 18, color: Theme.of(ctx).colorScheme.error),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(error, style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+              ),
+              TextButton(onPressed: pick, child: Text(ar ? 'إعادة المحاولة' : 'Retry')),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
   Future<void> _openEditProfileSheet() async {
     final me = _me;
     if (me == null) return;
@@ -207,6 +322,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     final songs = List<FavoriteSong>.from(_profile.favoriteSongs);
     var selectedAvatar = _avatar;
+    var avatarUploading = false;
+    String? avatarError;
     var selectedMoodEmoji = _profile.moodEmoji;
     var privDetails = _profile.privacyDetails;
     var privLinks = _profile.privacyLinks;
@@ -230,7 +347,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     Text('Edit Rich Profile', style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
                     const Spacer(),
                     FilledButton(
-                      onPressed: _saving
+                      onPressed: (_saving || avatarUploading)
                           ? null
                           : () async {
                               setState(() => _saving = true);
@@ -310,6 +427,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       child: const Text('Save Profile'),
                     ),
                   ],
+                ),
+                const SizedBox(height: 14),
+                _buildPhotoAvatarSection(
+                  ctx: ctx,
+                  uid: me.uid,
+                  current: selectedAvatar,
+                  uploading: avatarUploading,
+                  error: avatarError,
+                  onStart: () => setSheetState(() {
+                    avatarUploading = true;
+                    avatarError = null;
+                  }),
+                  onDone: (url) => setSheetState(() {
+                    avatarUploading = false;
+                    selectedAvatar = url;
+                  }),
+                  onCancelled: () => setSheetState(() => avatarUploading = false),
+                  onFailed: (msg) => setSheetState(() {
+                    avatarUploading = false;
+                    avatarError = msg;
+                  }),
                 ),
                 const SizedBox(height: 14),
                 const Text('3D / Illustrated Avatar', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -616,6 +754,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         actions: [
           if (_isOwnProfile) ...[
             IconButton(
+              tooltip: _isArabic ? 'مشاركة الملف الشخصي' : 'Share profile',
+              icon: const Icon(Icons.ios_share_rounded),
+              onPressed: _username.isEmpty ? null : _shareProfile,
+            ),
+            IconButton(
               tooltip: 'Settings',
               icon: const Icon(Icons.settings_outlined),
               onPressed: () => Navigator.of(context).push(
@@ -674,11 +817,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                       child: _isOwnProfile && _me != null
                           ? ProfileNoteAvatar(me: _me!)
-                          : CircleAvatar(
-                              radius: 46,
-                              backgroundColor: theme.colorScheme.primaryContainer,
-                              child: Text(_avatar, style: const TextStyle(fontSize: 42)),
-                            ),
+                          : UserAvatar(avatar: _avatar, radius: 46, backgroundColor: theme.colorScheme.primaryContainer, emojiSize: 42),
                     ),
                     if (_isOwnProfile)
                       Positioned(
@@ -1103,11 +1242,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               end: Alignment.topRight,
                             ),
                           ),
-                          child: CircleAvatar(
-                            radius: 27,
-                            backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-                            child: Text(s.authorAvatar, style: const TextStyle(fontSize: 24)),
-                          ),
+                          child: UserAvatar(avatar: s.authorAvatar, radius: 27, backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh, emojiSize: 24),
                         ),
                         const SizedBox(height: 4),
                         Text(s.mediaType == 'text' ? 'Status' : 'Story',
