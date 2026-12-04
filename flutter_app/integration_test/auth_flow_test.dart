@@ -1,0 +1,175 @@
+import 'dart:math';
+
+import 'package:chat_pro/core/auth/user_friendly_error.dart';
+import 'package:chat_pro/core/config/app_config.dart';
+import 'package:chat_pro/core/supabase/supabase_chat_service.dart';
+import 'package:chat_pro/core/supabase/supabase_service.dart';
+import 'package:chat_pro/features/auth/clerk_auth_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+
+/// On-device end-to-end auth + messaging verification against the real
+/// Clerk test instance and Supabase project.
+///
+/// Uses Clerk test-mode identities (`<name>+clerk_test@example.com`,
+/// verification code `424242`). Passwords are generated randomly inside
+/// the test and never logged. When the backend keys are not provided
+/// via --dart-define the test exits early (counts as passed) so local
+/// runs without secrets stay green.
+String _randomPassword() {
+  const chars =
+      'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#%';
+  final rnd = Random.secure();
+  return List.generate(14, (_) => chars[rnd.nextInt(chars.length)]).join();
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets(
+    'sign-up, sign-in, error states, device code, and message send',
+    (tester) async {
+      if (!AppConfig.isClerkConfigured || !AppConfig.isSupabaseConfigured) {
+        // No backend keys in this run: nothing to verify against.
+        return;
+      }
+
+      final clerk = ClerkAuthService();
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final emailA = 'alice$stamp+clerk_test@example.com';
+      final emailB = 'bob$stamp+clerk_test@example.com';
+      final password = _randomPassword();
+
+      Future<ClerkUser> completeVerification(
+        Future<dynamic> Function() start,
+      ) async {
+        try {
+          final result = await start();
+          if (result is ClerkUser) return result;
+          if (result is ClerkSignUpResult && result.user != null) {
+            return result.user!;
+          }
+          throw StateError('unexpected sign-in result: $result');
+        } on VerificationNeededException catch (v) {
+          return clerk.verifySignInCode(
+            signInId: v.flowId,
+            code: '424242',
+            secondFactor: v.secondFactor,
+          );
+        }
+      }
+
+      // ── Short password is rejected (< Clerk minimum of 8) ──
+      await expectLater(
+        clerk.signUp(
+          email: emailA,
+          password: 'Ab1!',
+          username: 'alice$stamp',
+          displayName: 'Alice E2E',
+        ),
+        throwsA(isA<AuthFailure>().having(
+          (e) => friendlyErrorMessage(e, isArabic: false),
+          'friendly',
+          contains('at least 8 characters'),
+        )),
+      );
+
+      // ── Breached password is rejected (compromised-password check) ──
+      await expectLater(
+        clerk.signUp(
+          email: emailA,
+          password: 'password123',
+          username: 'alice$stamp',
+          displayName: 'Alice E2E',
+        ),
+        throwsA(isA<AuthFailure>().having(
+          (e) => friendlyErrorMessage(e, isArabic: false),
+          'friendly',
+          contains('data breach'),
+        )),
+      );
+
+      // ── Sign-up succeeds; wrong code first, then the test code ──
+      final signUp = await clerk.signUp(
+        email: emailA,
+        password: password,
+        username: 'alice$stamp',
+        displayName: 'Alice E2E',
+      );
+      if (signUp.needsVerification && signUp.signUpId != null) {
+        await expectLater(
+          clerk.verifySignUpCode(signUpId: signUp.signUpId!, code: '000000'),
+          throwsA(isA<AuthFailure>().having(
+            (e) => friendlyErrorMessage(e, isArabic: false),
+            'friendly',
+            contains('incorrect'),
+          )),
+        );
+      }
+      final alice = signUp.user ??
+          await clerk.verifySignUpCode(
+            signUpId: signUp.signUpId!,
+            code: '424242',
+          );
+      expect(alice.email, emailA);
+
+      // ── Second user (message recipient) ──
+      final signUpB = await clerk.signUp(
+        email: emailB,
+        password: password,
+        username: 'bob$stamp',
+        displayName: 'Bob E2E',
+      );
+      final bob = signUpB.user ??
+          await clerk.verifySignUpCode(
+            signUpId: signUpB.signUpId!,
+            code: '424242',
+          );
+
+      // ── Sign-in (completes a Device Trust email code if asked) ──
+      await clerk.signOut();
+      final signedIn = await completeVerification(
+        () => clerk.signIn(identifier: emailA, password: password),
+      );
+      expect(signedIn.id, alice.id);
+
+      // ── Message send + realtime receive over Supabase ──
+      final supabase = SupabaseService();
+      await supabase.ensureInitialized();
+      await supabase.syncClerkProfile(
+        userId: alice.id,
+        username: alice.username,
+        displayName: alice.displayName,
+        email: alice.email,
+      );
+      await supabase.syncClerkProfile(
+        userId: bob.id,
+        username: bob.username,
+        displayName: bob.displayName,
+        email: bob.email,
+      );
+      final chat = SupabaseChatService(supabase);
+      final convId = await chat.ensureDirectConversation(
+        myUid: alice.id,
+        peerUid: bob.id,
+      );
+      final received = chat
+          .watchMessages(convId)
+          .firstWhere((row) => row['sender_id'] == alice.id)
+          .timeout(const Duration(seconds: 25));
+      await Future<void>.delayed(const Duration(seconds: 2));
+      final sent = await chat.sendMessage(
+        conversationId: convId,
+        senderId: alice.id,
+        type: 'text',
+        body: 'integration hello $stamp',
+        notifyPeerUid: bob.id,
+        senderName: alice.displayName,
+      );
+      expect(sent['body'], 'integration hello $stamp');
+      final row = await received;
+      expect(row['body'], 'integration hello $stamp');
+    },
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
+}

@@ -173,6 +173,23 @@ class ClerkAuthService {
     });
     final signIn = _responseObject(data);
     final status = signIn['status'] as String? ?? '';
+    if (status == 'needs_second_factor' || status == 'needs_client_trust') {
+      // Clerk Device Trust is ON: a new/untrusted device must confirm
+      // an emailed code as a second factor before the session opens.
+      final signInId = signIn['id'] as String?;
+      if (signInId == null) {
+        throw const BackendUnavailableException(
+            'Clerk sign-in needs device verification but returned no sign-in id.');
+      }
+      try {
+        await _post('/client/sign_ins/$signInId/prepare_second_factor', {
+          'strategy': 'email_code',
+        });
+      } catch (_) {
+        // Code may already be on its way; the attempt below decides.
+      }
+      throw VerificationNeededException(signInId, secondFactor: true);
+    }
     if (status == 'needs_first_factor') {
       // Clerk wants an email code before completing (e.g. passwordless
       // or step-up verification): prepare it and let the UI collect it.
@@ -221,14 +238,20 @@ class ClerkAuthService {
   }
 
   /// Completes a sign-in paused by [VerificationNeededException].
+  /// Uses `attempt_second_factor` when Device Trust asked for a second
+  /// factor, otherwise `attempt_first_factor`.
   Future<ClerkUser> verifySignInCode({
     required String signInId,
     required String code,
+    bool secondFactor = false,
   }) async {
-    final data = await _post('/client/sign_ins/$signInId/attempt_first_factor', {
-      'strategy': 'email_code',
-      'code': code.trim(),
-    });
+    final data = await _post(
+      '/client/sign_ins/$signInId/${secondFactor ? 'attempt_second_factor' : 'attempt_first_factor'}',
+      {
+        'strategy': 'email_code',
+        'code': code.trim(),
+      },
+    );
     return _completeFromResponse(data);
   }
 

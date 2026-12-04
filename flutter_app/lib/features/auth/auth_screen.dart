@@ -375,7 +375,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
               arabic: 'تم إلغاء التحقق من البريد. يمكنك طلب رمز جديد بالمحاولة مرة أخرى.',
             );
           }
-          user = await clerk.verifySignInCode(signInId: v.flowId, code: code);
+          user = await clerk.verifySignInCode(
+            signInId: v.flowId,
+            code: code,
+            secondFactor: v.secondFactor,
+          );
         }
       }
 
@@ -428,7 +432,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
             arabic: 'تم إلغاء التحقق من البريد. يمكنك طلب رمز جديد بالمحاولة مرة أخرى.',
           );
         }
-        final user = await clerk.verifySignInCode(signInId: v.flowId, code: code);
+        final user = await clerk.verifySignInCode(
+          signInId: v.flowId,
+          code: code,
+          secondFactor: v.secondFactor,
+        );
         await _completeSignIn(user);
       }
     } catch (e) {
@@ -625,6 +633,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                         onFieldSubmitted: (_) {
                           if (!_busy) _submitEmailAuth();
                         },
+                        onChanged: (_) {
+                          if (_isRegister) setState(() {});
+                        },
                         decoration: InputDecoration(
                           labelText: _isArabic ? 'كلمة المرور' : 'Password',
                           prefixIcon: const Icon(Icons.password_rounded),
@@ -637,6 +648,33 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                             ? (_isArabic ? '8 أحرف على الأقل' : 'Minimum 8 characters')
                             : null,
                       ),
+                      if (_isRegister) ...[
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Icon(
+                              _passwordCtrl.text.length >= 8
+                                  ? Icons.check_circle_rounded
+                                  : Icons.radio_button_unchecked_rounded,
+                              size: 15,
+                              color: _passwordCtrl.text.length >= 8
+                                  ? AppTheme.accentGreen
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                _isArabic
+                                    ? '8 أحرف على الأقل · تجنّب كلمات المرور الشائعة أو المسرّبة'
+                                    : 'At least 8 characters · avoid common or breached passwords',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       if (_error != null) ...[
                         const SizedBox(height: 12),
                         Container(

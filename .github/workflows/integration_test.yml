@@ -1,0 +1,68 @@
+name: Integration Tests (Android Emulator)
+
+# PR or manual trigger only — never on push to main, and this workflow
+# never builds or publishes a release APK.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Generate Android platform if missing
+        working-directory: ./flutter_app
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --org com.example --no-pub .
+          fi
+          python3 tool/configure_android_release.py
+
+      - name: Install dependencies
+        working-directory: ./flutter_app
+        run: flutter pub get
+
+      - name: Run integration tests on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          working-directory: ./flutter_app
+          script: >
+            flutter test integration_test/auth_flow_test.dart
+            --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-}
+            --dart-define=SUPABASE_URL=${SUPABASE_URL:-}
+            --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
+            --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-}
+            --dart-define=SENTRY_DSN=${SENTRY_DSN:-}
