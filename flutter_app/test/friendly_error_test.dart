@@ -67,7 +67,7 @@ void main() {
     test('unknown errors surface the exact exception text', () {
       expect(
         friendlyErrorMessage(TimeoutException('slow'), isArabic: false),
-        contains('TimeoutException'),
+        contains('timed out'),
       );
       final generic = friendlyErrorMessage(StateError('weird internals'), isArabic: false);
       expect(generic, contains('weird internals'));
