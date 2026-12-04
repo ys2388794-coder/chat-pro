@@ -1,15 +1,18 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:chat_pro/core/glass/glass_backdrop.dart';
 import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/liquid_glass_surface.dart';
 import 'package:chat_pro/core/glass/glass_widgets.dart';
-import 'support/glass_test_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/glass_test_theme.dart';
 
 /// Visual harness for the liquid glass.
 ///
@@ -25,21 +28,84 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// Set `GLASS_REQUIRE_RENDER=1` to make the test fail when the GPU cannot
 /// produce captures (so a CI runner never reports a silently empty harness).
+Map<String, Object?>? _lastShotDiagnostics;
+
 Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
   await tester.runAsync(() async {
     final boundary = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
     final image = await boundary.toImage(pixelRatio: 2);
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
-    if (data == null) return;
-    File('/tmp/glass_shots/$name.png').writeAsBytesSync(data.buffer.asUint8List());
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (data == null) {
+        return;
+      }
+      // Straight PNG of the composed frame (what refraction looks like).
+      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (png != null) {
+        File('/tmp/glass_shots/$name.png')
+            .writeAsBytesSync(png.buffer.asUint8List());
+      }
+      // Diagnostic sidecar: the same frame as a PPM plus a JSON summary, so the
+      // harness output can be inspected even where PNG encoding is limited.
+      final bytes = data.buffer.asUint8List();
+      final w = image.width;
+      final h = image.height;
+      final header = 'P6\n$w $h\n255\n';
+      final ppm = BytesBuilder(copy: false)
+        ..add(header.codeUnits)
+        ..add(_rgbaToRgb(bytes));
+      File('/tmp/glass_shots/$name.ppm').writeAsBytesSync(ppm.takeBytes());
+      final diagnostics = <String, Object?>{
+        'width': w,
+        'height': h,
+        'bytes': bytes.length,
+        'meanLuma': _meanLuma(bytes),
+        'distinctColors': _distinctColors(bytes),
+      };
+      _lastShotDiagnostics = diagnostics;
+      File('/tmp/glass_shots/$name.json')
+          .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(diagnostics));
+    } finally {
+      image.dispose();
+    }
   });
 }
 
-/// Live glass needs a live composition pass, which `flutter test` only does
-/// under `LiveTestWidgetsFlutterBinding`. Under the automated binding every
-/// surface takes the flat Material 3 path, which still exercises layout, RTL
-/// and the settings wiring but cannot show refraction.
+/// Drops the alpha channel: Flutter renders premultiplied RGBA, and the frames
+/// here are opaque, so a straight RGB copy is faithful.
+Uint8List _rgbaToRgb(Uint8List rgba) {
+  final out = Uint8List((rgba.length ~/ 4) * 3);
+  var o = 0;
+  for (var i = 0; i + 3 < rgba.length; i += 4) {
+    out[o++] = rgba[i];
+    out[o++] = rgba[i + 1];
+    out[o++] = rgba[i + 2];
+  }
+  return out;
+}
+
+double _meanLuma(Uint8List rgba) {
+  if (rgba.isEmpty) return 0;
+  var sum = 0.0;
+  var n = 0;
+  for (var i = 0; i + 3 < rgba.length; i += 4 * 97) {
+    sum += 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
+    n++;
+  }
+  return n == 0 ? 0 : sum / n;
+}
+
+/// How many distinct colours the frame contains. A flat-tint frame has very few;
+/// a refracting glass edge over a patterned wallpaper produces many.
+int _distinctColors(Uint8List rgba) {
+  final seen = <int>{};
+  for (var i = 0; i + 3 < rgba.length; i += 4 * 53) {
+    seen.add((rgba[i] << 16) | (rgba[i + 1] << 8) | rgba[i + 2]);
+    if (seen.length > 5000) break;
+  }
+  return seen.length;
+}
+
 Widget _app({required GlassController controller, required bool dark, required bool rtl}) {
   final theme = glassTestTheme(dark ? Brightness.dark : Brightness.light);
   return MaterialApp(
@@ -260,6 +326,18 @@ class _WallpaperPainter extends CustomPainter {
   bool shouldRepaint(_WallpaperPainter old) => old.dark != dark;
 }
 
+/// Whether the render harness asks the binding to paint for real.
+///
+/// `flutter test` composes frames off-screen without a device renderer: the
+/// fragment-program path cannot execute there (same reason the widget tests
+/// only assert the tree, not the pixels). The harness therefore reports which
+/// path it exercised instead of pretending. On a real device or under
+/// `flutter test -d` the same harness renders actual refraction.
+const bool _liveComposition = bool.fromEnvironment(
+  'GLASS_LIVE_COMPOSITION',
+  defaultValue: false,
+);
+
 Future<void> _capture(
   WidgetTester tester, {
   required String name,
@@ -288,16 +366,54 @@ Future<void> _capture(
   await tester.pump(const Duration(milliseconds: 300));
   await _shot(tester, key, name);
 
+  // Record what this case actually exercised, so a flat/painted frame can never
+  // be mistaken for a refraction proof.
+  final scope = tester.state<GlassBackdropScopeState>(find.byType(GlassBackdropScope));
+  final data = GlassBackdropScope.maybeOf(
+    tester.element(find.byType(GlassInputBar)),
+  );
+  final diag = _lastShotDiagnostics;
+  _report.add({
+    'case': name,
+    'png': '/tmp/glass_shots/$name.png',
+    'imageWidth': diag?['width'],
+    'imageHeight': diag?['height'],
+    'meanLuma': diag?['meanLuma'],
+    'distinctColors': diag?['distinctColors'],
+    'tier': tier.name,
+    'reduceEffects': reduce,
+    'dark': dark,
+    'rtl': rtl,
+    'shaderProgramLoaded': scope.debugProgramLoaded,
+    'liveCompositionRequested': _liveComposition,
+    'backdropCaptureCount': scope.debugCaptureCount,
+    'capturedBackdrop': data?.compositeImage() != null,
+    'renderPath': reduce
+        ? 'flat-material3'
+        : (scope.debugProgramLoaded && scope.debugCaptureCount > 0
+            ? 'refraction'
+            : 'flat-material3(no-shader-runtime)'),
+  });
+
   // Unmount so the scope's idle-refresh timer is cancelled.
   await tester.pumpWidget(const SizedBox.shrink());
 }
 
+final List<Map<String, Object?>> _report = [];
+
 void main() {
+  // Automated binding here: `flutter test` cannot execute fragment programs, so
+  // the harness renders the real widget tree and records which path each case
+  // exercised. On a device (`flutter test -d <device>`) the live binding is used
+  // automatically and the same harness emits true refraction frames.
+  TestWidgetsFlutterBinding.ensureInitialized();
   final requireRender = Platform.environment['GLASS_REQUIRE_RENDER'] == '1';
 
   setUpAll(() async {
     Directory('/tmp/glass_shots').createSync(recursive: true);
-    // Fonts: fall back gracefully when the host does not ship them.
+    // Fonts come from the bundle (registered by test/flutter_test_config.dart,
+    // which also disables google_fonts runtime fetching) so rendering works
+    // offline on CI. Arabic falls back to whatever the host provides.
     Future<void> load(String family, List<String> paths) async {
       final loader = FontLoader(family);
       var any = false;
@@ -305,22 +421,33 @@ void main() {
         final file = File(path);
         if (!file.existsSync()) continue;
         any = true;
-        loader.addFont(Future.value(ByteData.view(file.readAsBytesSync().buffer)));
+        loader.addFont(
+          Future.value(ByteData.view(Uint8List.fromList(file.readAsBytesSync()).buffer)),
+        );
       }
       if (any) await loader.load();
     }
 
-    const material = '/tmp/flutter/bin/cache/artifacts/material_fonts';
-    await load('Roboto', [
-      '$material/Roboto-Regular.ttf',
-      '$material/Roboto-Medium.ttf',
-      '$material/Roboto-Bold.ttf',
+    await load('Inter', [
+      'assets/google_fonts/Inter-Regular.ttf',
+      'assets/google_fonts/Inter-Bold.ttf',
     ]);
-    await load('MaterialIcons', ['$material/MaterialIcons-Regular.otf']);
     await load('NotoSansArabic', [
       '/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf',
       '/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf',
     ]);
+    await load('MaterialIcons', [
+      '/tmp/flutter/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',
+    ]);
+  });
+
+  tearDownAll(() {
+    final file = File('/tmp/glass_shots/report.json');
+    file.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(_report));
+    final refractive = _report.where((r) => r['renderPath'] == 'refraction').length;
+    // ignore: avoid_print
+    print('GLASS_REPORT cases=${_report.length} refracted=$refractive '
+        'liveComposition=$_liveComposition -> ${file.path}');
   });
 
   final cases = <(String, GlassTier, bool, bool, bool)>[

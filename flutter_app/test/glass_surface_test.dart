@@ -2,9 +2,10 @@ import 'package:chat_pro/core/glass/glass_backdrop.dart';
 import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/glass_widgets.dart';
 import 'package:chat_pro/core/glass/liquid_glass_surface.dart';
-import 'support/glass_test_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'support/glass_test_theme.dart';
 
 /// Behavioural tests for the glass chrome.
 ///
@@ -102,20 +103,114 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byType(Material), findsWidgets);
 
+    // A live glass stack, no flat Material yet.
+    expect(_flatSurfaces(), findsNothing);
+
+    // The toggle goes through the inherited `(tier, reduceEffects)` version, so
+    // a single rebuild must move the surface to the flat Material 3 form.
     controller.reduceEffects = true;
     await tester.pump();
 
-    // Flat Material 3 surface: a Material with the token colour, and no live
-    // glass render object left in the tree.
-    final materials = tester.widgetList<Material>(find.byType(Material));
-    expect(
-      materials.any((m) => m.color == GlassTokensForTest.lightFlatSurface),
-      isTrue,
-      reason: 'flat fallback must use the light flatSurface token',
-    );
+    expect(_flatSurfaces(), findsOneWidget);
+    final flat = tester.widget<Material>(_flatSurfaces());
+    expect(flat.color, GlassTokensForTest.lightFlatSurface,
+        reason: 'flat fallback must use the light flatSurface token');
+    expect(flat.surfaceTintColor, isNotNull);
+    expect(flat.z, 1);
+    expect(flat.clipBehavior, Clip.antiAlias);
+    final shape = flat.shape! as RoundedRectangleBorder;
+    expect(shape.borderRadius, BorderRadius.circular(26),
+        reason: 'flat fallback keeps the glass bar radius');
+    expect(shape.side.color, GlassTokensForTest.lightFlatOutline.withValues(alpha: 0.5));
+    // The surface content survives the swap; the text is still there.
     expect(find.text('composer'), findsOneWidget);
+
+    // And it goes back to glass when the switch is turned off again.
+    controller.reduceEffects = false;
+    await tester.pump();
+    expect(_flatSurfaces(), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a stale inherited version rebuilds dependents (tier/reduce)',
+      (tester) async {
+    final controller = GlassController();
+    final version = ValueNotifier<(GlassTier, bool)>(
+      (controller.tier, controller.reduceEffects),
+    );
+    addTearDown(version.dispose);
+
+    GlassBackdropData? data;
+    var builds = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: glassTestTheme(),
+        home: Builder(
+          builder: (context) {
+            data = GlassBackdropData(
+              controller: controller,
+              program: null,
+              shaderFailed: false,
+              repaint: version,
+              rootBox: () => null,
+              compositeImage: () => null,
+              wallpaperImage: () => null,
+              logicalSize: () => Size.zero,
+              coordScale: 1.0,
+              pixelRatioFor: (_) => 0,
+              reduceEffects: controller.reduceEffects,
+            );
+            return ValueListenableBuilder<(GlassTier, bool)>(
+              valueListenable: version,
+              builder: (inner, value, _) => data!.debugProvideWithVersion(
+                Builder(
+                  builder: (deep) {
+                    builds++;
+                    final seen = GlassBackdropScope.maybeOf(deep);
+                    return Text(
+                      'reduce=${seen?.reduceEffects}',
+                      textDirection: TextDirection.ltr,
+                    );
+                  },
+                ),
+                value,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pump();
+    final firstBuilds = builds;
+    expect(find.text('reduce=false'), findsOneWidget);
+
+    // Identical version: dependents must not rebuild.
+    version.value = (controller.tier, controller.reduceEffects);
+    await tester.pump();
+    expect(builds, firstBuilds);
+
+    // reduceEffects flips in the version tuple: the dependent rebuilds and sees
+    // the new value. (This is the regression the toggle used to miss.)
+    controller.reduceEffects = true;
+    data = GlassBackdropData(
+      controller: controller,
+      program: null,
+      shaderFailed: false,
+      repaint: version,
+      rootBox: () => null,
+      compositeImage: () => null,
+      wallpaperImage: () => null,
+      logicalSize: () => Size.zero,
+      coordScale: 1.0,
+      pixelRatioFor: (_) => 0,
+      reduceEffects: true,
+    );
+    version.value = (controller.tier, true);
+    await tester.pump();
+    expect(builds, greaterThan(firstBuilds));
+    expect(find.text('reduce=true'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -132,13 +227,8 @@ void main() {
     );
     await tester.pump();
     expect(find.text('nav'), findsOneWidget);
-    // Dark theme is never entered here (the app is in light mode), so the
-    // surface must fall back to the *light* flat token.
-    final materials = tester.widgetList<Material>(find.byType(Material));
-    expect(
-      materials.any((m) => m.color == GlassTokensForTest.lightFlatSurface),
-      isTrue,
-    );
+    // Light theme, so the surface must fall back to the *light* flat token.
+    expect(_flatSurfaces(), findsOneWidget);
   });
 
   testWidgets('static texture tier still paints a glass surface (no blur)',
@@ -184,8 +274,15 @@ void main() {
   });
 }
 
+/// Finder for the flat Material 3 fallback surface: a Material painted with the
+/// flat token colour (the scaffold's own Material is transparent / surface).
+Finder _flatSurfaces() => find.byWidgetPredicate(
+      (w) => w is Material && w.color == GlassTokensForTest.lightFlatSurface,
+    );
+
 /// Token values mirrored here so the tests assert the real theme tokens without
 /// reaching through private widgets.
 class GlassTokensForTest {
   static const lightFlatSurface = Color(0xFFF1EDF7);
+  static const lightFlatOutline = Color(0xFFCAC4D0);
 }

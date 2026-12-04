@@ -339,6 +339,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     // mis-scale its shape. Falls back to logical px when inconclusive.
     GlassCoordinateProbe.warmUpAfterFirstFrame(
       onMeasured: () {
+        // Only fires when the probe actually ran (Android/iOS Impeller); the
+        // logical-pixel default needs no rebuild.
         if (mounted) ref.read(glassSettingsProvider).refreshEnvironment();
       },
     );

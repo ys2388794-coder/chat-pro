@@ -58,10 +58,22 @@ class GlassBackdropData {
   /// its flat Material 3 form.
   final bool reduceEffects;
 
+  /// Version stamp that must change whenever dependents have to rebuild.
+  /// Both knobs are part of it: the tier switches the render path, and
+  /// "Reduce visual effects" switches every surface to flat Material 3.
+  Object get version => (controller.tier, reduceEffects);
+
   /// Re-provides this backdrop below a route that sits outside the scope's
   /// subtree (dialogs, bottom sheets, pushed screens).
   Widget provide(Widget child) =>
-      _GlassInherited(data: this, version: controller.tier, child: child);
+      _GlassInherited(data: this, version: version, child: child);
+
+  /// Re-provides this backdrop, but with a different version stamp. Used by
+  /// tests to prove the inherited update rule (a stale version must rebuild
+  /// dependents); never needed by the app itself.
+  @visibleForTesting
+  Widget debugProvideWithVersion(Widget child, Object version) =>
+      _GlassInherited(data: this, version: version, child: child);
 
   ui.Image? imageFor(GlassLayer l) =>
       l == GlassLayer.composite ? compositeImage() : wallpaperImage();
@@ -71,14 +83,16 @@ class _GlassInherited extends InheritedWidget {
   const _GlassInherited({required this.data, required this.version, required super.child});
 
   final GlassBackdropData data;
-  final GlassTier version;
+
+  /// `(tier, reduceEffects)`. Nothing that changes the rendered surface may be
+  /// left out of this value, or dependents will keep a stale render path.
+  final Object version;
 
   @override
   bool updateShouldNotify(_GlassInherited old) =>
       old.version != version ||
       old.data.program != data.program ||
       old.data.coordScale != data.coordScale ||
-      old.data.reduceEffects != data.reduceEffects ||
       !identical(old.data.controller, data.controller);
 }
 
@@ -127,6 +141,7 @@ class GlassBackdropScopeState extends State<GlassBackdropScope>
   bool _shaderFailed = false;
   bool _busy = false;
   bool _capturing = false;
+  int _captureCount = 0;
   int _frame = 0;
   late final Ticker _ticker;
   Timer? _refresh;
@@ -134,6 +149,14 @@ class GlassBackdropScopeState extends State<GlassBackdropScope>
   GlassPerformanceMonitor? _ownedMonitor;
 
   GlassPerformanceMonitor? get _monitor => widget.monitor ?? _ownedMonitor;
+
+  /// Diagnostics for the render harness / bug reports: whether the fragment
+  /// program loaded and how many backdrop captures succeeded.
+  @visibleForTesting
+  bool get debugProgramLoaded => _program != null;
+
+  @visibleForTesting
+  int get debugCaptureCount => _captureCount;
 
   @override
   void initState() {
@@ -244,6 +267,7 @@ class GlassBackdropScopeState extends State<GlassBackdropScope>
       old?.dispose();
       await _maybeCaptureWallpaper(boundary.size, tier);
       _monitor?.reportCapture(sw.elapsed);
+      _captureCount++;
       _version.value++;
     } catch (error) {
       // A frame that is not yet painted; the next tick retries. Swallow so a
@@ -296,7 +320,7 @@ class GlassBackdropScopeState extends State<GlassBackdropScope>
     );
     return _GlassInherited(
       data: data,
-      version: widget.controller.tier,
+      version: data.version,
       child: NotificationListener<Notification>(
         onNotification: (notification) {
           if (notification is ScrollNotification ||

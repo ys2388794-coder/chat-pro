@@ -80,8 +80,53 @@ Both are stored in the existing `app_settings` table (`reduce_visual_effects`,
    the edge still refracts. Verified as tokens/unit tests; still worth a manual
    contrast pass on device.
 
-## Screenshots
+## Screenshots / render harness
 
-`flutter_app/test/glass_render_test.dart` renders the pill and the input bar on
-Chat Pro's canvas at every tier in light/dark and LTR/RTL to `/tmp/glass_shots`.
-The `Liquid glass render harness` workflow uploads them as an artifact on PRs.
+`flutter_app/test/glass_render_test.dart` renders the bottom nav pill and the
+message input bar on Chat Pro's canvas for every tier, in light/dark and
+LTR/RTL, and writes to `/tmp/glass_shots`:
+
+* `<case>.png` — the composed frame (the actual look),
+* `<case>.ppm` + `<case>.json` — the same frame as raw RGB plus image
+  diagnostics (`distinctColors` separates a real refraction frame from a flat
+  one),
+* `report.json` — per case: tier, whether the fragment program loaded, how many
+  backdrop captures succeeded, and which render path was exercised
+  (`refraction` vs `flat-material3`).
+
+The `Liquid glass render harness` workflow runs it on Linux and uploads the
+`liquid-glass-screenshots` artifact; the summary is also posted as check
+notices.
+
+**Important:** automated `flutter test` on a plain VM cannot execute fragment
+programs, so the harness records `renderPath: flat-material3(no-shader-runtime)`
+there. True refraction frames come from running the same harness on a device
+(`flutter test -d <device> test/glass_render_test.dart`) or from the app build
+itself — that is also the real-device check the Impeller caveat needs.
+
+## Test bootstrap
+
+`test/flutter_test_config.dart` disables `google_fonts` runtime fetching and
+registers the bundled Inter faces (`assets/google_fonts/`, OFL-1.1) so no test
+needs the network.
+
+## Known limits (honest list)
+
+1. **Impeller / `FlutterFragCoord`** — the shader was validated against Skia's
+   convention (logical pixels). `glass_probe.frag` + `GlassCoordinateProbe`
+   measure the convention on Android/iOS (where Impeller differs), classify it
+   with a pure, unit-tested function and rescale; anything inconclusive — and
+   the test VM, web and desktop — stays on logical pixels. **Still needs a
+   real-device check on Android/iOS Impeller.**
+2. **60 fps on mid-range hardware is not measured.** The tier ladder and the
+   monitor are the safeguard, not a proven result. Measure with a release build
+   on the target device.
+3. **Backdrop resolution** — the backdrop is a `RepaintBoundary.toImage` at
+   0.6x/0.35x, which stair-steps the *content* seen through the lens. Mitigated
+   by a triangular 3-tap kernel (`uSmooth`, sized to one captured texel) plus a
+   slight rim contrast, and by baking the static wallpaper layer sharper; a
+   higher per-frame capture ratio would remove the rest but costs bandwidth.
+4. **Text contrast** — the body tint is ~92% opaque and the rim band gets a
+   contrast lift (`uEdgeContrast`) so labels sit on a nearly solid surface while
+   the edge still refracts. Covered by token tests; still worth a manual
+   contrast pass on device.

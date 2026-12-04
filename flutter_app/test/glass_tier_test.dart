@@ -4,10 +4,9 @@ import 'package:chat_pro/core/glass/glass_coordinates.dart';
 import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/glass_tokens.dart';
 import 'package:chat_pro/core/glass/liquid_glass_surface.dart';
+import 'package:chat_pro/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'support/glass_test_theme.dart';
 
 void main() {
   group('GlassTier ladder', () {
@@ -114,20 +113,26 @@ void main() {
       expect(GlassTokens.light.specular, greaterThan(0));
     });
 
-    test('AppTheme registers the glass tokens for both brightnesses', () {
-      // AppTheme builds its text theme with GoogleFonts.inter(), which cannot
-      // resolve fonts in a network-less CI VM, so this is a source contract
-      // instead of an instantiation: both token sets must be registered as a
-      // ThemeExtension, exactly where the app theme assembles its extensions.
-      final source = File('lib/core/theme/app_theme.dart').readAsStringSync();
-      expect(source, contains("import '../glass/glass_tokens.dart';"));
-      expect(source, contains('isDark ? GlassTokens.dark : GlassTokens.light'));
-      expect(source, contains('ChatBubbleColors.forBrightness(brightness, scheme)'));
-      // The harness theme (used by the widget/render tests) carries them too.
-      final testTheme = glassTestTheme();
-      expect(testTheme.extension<GlassTokens>(), GlassTokens.light);
-      final dark = glassTestTheme(Brightness.dark);
-      expect(dark.extension<GlassTokens>(), GlassTokens.dark);
+    test('the real AppTheme carries the glass tokens for both brightnesses',
+        () {
+      // Point at the real builder, not an empty ThemeData: AppTheme assembles
+      // its extensions in one place, and both brightnesses must carry theirs.
+      final light = AppTheme.light();
+      final dark = AppTheme.dark();
+      expect(light.brightness, Brightness.light);
+      expect(dark.brightness, Brightness.dark);
+      expect(light.extension<GlassTokens>(), GlassTokens.light,
+          reason: 'AppTheme.light() must register GlassTokens.light');
+      expect(dark.extension<GlassTokens>(), GlassTokens.dark,
+          reason: 'AppTheme.dark() must register GlassTokens.dark');
+      expect(light.extension<GlassTokens>(), isNot(dark.extension<GlassTokens>()));
+
+      // copyWith (used across the app) must carry the extensions along too.
+      final derived = light.copyWith(
+        textTheme: light.textTheme.copyWith(bodyMedium: light.textTheme.bodyMedium),
+      );
+      expect(derived.extension<GlassTokens>(), light.extension<GlassTokens>(),
+          reason: 'ThemeData.copyWith must preserve GlassTokens');
     });
 
     test('lerp between light and dark interpolates every optical parameter', () {
@@ -160,26 +165,55 @@ void main() {
 
   group('FlutterFragCoord probe', () {
     test('classifies Skia logical coordinates as scale 1', () {
-      // 24 logical px wide surface, Skia reports frag coords in logical px.
+      // 24 logical px wide probe surface, coords reported in logical px.
+      expect(GlassCoordinateProbe.classifySpace(23.9, 3.0), GlassCoordSpace.logical);
       expect(GlassCoordinateProbe.classify(23.9, 3.0), 1.0);
     });
 
     test('classifies Impeller raster coordinates back to logical px', () {
-      // Raster coordinates are logical * dpr, so the correction is 1 / dpr.
+      // Raster coords are logical * dpr, so the correction is 1 / dpr. DPR 3
+      // is a real-device Impeller value; 2.625 is an iOS default.
       const dpr = 3.0;
+      expect(GlassCoordinateProbe.classifySpace(23.9 * dpr, dpr),
+          GlassCoordSpace.raster);
       expect(GlassCoordinateProbe.classify(23.9 * dpr, dpr), closeTo(1 / dpr, 1e-9));
       const dpr2 = 2.625;
+      expect(GlassCoordinateProbe.classifySpace(23.9 * dpr2, dpr2),
+          GlassCoordSpace.raster);
       expect(GlassCoordinateProbe.classify(23.9 * dpr2, dpr2), closeTo(1 / dpr2, 1e-9));
     });
 
-    test('falls back to logical coordinates for unknown conventions', () {
+    test('unknown conventions and bad input fall back to logical px', () {
+      expect(GlassCoordinateProbe.classifySpace(0, 3), GlassCoordSpace.unknown);
+      expect(GlassCoordinateProbe.classifySpace(5, 3), GlassCoordSpace.unknown);
       expect(GlassCoordinateProbe.classify(0, 3), 1.0);
       expect(GlassCoordinateProbe.classify(5, 3), 1.0);
+      expect(GlassCoordinateProbe.classifySpace(23.9, 0), GlassCoordSpace.unknown);
+      expect(GlassCoordinateProbe.scaleFor(GlassCoordSpace.unknown, 0), 1.0);
+    });
+
+    test('under flutter test the space is logical, so scale is 1', () {
+      // The test VM paints in logical coordinates: a probe would measure ratio
+      // 1.0, and the live probe is not relevant on this platform anyway.
+      expect(GlassCoordinateProbe.isProbeRelevant, isFalse);
+      expect(GlassCoordinateProbe.classify(GlassCoordinateProbe.probeWidth - 0.1, 1.0),
+          1.0);
+      expect(GlassCoordinateProbe.classify(GlassCoordinateProbe.probeWidth - 0.1, 3.0),
+          1.0);
+    });
+
+    test('encoding/decoding the probe shader uses the same magnitude', () {
+      // The shader encodes FlutterFragCoord / 4095 into the red channel; the
+      // classifier must decode with the identical constant.
+      final probe = File('shaders/glass_probe.frag').readAsStringSync();
+      expect(probe, contains('/ 4096.0'));
+      expect(GlassCoordinateProbe.encodedMax, 4095);
     });
 
     test('default scale is 1 before measurement', () {
       GlassCoordinateProbe.debugReset();
       expect(GlassCoordinateProbe.scale, 1.0);
+      expect(GlassCoordinateProbe.describeScale(1.0), contains('logical'));
     });
   });
 

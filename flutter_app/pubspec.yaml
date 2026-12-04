@@ -92,6 +92,9 @@ flutter:
     - assets/images/
     - assets/stickers/
     - assets/avatars/
+    # OFL-licensed Inter faces used by AppTheme + tests. Bundled so tests never
+    # fetch fonts from the network (see test/flutter_test_config.dart).
+    - assets/google_fonts/
 flutter_launcher_icons:
   android: true
   ios: false
