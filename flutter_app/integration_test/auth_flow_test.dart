@@ -18,6 +18,10 @@ import 'package:integration_test/integration_test.dart';
 /// the test and never logged. When the backend keys are not provided
 /// via --dart-define the test exits early (counts as passed) so local
 /// runs without secrets stay green.
+/// TEMPORARY: probe findings, re-printed by the last test in this file
+/// so they land in the tail of the CI test log.
+final List<String> _probeLines = [];
+
 String _randomPassword() {
   const chars =
       'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#%';
@@ -245,9 +249,11 @@ void main() {
               .join(',');
           final snippet =
               resp.body.length > 260 ? resp.body.substring(0, 260) : resp.body;
+          final line = 'PROBE $label HTTP ${resp.statusCode} '
+              'cookies=[$names] hasClient=${m != null} body=$snippet';
+          _probeLines.add(line);
           // ignore: avoid_print
-          print('PROBE $label HTTP ${resp.statusCode} '
-              'cookies=[$names] hasClient=${m != null} body=$snippet');
+          print(line);
           return resp;
         }
 
@@ -393,4 +399,10 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 8)),
   );
+
+  // TEMPORARY: re-print probe findings last so they land in the log tail.
+  testWidgets('probe echo', (tester) async {
+    // ignore: avoid_print
+    print('PROBE-ECHO-BEGIN\n${_probeLines.join('\n')}\nPROBE-ECHO-END');
+  });
 }
