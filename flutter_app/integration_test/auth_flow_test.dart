@@ -33,6 +33,9 @@ void main() {
         // No backend keys in this run: nothing to verify against.
         return;
       }
+      // Real network/Realtime work must run outside the fake-async zone
+      // that testWidgets installs, or HTTP futures never complete.
+      await tester.runAsync(() async {
 
       final clerk = ClerkAuthService();
       final stamp = DateTime.now().millisecondsSinceEpoch;
@@ -106,6 +109,9 @@ void main() {
           )),
         );
       }
+      if (signUp.user == null && signUp.signUpId == null) {
+        throw StateError('sign-up A returned neither user nor signUpId');
+      }
       final alice = signUp.user ??
           await clerk.verifySignUpCode(
             signUpId: signUp.signUpId!,
@@ -120,6 +126,9 @@ void main() {
         username: 'bob$stamp',
         displayName: 'Bob E2E',
       );
+      if (signUpB.user == null && signUpB.signUpId == null) {
+        throw StateError('sign-up B returned neither user nor signUpId');
+      }
       final bob = signUpB.user ??
           await clerk.verifySignUpCode(
             signUpId: signUpB.signUpId!,
@@ -169,6 +178,7 @@ void main() {
       expect(sent['body'], 'integration hello $stamp');
       final row = await received;
       expect(row['body'], 'integration hello $stamp');
+      });
     },
     timeout: const Timeout(Duration(minutes: 5)),
   );
