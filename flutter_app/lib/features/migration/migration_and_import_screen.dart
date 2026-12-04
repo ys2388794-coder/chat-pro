@@ -12,7 +12,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/editorial_tokens.dart';
+import '../settings/settings_ui.dart';
 
 /// 1. WhatsApp `.txt` Chat Export Parser & Local SQLite Importer.
 /// 2. Zero-Cloud Local Wi-Fi TCP + QR Code Device-to-Device SQLite Migration.
@@ -44,7 +45,7 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
     );
     if (picked.isEmpty || picked.single.path == null) return;
 
-    setState(() => _status = 'Parsing WhatsApp export...');
+    setState(() => _status = tr(context, ar: 'جارٍ قراءة ملف واتساب...', en: 'Parsing WhatsApp export...'));
     final file = File(picked.single.path!);
     final lines = await file.readAsLines();
     final chatTitle = p.basenameWithoutExtension(file.path).replaceFirst('WhatsApp Chat with ', '');
@@ -100,7 +101,7 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       );
     }
 
-    setState(() => _status = 'Imported $count messages from "$chatTitle" into local SQLite.');
+    setState(() => _status = tr(context, ar: 'تم استيراد $count رسالة من "$chatTitle" إلى القاعدة المحلية.', en: 'Imported $count messages from "$chatTitle" into local SQLite.'));
   }
 
   // ─────────────────────────── LOCAL WI-FI / QR DEVICE MIGRATION ───────────────────────────
@@ -115,14 +116,14 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
         .firstOrNull;
 
     if (lanIp == null) {
-      setState(() => _status = 'Connect to a local Wi-Fi network first.');
+      setState(() => _status = tr(context, ar: 'اتصل بشبكة Wi-Fi محلية أولًا.', en: 'Connect to a local Wi-Fi network first.'));
       return;
     }
 
     final docs = await getApplicationDocumentsDirectory();
     final dbFile = File(p.join(docs.path, 'chat_pro_v41.sqlite'));
     if (!await dbFile.exists()) {
-      setState(() => _status = 'Local database not found.');
+      setState(() => _status = tr(context, ar: 'قاعدة البيانات المحلية غير موجودة.', en: 'Local database not found.'));
       return;
     }
 
@@ -135,13 +136,13 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       await client.flush();
       await client.close();
       if (mounted) {
-        setState(() => _status = 'Database (${(bytes.length / 1024).toStringAsFixed(1)} KB) transferred to new device!');
+        setState(() => _status = tr(context, ar: 'تم نقل القاعدة (${(bytes.length / 1024).toStringAsFixed(1)} KB) إلى الجهاز الجديد.', en: 'Database (${(bytes.length / 1024).toStringAsFixed(1)} KB) transferred to the new device.'));
       }
     });
 
     setState(() {
       _qrPayload = jsonEncode({'ip': lanIp, 'port': server.port});
-      _status = 'Listening on $lanIp:${server.port}. Scan this QR on your new device.';
+      _status = tr(context, ar: 'في الانتظار على $lanIp:${server.port}. امسح هذا الرمز على جهازك الجديد.', en: 'Listening on $lanIp:${server.port}. Scan this code on your new device.');
     });
   }
 
@@ -149,7 +150,16 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
     final scanned = await Navigator.of(context).push<String>(
       MaterialPageRoute<String>(
         builder: (ctx) => Scaffold(
-          appBar: AppBar(title: const Text('Scan Old Device QR')),
+          backgroundColor: EditorialTokens.of(ctx).paper,
+          appBar: AppBar(
+            backgroundColor: EditorialTokens.of(ctx).paper,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            title: Text(
+              tr(ctx, ar: 'امسح رمز الجهاز القديم', en: 'Scan the old device code'),
+              style: TextStyle(fontSize: EditorialTokens.nameSize, fontWeight: FontWeight.w500, letterSpacing: EditorialTokens.nameTracking, color: EditorialTokens.of(ctx).ink),
+            ),
+          ),
           body: MobileScanner(
             onDetect: (capture) {
               final raw = capture.barcodes.firstOrNull?.rawValue;
@@ -166,7 +176,7 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       final ip = info['ip'] as String;
       final port = info['port'] as int;
 
-      setState(() => _status = 'Connecting to $ip:$port...');
+      setState(() => _status = tr(context, ar: 'جارٍ الاتصال بـ $ip:$port...', en: 'Connecting to $ip:$port...'));
       final socket = await Socket.connect(ip, port, timeout: const Duration(seconds: 10));
       final chunks = <int>[];
       await for (final data in socket) {
@@ -178,93 +188,75 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       final backupFile = File(p.join(docs.path, 'migrated_chat_pro_v41.sqlite'));
       await backupFile.writeAsBytes(chunks, flush: true);
 
-      setState(() => _status = 'Received ${(chunks.length / 1024).toStringAsFixed(1)} KB backup! Restart app to mount.');
+      setState(() => _status = tr(context, ar: 'تم استلام نسخة (${(chunks.length / 1024).toStringAsFixed(1)} KB). أعد تشغيل التطبيق لتفعيلها.', en: 'Received ${(chunks.length / 1024).toStringAsFixed(1)} KB backup. Restart the app to mount it.'));
     } catch (e) {
-      setState(() => _status = 'Migration failed: $e');
+      setState(() => _status = tr(context, ar: 'فشل النقل: $e', en: 'Migration failed: $e'));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final db = ref.watch(appDatabaseProvider);
-    final theme = Theme.of(context);
+    final t = EditorialTokens.of(context);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Import & Device Migration')),
-      body: FutureBuilder<LocalAccount?>(
-        future: db.accountsDao.getActiveAccount(),
-        builder: (context, snap) {
-          final me = snap.data;
-          if (me == null) return const Center(child: CircularProgressIndicator());
-
-          return ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              FlatSurfaceCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('WhatsApp .txt Chat Importer', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 6),
-                    const Text('Import exported WhatsApp .txt history directly into your local SQLite database.'),
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      onPressed: () => _importWhatsAppTxt(me),
-                      icon: const Icon(Icons.upload_file_rounded),
-                      label: const Text('Select WhatsApp .txt File'),
+    return FutureBuilder<LocalAccount?>(
+      future: db.accountsDao.getActiveAccount(),
+      builder: (context, snap) {
+        final me = snap.data;
+        return SettingsPage(
+          title: tr(context, ar: 'الاستيراد والنقل', en: 'Import and migration'),
+          eyebrow: tr(context, ar: 'التخزين والبيانات', en: 'STORAGE AND DATA'),
+          children: me == null
+              ? const []
+              : [
+                  SettingsLabel(tr(context, ar: 'استيراد واتساب', en: 'WhatsApp importer')),
+                  SettingsRow(
+                    title: tr(context, ar: 'اختر ملف واتساب ‎.txt‎', en: 'Select a WhatsApp .txt file'),
+                    subtitle: tr(
+                      context,
+                      ar: 'استورد سجل واتساب المُصدَّر مباشرة إلى قاعدة بياناتك المحلية.',
+                      en: 'Import an exported WhatsApp history straight into your local database.',
                     ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-              FlatSurfaceCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Local Wi-Fi / QR Device Migration', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 6),
-                    const Text('Transfer your entire local chat history peer-to-peer over Wi-Fi without cloud storage.'),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        FilledButton.icon(
-                          onPressed: _startSenderServer,
-                          icon: const Icon(Icons.qr_code_rounded),
-                          label: const Text('Send From This Device'),
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: _scanAndReceiveFromOldDevice,
-                          icon: const Icon(Icons.qr_code_scanner_rounded),
-                          label: const Text('Receive on New Device'),
-                        ),
-                      ],
+                    onTap: () => _importWhatsAppTxt(me),
+                  ),
+                  SettingsLabel(tr(context, ar: 'النقل عبر Wi-Fi أو QR', en: 'Wi-Fi or QR migration')),
+                  SettingsRow(
+                    title: tr(context, ar: 'أرسل من هذا الجهاز', en: 'Send from this device'),
+                    subtitle: tr(
+                      context,
+                      ar: 'انقل كل سجل المحادثات المحلي عبر Wi-Fi بدون تخزين سحابي.',
+                      en: 'Transfer your whole local chat history over Wi-Fi, with no cloud storage.',
                     ),
-                    if (_qrPayload != null) ...[
-                      const SizedBox(height: 16),
-                      Center(
+                    onTap: _startSenderServer,
+                  ),
+                  SettingsRow(
+                    title: tr(context, ar: 'استقبل على الجهاز الجديد', en: 'Receive on the new device'),
+                    onTap: _scanAndReceiveFromOldDevice,
+                  ),
+                  if (_qrPayload != null)
+                    Padding(
+                      padding: const EdgeInsets.all(EditorialTokens.rowPaddingH),
+                      child: Center(
+                        // A QR code needs a light ground to scan, so it stays
+                        // white in both brightnesses.
                         child: Container(
-                          color: Colors.white,
+                          color: const Color(0xFFFFFFFF),
                           padding: const EdgeInsets.all(12),
                           child: QrImageView(data: _qrPayload!, size: 190),
                         ),
                       ),
-                    ],
-                  ],
-                ),
-              ),
-              if (_status.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                FlatSurfaceCard(
-                  color: theme.colorScheme.secondaryContainer,
-                  child: Text(_status, style: TextStyle(color: theme.colorScheme.onSecondaryContainer)),
-                ),
-              ],
-            ],
-          );
-        },
-      ),
+                    ),
+                  if (_status.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 16, EditorialTokens.rowPaddingH, 0),
+                      child: Text(
+                        _status,
+                        style: TextStyle(fontSize: EditorialTokens.previewSize, height: 1.4, fontWeight: FontWeight.w500, color: t.ink),
+                      ),
+                    ),
+                ],
+        );
+      },
     );
   }
 }

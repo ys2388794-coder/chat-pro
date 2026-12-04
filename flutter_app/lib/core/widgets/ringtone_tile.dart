@@ -2,6 +2,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../features/settings/settings_ui.dart';
+import '../theme/editorial_tokens.dart';
+
 /// Ringtone selector: built-in tones or a local audio file, persisted
 /// per scope (`global` or a peer uid) as `ringtone_<scope>`.
 class RingtoneTile extends StatefulWidget {
@@ -38,28 +41,47 @@ class _RingtoneTileState extends State<RingtoneTile> {
   String get _label => builtIns[_current] ??
       (_current.startsWith('/') ? _current.split('/').last : _current);
 
+  String _builtInLabel(String key, bool ar) => switch (key) {
+        'classic' => ar ? 'رنين كلاسيكي' : 'Classic Ring',
+        'chime' => ar ? 'جرس هادئ' : 'Soft Chime',
+        'pulse' => ar ? 'نبضة' : 'Pulse Beep',
+        'vibrate' => ar ? 'اهتزاز فقط' : 'Vibrate only',
+        _ => builtIns[key] ?? key,
+      };
+
   Future<void> _pick() async {
+    final ar = isArabic(context);
     final choice = await showModalBottomSheet<String>(
       context: context,
-      builder: (ctx) => SafeArea(
-        child: Wrap(
-          children: [
-            for (final entry in builtIns.entries)
-              ListTile(
-                leading: Icon(entry.value == _label
-                    ? Icons.check_circle_rounded
-                    : Icons.music_note_rounded),
-                title: Text(entry.value),
-                onTap: () => Navigator.of(ctx).pop(entry.key),
+      backgroundColor: EditorialTokens.of(context).paper,
+      elevation: 0,
+      shape: const RoundedRectangleBorder(),
+      builder: (ctx) {
+        final t = EditorialTokens.of(ctx);
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SettingsLabel(tr(ctx, ar: 'نغمة المكالمة', en: 'Call ringtone')),
+              const SettingsHairline(),
+              for (final entry in builtIns.entries)
+                SettingsRow(
+                  title: _builtInLabel(entry.key, ar),
+                  onTap: () => Navigator.of(ctx).pop(entry.key),
+                  trailing: entry.key == _current
+                      ? Icon(Icons.check, color: t.accent, size: 22)
+                      : const SizedBox(width: 22),
+                ),
+              SettingsRow(
+                title: tr(ctx, ar: 'اختر من الجهاز', en: 'Choose from device'),
+                onTap: () => Navigator.of(ctx).pop('__file__'),
               ),
-            ListTile(
-              leading: const Icon(Icons.folder_open_rounded),
-              title: const Text('Choose from device…'),
-              onTap: () => Navigator.of(ctx).pop('__file__'),
-            ),
-          ],
-        ),
-      ),
+              const SizedBox(height: 12),
+            ],
+          ),
+        );
+      },
     );
     if (choice == null) return;
     var value = choice;
@@ -76,11 +98,11 @@ class _RingtoneTileState extends State<RingtoneTile> {
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      leading: const Icon(Icons.music_note_rounded),
-      title: const Text('Call ringtone'),
-      subtitle: Text(widget.subtitle ?? _label),
-      trailing: const Icon(Icons.chevron_right_rounded),
+    final ar = isArabic(context);
+    final label = builtIns.containsKey(_current) ? _builtInLabel(_current, ar) : _label;
+    return SettingsRow(
+      title: tr(context, ar: 'نغمة المكالمة', en: 'Call ringtone'),
+      subtitle: widget.subtitle ?? label,
       onTap: _pick,
     );
   }
