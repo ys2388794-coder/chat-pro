@@ -84,14 +84,6 @@ jobs:
           echo "Analyzer exit $status but no error-level diagnostics."
 
       # The suite runs one file per step, so a failure points at the file
-      # to be generated before the release build can compile it.
-      - name: Generate the Linux desktop project
-        working-directory: ./flutter_app
-        run: |
-          if [ ! -d linux ]; then
-            flutter create --platforms=linux --org com.example --no-pub .
-          fi
-
       # instead of a flattened 400-line tail (the job logs are not always
       # downloadable). All files always run; the job fails at the end.
       - name: Unit + widget tests
