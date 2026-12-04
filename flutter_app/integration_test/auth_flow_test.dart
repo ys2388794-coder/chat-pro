@@ -118,6 +118,8 @@ void main() {
             code: '424242',
           );
       expect(alice.email, emailA);
+      // Fresh client for the second user (mirrors app account switching).
+      await clerk.signOut();
 
       // ── Second user (message recipient) ──
       final signUpB = await clerk.signUp(

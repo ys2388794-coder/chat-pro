@@ -166,6 +166,7 @@ class ClerkAuthService {
     required String identifier,
     required String password,
   }) async {
+    await _ensureClient();
     final data = await _post('/client/sign_ins', {
       'strategy': 'password',
       'identifier': identifier.trim(),
@@ -255,12 +256,27 @@ class ClerkAuthService {
     return _completeFromResponse(data);
   }
 
+  /// Establishes (or reuses) the Clerk client for this device. Clerk's
+  /// Frontend API expects every step of a sign-up/sign-in flow to run on
+  /// a single client identified by the `__client` cookie; the client is
+  /// created by GET /v1/client. Without it, consecutive POSTs can land
+  /// on different clients and follow-up calls (prepare_verification,
+  /// attempt_*) fail with `signed_out`.
+  Future<void> _ensureClient() async {
+    try {
+      await _get('/client');
+    } catch (_) {
+      // Best-effort: the flow call right after surfaces real errors.
+    }
+  }
+
   Future<ClerkSignUpResult> signUp({
     required String email,
     required String password,
     required String username,
     required String displayName,
   }) async {
+    await _ensureClient();
     final parts = displayName.trim().split(RegExp(r'\s+'));
     Map<String, dynamic> data;
     try {

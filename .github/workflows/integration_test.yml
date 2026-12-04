@@ -57,6 +57,12 @@ jobs:
         working-directory: ./flutter_app
         run: flutter pub get
 
+      - name: Generate code (drift database, l10n)
+        working-directory: ./flutter_app
+        run: |
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+
       - name: Run integration tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:

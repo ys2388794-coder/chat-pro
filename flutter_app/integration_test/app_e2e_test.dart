@@ -128,8 +128,11 @@ Future<ClerkUser> _createUser(
     username: username,
     displayName: displayName,
   );
-  if (result.user != null) return result.user!;
-  return clerk.verifySignUpCode(signUpId: result.signUpId!, code: '424242');
+  final user = result.user ??
+      await clerk.verifySignUpCode(signUpId: result.signUpId!, code: '424242');
+  // Fresh Clerk client for the next flow (mirrors app account switching).
+  await clerk.signOut();
+  return user;
 }
 
 /// Signs in through the real AuthScreen UI. Handles the optional
