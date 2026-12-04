@@ -38,7 +38,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
             liblzma-dev libstdc++-12-dev libglu1-mesa \
-            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libsecret-1-dev
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libsecret-1-dev \
+            libcurl4-openssl-dev
 
       # The pinned liquid_glass_renderer carries a Dart SDK lower/upper bound and
       # a Flutter GPU build hook, so report both tool versions and prove the
