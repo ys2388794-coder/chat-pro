@@ -40,10 +40,14 @@ Rect _globalRect(WidgetTester tester, Type type) {
 
 List<double> _rect(Rect r) => [r.left, r.top, r.width, r.height];
 
+/// Frames are captured at 2x; the report carries this so the refraction probe
+/// can map logical widget rects onto frame pixels without guessing.
+const double _capturePixelRatio = 2;
+
 Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
   await tester.runAsync(() async {
     final boundary = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
-    final image = await boundary.toImage(pixelRatio: 2);
+    final image = await boundary.toImage(pixelRatio: _capturePixelRatio);
     try {
       final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
       if (data == null) {
@@ -405,6 +409,7 @@ Future<void> _capture(
     'png': '/tmp/glass_shots/$name.png',
     'imageWidth': diag?['width'],
     'imageHeight': diag?['height'],
+    'capturePixelRatio': _capturePixelRatio,
     'meanLuma': diag?['meanLuma'],
     'distinctColors': diag?['distinctColors'],
     'tier': tier.name,

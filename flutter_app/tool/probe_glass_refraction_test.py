@@ -57,9 +57,11 @@ def main() -> int:
                 handle.write(header + render(mode))
         report = [
             {"case": "selftest_lens", "barRect": [0, BAND_TOP, WIDTH, BAND_BOTTOM - BAND_TOP],
-             "tier": "full", "renderPath": "refraction", "distinctColors": 12},
+             "capturePixelRatio": 1, "tier": "full", "renderPath": "refraction",
+             "distinctColors": 12},
             {"case": "selftest_flat", "barRect": [0, BAND_TOP, WIDTH, BAND_BOTTOM - BAND_TOP],
-             "tier": "full", "renderPath": "flat-material3", "distinctColors": 3},
+             "capturePixelRatio": 1, "tier": "full", "renderPath": "flat-material3",
+             "distinctColors": 3},
         ]
         report_path = os.path.join(tmp, "report.json")
         with open(report_path, "w", encoding="utf-8") as handle:

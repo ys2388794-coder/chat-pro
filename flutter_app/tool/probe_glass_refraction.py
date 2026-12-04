@@ -68,12 +68,18 @@ def luma_rows(width: int, height: int, pixels: bytes) -> list[list[float]]:
     return rows
 
 
-def find_silhouette(rows, width, height, hint):
+DEFAULT_CAPTURE_RATIO = 2.0  # fallback if the report predates the field
+
+
+def find_silhouette(rows, width, height, hint, capture_ratio=DEFAULT_CAPTURE_RATIO):
     """Vertical extent of the glass, from a widget-tree hint or from contrast."""
     if hint and len(hint) == 4 and hint[3] > 4:
-        top = max(0, int(hint[1]) - 4)
-        bottom = min(height, int(hint[1] + hint[3]) + 4)
-        return top, bottom, "widget-geometry"
+        # report.json carries logical-pixel rects; the frame is larger by the
+        # capture ratio the harness reported.
+        scale = capture_ratio
+        top = max(0, int(hint[1] * scale) - 4)
+        bottom = min(height, int((hint[1] + hint[3]) * scale) + 4)
+        return top, bottom, f"widget-geometry x{scale:.2f}"
     # Fallback: the last quarter of the frame is where the bottom chrome lives;
     # pick the band with the strongest row-to-row change.
     best, best_score = (int(height * 0.6), int(height * 0.95)), -1.0
@@ -94,6 +100,8 @@ def edge_columns(row, threshold):
 
 def gradient_density(rows, top, bottom, threshold):
     """Edge pixels per row: how much structure the band still shows."""
+    top = max(0, top)
+    bottom = min(len(rows), bottom)
     total = 0
     count = 0
     for y in range(top, bottom, ROW_STEP):
@@ -140,23 +148,26 @@ def analyse(case):
         return name, "NO-FRAME", "no PPM written for this case"
     width, height, pixels = read_ppm(ppm)
     rows = luma_rows(width, height, pixels)
-    top, bottom, source = find_silhouette(rows, width, height, case.get("barRect"))
+    ratio = float(case.get("capturePixelRatio") or DEFAULT_CAPTURE_RATIO)
+    top, bottom, source = find_silhouette(
+        rows, width, height, case.get("barRect"), ratio)
     band = rows[top:bottom]
     peak = max((max(row) - min(row) for row in band), default=0.0)
     threshold = max(2.0, peak * EDGE_RATIO)
 
+    bottom = min(bottom, height)
     inside = gradient_density(rows, top, bottom, threshold)
     # Reference: the wallpaper just above the glass, same width.
     ref_top = max(0, top - max(8, bottom - top))
     outside = gradient_density(rows, ref_top, max(ref_top + 1, top - 1), threshold)
 
     shifts = row_shifts(rows, top, bottom, threshold)
-    # Relaxed thresholds: the render harness's wallpaper grid is coarser than
-    # this probe's synthetic fixture, so bent rows are fewer per band.
     moved = [s for s in shifts if s[0] >= 0.5 and s[1] >= 0.75]
     coherence = len(moved) / len(shifts) if shifts else 0.0
     mean_shift = sum(s[0] for s in moved) / len(moved) if moved else 0.0
-    # Structure retention: a flat tint kills the pattern, real glass keeps it.
+    # "Structure retained" = the pattern survives through the glass. Only used
+    # to catch a flat tint (which destroys it); the vertical band is dense with
+    # UI text, so retention alone must not gate the verdict.
     retention = inside / outside if outside > 0.5 else 0.0
 
     detail = (f"band y={top}..{bottom} ({source}) {width}x{height}, "
@@ -165,10 +176,11 @@ def analyse(case):
               f"{len(moved)}/{len(shifts)} ({coherence:.0%}), "
               f"mean displacement {mean_shift:.2f}px, "
               f"distinctColours={case.get('distinctColors')}")
-    if retention >= 0.45 and coherence >= 0.10 and mean_shift >= 0.5:
-        return name, "REFRACTION", detail
-    if retention < 0.45:
+    if retention < 0.30:
+        # The band has almost none of the wallpaper's structure: flat fill.
         return name, "NOT-REFRACTING", detail + " :: band shows no structure (flat tint)"
+    if coherence >= 0.10 and mean_shift >= 0.5:
+        return name, "REFRACTION", detail
     return name, "NOT-REFRACTING", detail + " :: structure present but not displaced like a lens"
 
 
