@@ -146,8 +146,14 @@ Future<void> _uiSignIn(
   required String email,
   required String password,
 }) async {
-  await _enter(tester, _fieldByLabel('Email Address'), email, 'email field');
-  await _enter(tester, _fieldByLabel('Password'), password, 'password field');
+  // ignore: avoid_print
+  print('SIGNIN-DIAG TextField=${find.byType(TextField).evaluate().length} '
+      'TextFormField=${find.byType(TextFormField).evaluate().length} '
+      'EmailText=${find.text('Email Address').evaluate().length} '
+      'byLabelField=${_fieldByLabel('Email Address').evaluate().length}');
+  // The sign-in form has exactly two fields: email, then password.
+  await _enter(tester, find.byType(TextField).at(0), email, 'email field');
+  await _enter(tester, find.byType(TextField).at(1), password, 'password field');
   await _tap(tester, find.text('Sign In'), 'Sign In button');
 
   final codeDialog = find.text('Check your email');
