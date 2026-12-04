@@ -71,29 +71,30 @@ jobs:
           fi
           echo "Analyzer exit $status but no error-level diagnostics."
 
+      # The suite runs one file per step, so a failure points at the file
+      # instead of a flattened 400-line tail (the job logs are not always
+      # downloadable). All files always run; the job fails at the end.
       - name: Unit + widget tests
         working-directory: ./flutter_app
         shell: bash
         run: |
           set +e
-          flutter test --reporter expanded > /tmp/test.log 2>&1
-          status=$?
-          set -e
-          tail -n 400 /tmp/test.log
-          # Name the failing file: the flattened lines alone are ambiguous.
-          grep -E '^[0-9]{2}:[0-9]{2} \+[0-9]+ (-[0-9]+ )?: .*\[E\]' /tmp/test.log \
-            | head -n 30 | while IFS= read -r line; do
-            echo "::error title=failing-test::${line}"
+          failed=""
+          for f in $(find test -name '*_test.dart' | sort); do
+            echo "::group::$f"
+            flutter test --no-pub --reporter expanded "$f" 2>&1 | tail -n 60
+            status=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              failed="$failed $f"
+              echo "::error title=failing-test::$f"
+            fi
           done
-          grep -E '^[0-9]{2}:[0-9]{2} \+[0-9]+ (-[0-9]+ )?: .*\[E\]' /tmp/test.log \
-            | sed -E 's/.*: (.*) \[E\]/\1/' | sort -u > /tmp/failing-tests.txt
-          if [ "$status" -ne 0 ]; then
-            awk '/EXCEPTION CAUGHT|The following|StateError|No element|Too many|Expected:|Actual:/ {for (i=0; i<6 && getline nxt > 0; i++) print NR": "$0" | "nxt; print NR": "$0}' /tmp/test.log \
-              | head -n 40 | while IFS= read -r line; do
-              echo "::error title=test::${line}"
-            done
+          if [ -n "$failed" ]; then
+            echo "::error title=failing-tests::${failed# }"
             exit 1
           fi
+          echo "Every test file passed."
 
       # The build hook that compiles liquid_glass_renderer's Flutter GPU bundle
       # runs for every target. A desktop release build is the cheapest proof
