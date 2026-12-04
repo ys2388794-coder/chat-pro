@@ -278,12 +278,6 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                                   title: Text('${members.length} members'),
                                   subtitle: const Text('Groups support up to 256 members'),
                                 ),
-                                const ListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  leading: Icon(Icons.lock_outline_rounded),
-                                  title: Text('End-to-end encrypted'),
-                                  subtitle: Text('Group keys rotate when members change'),
-                                ),
                               ],
                             ),
                           ],

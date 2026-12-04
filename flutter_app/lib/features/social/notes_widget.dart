@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/supabase/supabase_chat_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/editorial_tokens.dart';
 import '../chats/chat_service.dart';
 
 /// Data model representing a 24-hour Instagram-style Note stored in Supabase `notes` (one row per author).
@@ -813,7 +817,7 @@ Future<void> _appendNoteArray(String authorId, String column, String uid, {requi
   } catch (_) {}
 }
 
-/// Bottom Sheet when tapping a Friend's Note: shows note, music link, quick emoji reactions, Heart toggle & direct E2EE reply.
+/// Bottom Sheet when tapping a Friend's Note: shows note, music link, quick emoji reactions, Heart toggle & direct reply.
 class FriendNoteSheet extends ConsumerStatefulWidget {
   const FriendNoteSheet({
     super.key,
@@ -850,6 +854,13 @@ class FriendNoteSheet extends ConsumerStatefulWidget {
 class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
   final _replyCtrl = TextEditingController();
   late bool _liked;
+  bool _sendingReply = false;
+
+  /// What the last attempt tried to send, so RETRY also works after an emoji tap.
+  String _lastReplyText = '';
+
+  /// null = nothing to show, 'sent' = delivered, 'failed' = not sent.
+  String? _replyStatus;
 
   static const _quickEmojis = ['❤️', '😂', '🔥', '😮', '👏', '🥹'];
 
@@ -870,28 +881,199 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
     await _appendNoteArray(widget.note.uid, 'liked_by', widget.me.uid, add: _liked);
   }
 
+  /// Sends the reply as a text message into the 1:1 conversation, through the
+  /// same Supabase `messages` path the chat screen uses, so it shows up in the
+  /// thread. That path is not end-to-end encrypted, so nothing here says it is.
+  /// A failure keeps the typed text and shows NOT SENT with a retry.
   Future<void> _sendReply(String text) async {
     final clean = text.trim();
-    if (clean.isEmpty) return;
+    if (clean.isEmpty || _sendingReply) return;
 
     final noteSnippet = widget.note.text.isNotEmpty
         ? '"${widget.note.text}"'
         : '🎵 ${widget.note.songTitle}';
     final quotedBody = 'Replied to your note ($noteSnippet):\n$clean';
 
-    await ref.read(chatServiceProvider).sendTextMessage(
-          myUid: widget.me.uid,
-          myName: widget.me.displayName,
-          peerUid: widget.note.uid,
-          body: quotedBody,
-        );
+    _lastReplyText = clean;
+    setState(() {
+      _sendingReply = true;
+      _replyStatus = null;
+    });
 
-    if (mounted) {
-      Navigator.of(context).pop();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Sent E2EE reply to @${widget.note.username}')),
-      );
+    final db = ref.read(appDatabaseProvider);
+    final me = widget.me;
+    final peerUid = widget.note.uid;
+
+    // 1. Same refusal the old ChatService.sendTextMessage path had: never send
+    //    to someone he blocked.
+    //    If the lookup itself fails we cannot tell, so we do not send.
+    Contact? peer;
+    try {
+      peer = await db.contactsDao.getContact(me.uid, peerUid);
+    } catch (e) {
+      debugPrint('notes reply: contact lookup failed, not sending: $e');
+      if (!mounted) return;
+      setState(() {
+        _sendingReply = false;
+        _replyStatus = 'failed';
+      });
+      return;
     }
+    if (peer != null && peer.isBlocked) {
+      if (!mounted) return;
+      setState(() {
+        _sendingReply = false;
+        _replyStatus = 'blocked';
+      });
+      return;
+    }
+
+    // 2. Send over Supabase. A failure here means nothing was delivered.
+    Map<String, dynamic> sent;
+    try {
+      final chat = ref.read(supabaseChatServiceProvider);
+      final convId = await chat.ensureDirectConversation(
+        myUid: me.uid,
+        peerUid: peerUid,
+      );
+      sent = await chat.sendMessage(
+        conversationId: convId,
+        senderId: me.uid,
+        type: 'text',
+        body: quotedBody,
+        notifyPeerUid: peerUid,
+        senderName: me.displayName,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _sendingReply = false;
+        _replyStatus = 'failed';
+      });
+      return;
+    }
+
+    // 3. The reply is delivered. The thread renders from the local Drift cache
+    //    only, and Realtime mirrors rows only while that chat screen is open,
+    //    so store the returned row and the list summary here. If this fails the
+    //    reply WAS sent, so say that instead of offering a retry (a retry would
+    //    double-send).
+    var mirrored = true;
+    try {
+      await _mirrorSentReply(db, peer, sent, quotedBody);
+    } catch (e, st) {
+      mirrored = false;
+      debugPrint('notes reply: sent to Supabase but local mirror failed: $e\n$st');
+    }
+    if (!mounted) return;
+    _replyCtrl.clear();
+    setState(() {
+      _sendingReply = false;
+      _replyStatus = mirrored ? 'sent' : 'sent_unsynced';
+    });
+  }
+
+  /// Mirrors a just-sent Supabase row into the local thread and chat list, the
+  /// same way ChatScreen does for its own sends (chat_screen.dart _storeRemoteRow).
+  Future<void> _mirrorSentReply(
+    AppDatabase db,
+    Contact? peer,
+    Map<String, dynamic> row,
+    String fallbackBody,
+  ) async {
+    final me = widget.me;
+    final peerUid = widget.note.uid;
+    final created =
+        DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ??
+            DateTime.now();
+    final body = row['body'] as String? ?? fallbackBody;
+
+    await db.messagesDao.insertMessage(
+      MessagesCompanion(
+        id: Value(row['id'] as String),
+        ownerUid: Value(me.uid),
+        conversationId: Value(peerUid),
+        senderUid: Value(me.uid),
+        senderName: Value(me.displayName),
+        type: const Value('text'),
+        body: Value(body),
+        metadataJson: Value(jsonEncode({'mediaUrl': row['media_key']})),
+        replyToId: Value(row['reply_to_id'] as String?),
+        deliveryStatus: const Value('sent'),
+        createdAt: Value(created),
+      ),
+    );
+
+    final existing = await db.chatsDao.getConversation(me.uid, peerUid);
+    await db.chatsDao.upsertConversation(
+      ConversationsCompanion(
+        id: Value(peerUid),
+        ownerUid: Value(me.uid),
+        kind: const Value('direct'),
+        title: Value(existing?.title ??
+            peer?.privateNickname ??
+            peer?.displayName ??
+            widget.note.username),
+        avatar: Value(existing?.avatar ?? peer?.avatar ?? '🦊'),
+        lastMessagePreview: Value(body),
+        lastMessageAt: Value(created),
+        unreadCount: Value(existing?.unreadCount ?? 0),
+        isPinned: Value(existing?.isPinned ?? false),
+        isLocked: Value(existing?.isLocked ?? false),
+      ),
+    );
+    await db.contactsDao.recordDailyActivity(me.uid, peerUid, created);
+  }
+
+  Widget _replyStatusLine() {
+    final status = _replyStatus;
+    if (status == null) return const SizedBox.shrink();
+    final t = EditorialTokens.of(context);
+    final failed = status == 'failed';
+    final attention = failed || status == 'blocked' || status == 'sent_unsynced';
+    final user = widget.note.username.toUpperCase();
+    final label = switch (status) {
+      'failed' => 'NOT SENT',
+      'blocked' => 'NOT SENT. UNBLOCK @$user FIRST',
+      'sent_unsynced' => 'SENT TO @$user. NOT IN YOUR CHAT YET, OPEN THE CHAT TO SYNC',
+      _ => 'SENT TO @$user',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10.5,
+              letterSpacing: 1.3,
+              fontWeight: FontWeight.w600,
+              color: attention ? t.accent : t.inkFaint,
+            ),
+          ),
+          if (failed) ...[
+            const SizedBox(width: 10),
+            InkWell(
+              onTap: () => _sendReply(_lastReplyText),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                child: Text(
+                  'RETRY',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    letterSpacing: 1.3,
+                    fontWeight: FontWeight.w800,
+                    decoration: TextDecoration.underline,
+                    decorationColor: t.accent,
+                    color: t.accent,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   @override
@@ -1019,10 +1201,11 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
               const SizedBox(width: 8),
               IconButton.filled(
                 icon: const Icon(Icons.send_rounded),
-                onPressed: () => _sendReply(_replyCtrl.text),
+                onPressed: _sendingReply ? null : () => _sendReply(_replyCtrl.text),
               ),
             ],
           ),
+          _replyStatusLine(),
         ],
       ),
     );

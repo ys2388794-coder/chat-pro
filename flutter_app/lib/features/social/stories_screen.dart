@@ -18,7 +18,7 @@ import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../chats/chat_service.dart';
 
-/// 24-hour Status / Stories with Close Friends audience filter, Likes, E2EE Replies, and Save to Gallery.
+/// 24-hour Status / Stories with Close Friends audience filter, Likes, Replies, and Save to Gallery.
 class StoriesScreen extends ConsumerStatefulWidget {
   const StoriesScreen({super.key});
 
@@ -452,7 +452,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
                           controller: replyCtrl,
                           style: const TextStyle(color: Colors.white),
                           decoration: const InputDecoration(
-                            hintText: 'Reply privately (E2EE)...',
+                            hintText: 'Reply to this story...',
                             hintStyle: TextStyle(color: Colors.white60),
                             fillColor: Colors.white12,
                           ),

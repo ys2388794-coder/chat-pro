@@ -206,7 +206,7 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
                   children: [
                     Text('WhatsApp .txt Chat Importer', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
-                    const Text('Import exported WhatsApp .txt history directly into your encrypted local SQLite database.'),
+                    const Text('Import exported WhatsApp .txt history directly into your local SQLite database.'),
                     const SizedBox(height: 12),
                     FilledButton.icon(
                       onPressed: () => _importWhatsAppTxt(me),

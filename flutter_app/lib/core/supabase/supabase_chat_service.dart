@@ -164,6 +164,8 @@ class SupabaseChatService {
     String? replyToId,
     String? notifyPeerUid,
     String? senderName,
+    /// Optional jsonb stored in messages.metadata, e.g. {'max_views': 1}.
+    Map<String, dynamic>? metadata,
   }) async {
     await _supabase.ensureInitialized();
     try {
@@ -179,6 +181,7 @@ class SupabaseChatService {
             if (fileSizeBytes != null) 'file_size_bytes': fileSizeBytes,
             if (durationMs != null) 'duration_ms': durationMs,
             if (replyToId != null && isUuid(replyToId)) 'reply_to_id': replyToId,
+            if (metadata != null && metadata.isNotEmpty) 'metadata': metadata,
           })
           .select()
           .single();

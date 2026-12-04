@@ -72,6 +72,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final FocusNode _composerFocus = FocusNode();
 
   final _scrollController = ScrollController();
+  final _searchController = TextEditingController();
+  final _searchFocus = FocusNode();
+  bool _searchOpen = false;
+  String _searchQuery = '';
   final _uuid = const Uuid();
 
   bool _sending = false;
@@ -146,6 +150,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _noticeTimer?.cancel();
     _composerFocus.dispose();
     _textController.dispose();
+    _searchController.dispose();
+    _searchFocus.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -197,7 +203,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final isMe = senderUid == me.uid;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
     final mediaUrl = row['media_key'] as String?;
+    final rowMeta = row['metadata'];
+    final maxViews = rowMeta is Map && rowMeta['max_views'] is int
+        ? (rowMeta['max_views'] as int).clamp(0, 2).toInt()
+        : 0;
     try {
+      // Realtime can hand the same row back after it was opened. Re-inserting
+      // would restore the media URL, so an opened view-limited row stays put.
+      final prior = await db.messagesDao.getMessage(me.uid, row['id'] as String);
+      if (prior != null && prior.maxViews > 0 && prior.viewCount >= prior.maxViews) {
+        return;
+      }
       await db.messagesDao.insertMessage(
         MessagesCompanion(
           id: Value(row['id'] as String),
@@ -212,6 +228,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           durationMs: Value(row['duration_ms'] as int?),
           metadataJson: Value(jsonEncode({'mediaUrl': mediaUrl})),
           replyToId: Value(row['reply_to_id'] as String?),
+          maxViews: Value(maxViews),
           deliveryStatus: Value(isMe ? 'sent' : 'delivered'),
           createdAt: Value(created),
         ),
@@ -509,9 +526,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Sends an edited media/file result: uploads to Supabase Storage and
   /// inserts into public.messages (or stores locally as a fallback).
-  Future<void> _sendMediaResult(PreSendResult result, {required String messageType}) async {
+  Future<void> _sendMediaResult(PreSendResult result,
+      {required String messageType, int viewLimit = 0}) async {
     final me = await _me();
     if (me == null) return;
+    // View limits ride on messages.metadata, so they need the Supabase path.
+    if (viewLimit > 0 && (_remoteConvId == null || _isGroup)) {
+      _showNotice(_isArabic
+          ? 'العرض لمرة واحدة يحتاج محادثة متصلة'
+          : 'View once needs a connected direct chat');
+      return;
+    }
     final file = File(result.path);
     var size = 0;
     try {
@@ -537,6 +562,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               mediaUrl: url,
               fileName: result.path.split(Platform.pathSeparator).last,
               fileSizeBytes: size,
+              metadata: viewLimit > 0 ? {'max_views': viewLimit} : null,
             );
         await _storeRemoteRow(me, sent, countUnread: false);
         _scrollToBottom();
@@ -570,7 +596,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _scrollToBottom();
   }
 
-  Future<void> _pickPhoto(ImageSource source) async {
+  Future<void> _pickPhoto(ImageSource source, {int viewLimit = 0}) async {
     final picked = await ImagePicker().pickImage(source: source);
     if (picked == null || !mounted) return;
     final result = await PreSendEditorScreen.show(
@@ -579,7 +605,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       type: 'image',
       fileName: picked.name,
     );
-    if (result != null) await _sendMediaResult(result, messageType: 'image');
+    if (result != null) {
+      await _sendMediaResult(result, messageType: 'image', viewLimit: viewLimit);
+    }
   }
 
   Future<void> _pickDocument() async {
@@ -682,6 +710,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               onTap: () {
                 Navigator.of(ctx).pop();
                 _pickPhoto(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.filter_1_rounded),
+              title: Text(_isArabic ? 'صورة تُعرض مرة واحدة' : 'Photo, view once'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickPhoto(ImageSource.gallery, viewLimit: 1);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.filter_2_rounded),
+              title: Text(_isArabic ? 'صورة تُعرض مرتين' : 'Photo, view twice'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickPhoto(ImageSource.gallery, viewLimit: 2);
               },
             ),
             ListTile(
@@ -918,6 +962,90 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  /// Thread text for a view-limited photo. The sender sees what they set; the
+  /// receiver sees how many opens are left, then OPENED.
+  String _viewLimitedLabel(Message msg, bool mine) {
+    final once = msg.maxViews == 1;
+    if (!mine && msg.viewCount >= msg.maxViews) {
+      return _isArabic ? 'تم الفتح' : 'OPENED';
+    }
+    if (mine) {
+      return _isArabic
+          ? (once ? 'صورة · مرة واحدة' : 'صورة · مرتان')
+          : (once ? 'PHOTO · VIEW ONCE' : 'PHOTO · VIEW TWICE');
+    }
+    final left = msg.maxViews - msg.viewCount;
+    return _isArabic
+        ? 'صورة · $left متبقية · اضغط مطولاً للعرض'
+        : 'PHOTO · $left LEFT · HOLD TO VIEW';
+  }
+
+  /// Counts the view first, then shows the photo. Counting first means a
+  /// force-quit mid-view cannot hand out a free extra look. The count lives on
+  /// this device; the server does not enforce it.
+  Future<void> _openViewLimited(Message msg) async {
+    final me = await _me();
+    if (me == null) return;
+    final url = _mediaUrlSync(msg);
+    if (url == null) {
+      _showNotice(_isArabic ? 'لا يمكن عرض الصورة' : 'Photo is not available');
+      return;
+    }
+    await ref
+        .read(appDatabaseProvider)
+        .messagesDao
+        .incrementEphemeralView(me.uid, msg.id);
+    if (!mounted) return;
+    final editorial = EditorialTokens.of(context);
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => Dialog.fullscreen(
+        backgroundColor: editorial.paper,
+        child: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: InteractiveViewer(
+                  child: Center(
+                    child: Image.network(
+                      url,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => Text(
+                        _isArabic ? 'تعذر تحميل الصورة' : 'COULD NOT LOAD',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          letterSpacing: 1.3,
+                          fontWeight: FontWeight.w700,
+                          color: editorial.inkFaint,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: () => Navigator.of(ctx).pop(),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 28),
+                  child: Text(
+                    _isArabic ? 'إغلاق' : 'CLOSE',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      letterSpacing: 1.3,
+                      fontWeight: FontWeight.w700,
+                      color: editorial.accent,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _messageActions(Message msg, bool isMe) {
     showModalBottomSheet<void>(
       context: context,
@@ -946,6 +1074,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 if (ctx.mounted) Navigator.of(ctx).pop();
               },
             ),
+            ListTile(
+              leading: Icon(msg.isPinned ? Icons.push_pin : Icons.push_pin_outlined),
+              title: Text(msg.isPinned
+                  ? (_isArabic ? 'إلغاء التثبيت' : 'Unpin')
+                  : (_isArabic ? 'تثبيت' : 'Pin')),
+              onTap: () async {
+                final me = await _me();
+                if (me != null) {
+                  await ref
+                      .read(appDatabaseProvider)
+                      .messagesDao
+                      .togglePinMessage(me.uid, msg.id, !msg.isPinned);
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+              },
+            ),
+            if (!isMe && msg.maxViews > 0 && msg.viewCount < msg.maxViews)
+              ListTile(
+                leading: const Icon(Icons.visibility_outlined),
+                title: Text(_isArabic
+                    ? 'عرض الصورة (${msg.maxViews - msg.viewCount} متبقية)'
+                    : 'View photo (${msg.maxViews - msg.viewCount} left)'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _openViewLimited(msg);
+                },
+              ),
             if (isMe)
               ListTile(
                 leading: const Icon(Icons.delete_outline_rounded),
@@ -1043,11 +1198,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             IconButton(
               tooltip: _isArabic ? 'بحث' : 'Search',
               icon: const Icon(Icons.search_rounded),
-              onPressed: () => _showNotice(
-                _isArabic
-                    ? 'استخدم البحث من قائمة المحادثات'
-                    : 'Use search from the chat list',
-              ),
+              onPressed: _toggleSearch,
             ),
           ],
         ),
@@ -1063,6 +1214,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               icon: Icons.schedule_send_rounded,
               message: 'Type a message, then long-press Send to schedule it for the perfect moment.',
             ),
+            if (_searchOpen) _searchLine(),
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
@@ -1082,7 +1234,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       return StreamBuilder<List<Message>>(
                         stream: db.messagesDao.watchMessages(me.uid, _targetUid),
                         builder: (context, snap) {
-                          final messages = snap.data ?? [];
+                          final allMessages = snap.data ?? [];
+                          final messages = _filterBySearch(allMessages);
+                          if (allMessages.isNotEmpty && messages.isEmpty) {
+                            return _noMatches();
+                          }
                           if (messages.isEmpty) {
                             return _EmptyThread(
                               title: widget.title,
@@ -1091,16 +1247,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   .toUpperCase(),
                             );
                           }
-                          return EditorialThread(
+                          final thread = EditorialThread(
                             controller: _scrollController,
                             isGroup: _isGroup,
                             messages: [
                               for (final msg in messages)
                                 EditorialMessage(
                                   id: msg.id,
-                                  body: msg.type == 'image'
-                                      ? '📷 ${msg.fileName ?? (_isArabic ? 'صورة' : 'Photo')}'
-                                      : msg.body,
+                                  body: msg.maxViews > 0
+                                      ? _viewLimitedLabel(msg, msg.senderUid == me.uid)
+                                      : msg.type == 'image'
+                                          ? '📷 ${msg.fileName ?? (_isArabic ? 'صورة' : 'Photo')}'
+                                          : msg.body,
                                   mine: msg.senderUid == me.uid,
                                   state: EditorialDelivery.parse(msg.deliveryStatus),
                                   createdAt: msg.createdAt,
@@ -1115,6 +1273,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             onSwipeReply: (m) => setState(() => _replyTo =
                                 messages.firstWhere((e) => e.id == m.id)),
                           );
+                          final pinned =
+                              messages.where((m) => m.isPinned).lastOrNull;
+                          if (pinned == null) return thread;
+                          return Column(
+                            children: [
+                              _pinnedLine(pinned, me.uid),
+                              Expanded(child: thread),
+                            ],
+                          );
                         },
                       );
                     },
@@ -1126,6 +1293,165 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             _composer(theme),
           ],
         ),
+      ),
+    );
+  }
+
+  void _toggleSearch() {
+    setState(() {
+      _searchOpen = !_searchOpen;
+      if (!_searchOpen) {
+        _searchController.clear();
+        _searchQuery = '';
+      }
+    });
+    if (_searchOpen) _searchFocus.requestFocus();
+  }
+
+  /// Keeps the messages whose text or file name contains the query. An empty
+  /// query keeps everything, so closing search restores the full thread.
+  List<Message> _filterBySearch(List<Message> messages) {
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isEmpty) return messages;
+    return [
+      for (final m in messages)
+        if (m.body.toLowerCase().contains(q) ||
+            (m.fileName ?? '').toLowerCase().contains(q))
+          m,
+    ];
+  }
+
+  /// One hairline-ruled line under the app bar. Same small print as the
+  /// thread's delivery labels: no field box, no fill, no new colour.
+  Widget _searchLine() {
+    final editorial = EditorialTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(28, 10, 20, 8),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: editorial.ruleInk.withValues(
+                alpha: EditorialTokens.dividerOpacity),
+            width: EditorialTokens.dividerThickness,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _searchController,
+              focusNode: _searchFocus,
+              onChanged: (v) => setState(() => _searchQuery = v),
+              textInputAction: TextInputAction.search,
+              cursorColor: editorial.accent,
+              style: TextStyle(fontSize: 17, color: editorial.ink),
+              decoration: InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                filled: false,
+                contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                hintText: _isArabic ? 'ابحث في هذه المحادثة' : 'SEARCH THIS CHAT',
+                hintStyle: TextStyle(
+                  fontSize: 10.5,
+                  letterSpacing: 1.3,
+                  fontWeight: FontWeight.w600,
+                  color: editorial.inkFaint,
+                ),
+              ),
+            ),
+          ),
+          InkWell(
+            onTap: _toggleSearch,
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Icon(Icons.close_rounded, size: 16, color: editorial.inkFaint),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Shown instead of the thread when the query matches nothing.
+  Widget _noMatches() {
+    final editorial = EditorialTokens.of(context);
+    return Align(
+      alignment: AlignmentDirectional.topStart,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(28, 24, 28, 0),
+        child: Text(
+          _isArabic ? 'لا نتائج' : 'NO MATCHES',
+          style: TextStyle(
+            fontSize: 10.5,
+            letterSpacing: 1.3,
+            fontWeight: FontWeight.w600,
+            color: editorial.inkFaint,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The newest pinned message, as one hairline-ruled line above the thread.
+  /// Small-caps label, one line of ink, no card and no fill.
+  Widget _pinnedLine(Message pinned, String myUid) {
+    final editorial = EditorialTokens.of(context);
+    final text = pinned.type == 'image'
+        ? (pinned.fileName ?? (_isArabic ? 'صورة' : 'Photo'))
+        : pinned.body;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(28, 10, 20, 10),
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(
+            color: editorial.ruleInk.withValues(
+                alpha: EditorialTokens.dividerOpacity),
+            width: EditorialTokens.dividerThickness,
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Text(
+            _isArabic ? 'مثبّت' : 'PINNED',
+            style: TextStyle(
+              fontSize: 10.5,
+              letterSpacing: 1.3,
+              fontWeight: FontWeight.w700,
+              color: editorial.accent,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 15, color: editorial.ink),
+            ),
+          ),
+          InkWell(
+            onTap: () => ref
+                .read(appDatabaseProvider)
+                .messagesDao
+                .togglePinMessage(myUid, pinned.id, false),
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Text(
+                _isArabic ? 'إلغاء' : 'UNPIN',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  letterSpacing: 1.3,
+                  fontWeight: FontWeight.w600,
+                  color: editorial.inkFaint,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1331,11 +1657,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 }
 
-/// First-run thread: one line of type, the encryption fact, nothing else.
+/// First-run thread: one line of type, nothing else.
 ///
 /// Ported from the harness empty state, not copied: the harness shipped a
 /// fixed "FRIDAY, 4 DECEMBER" and a dead NEW CHAT tap, so the dateline is the
-/// real date and the encryption line replaces the non-action.
+/// real date and the dead tap is gone.
 class _EmptyThread extends StatelessWidget {
   const _EmptyThread({required this.title, required this.dateline});
 
@@ -1384,20 +1710,6 @@ class _EmptyThread extends StatelessWidget {
                 : 'No messages yet. Write the first one below.',
             style: TextStyle(
               fontSize: 16,
-              color: t.ink.withValues(alpha: EditorialTokens.previewOpacity),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(28, 18, 28, 0),
-          child: Text(
-            ar
-                ? 'مشفّرة من الطرف إلى الطرف'
-                : 'END-TO-END ENCRYPTED',
-            style: TextStyle(
-              fontSize: 11,
-              letterSpacing: 1.6,
-              fontWeight: FontWeight.w700,
               color: t.ink.withValues(alpha: EditorialTokens.previewOpacity),
             ),
           ),

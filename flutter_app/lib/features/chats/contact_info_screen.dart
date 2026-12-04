@@ -200,14 +200,6 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
                 value: _disappearing,
                 onChanged: (v) => _setSetting('disappearing', v, (x) => _disappearing = x),
               ),
-              ListTile(
-                leading: const Icon(Icons.lock_rounded, color: AppTheme.accentGreen),
-                title: Text(_isArabic ? 'التشفير من الطرف إلى الطرف' : 'End-to-end encrypted'),
-                subtitle: Text(_isArabic
-                    ? 'الرسائل والمكالمات محمية بتشفير الطرف إلى الطرف'
-                    : 'Messages and calls are secured with end-to-end encryption'),
-                trailing: const Icon(Icons.verified_user_rounded, color: AppTheme.accentGreen),
-              ),
               if (me != null)
                 SwitchListTile(
                   secondary: const Icon(Icons.lock_person_outlined),

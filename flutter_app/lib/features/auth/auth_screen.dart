@@ -529,8 +529,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                       const SizedBox(height: 4),
                       Text(
                         _isArabic
-                            ? 'تشفير طرف لطرف · تسجيل آمن عبر Clerk'
-                            : 'End-to-End Encrypted · Secure sign-in by Clerk',
+                            ? 'تسجيل آمن عبر Clerk'
+                            : 'Secure sign-in by Clerk',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                       ),
@@ -733,7 +733,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                         child: _busy && _busyAction == 'email'
                             ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
                             : Text(_isRegister
-                                ? (_isArabic ? 'إنشاء حساب مشفر' : 'Create Encrypted Account')
+                                ? (_isArabic ? 'إنشاء حساب' : 'Create Account')
                                 : (_isArabic ? 'تسجيل الدخول' : 'Sign In')),
                       ),
                       const SizedBox(height: 10),

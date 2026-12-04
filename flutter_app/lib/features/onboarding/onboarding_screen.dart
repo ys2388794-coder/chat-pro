@@ -47,7 +47,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       icon: Icons.lock_rounded,
       title: 'Calls & Privacy',
       body:
-          'Crystal-clear voice and video calls with screen sharing, protected end to end.',
+          'Crystal-clear voice and video calls with screen sharing.',
       color: AppTheme.badgeCoral,
     ),
   ];

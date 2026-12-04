@@ -52,7 +52,7 @@ class StartupSplashScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Starting encrypted storage and secure services',
+                  'Starting services',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Color(0xFF9AAAB7), fontSize: 12),
                 ),

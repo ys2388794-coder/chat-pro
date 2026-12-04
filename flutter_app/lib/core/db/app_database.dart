@@ -393,6 +393,11 @@ class MessagesDao extends DatabaseAccessor<AppDatabase> with _$MessagesDaoMixin 
       (update(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId)))
           .write(MessagesCompanion(isPinned: Value(pinned)));
 
+  Future<Message?> getMessage(String ownerUid, String messageId) =>
+      (select(messages)
+            ..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId)))
+          .getSingleOrNull();
+
   Future<void> incrementEphemeralView(String ownerUid, String messageId) async {
     final m = await (select(messages)
           ..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId)))
@@ -403,6 +408,8 @@ class MessagesDao extends DatabaseAccessor<AppDatabase> with _$MessagesDaoMixin 
         .write(MessagesCompanion(
       viewCount: Value(next),
       localFilePath: next >= m.maxViews ? const Value(null) : Value(m.localFilePath),
+      // Drop the remote URL with the file, or the media stays reachable.
+      metadataJson: next >= m.maxViews ? const Value('{}') : Value(m.metadataJson),
       body: next >= m.maxViews ? const Value('🔥 Ephemeral media expired') : Value(m.body),
     ));
   }

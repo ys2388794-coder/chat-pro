@@ -431,7 +431,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.backup_outlined),
-                      title: const Text('Export Encrypted Local SQLite Backup'),
+                      title: const Text('Export Local SQLite Backup (not encrypted)'),
                       onTap: _exportSqliteBackup,
                     ),
                     const Divider(height: 1),
