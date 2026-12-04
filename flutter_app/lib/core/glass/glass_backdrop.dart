@@ -62,9 +62,40 @@ class GlassBackdropScopeState extends State<GlassBackdropScope> {
   void markDirty() {}
 
   @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
+  void didUpdateWidget(GlassBackdropScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.controller, widget.controller)) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    super.dispose();
+  }
+
+  /// The controller is a [ChangeNotifier]: "Reduce visual effects" and tier
+  /// drops change what every surface must paint, so the scope has to rebuild
+  /// its dependents when it speaks. Without this the switch only took effect
+  /// on the next unrelated rebuild.
+  void _onControllerChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
     return _GlassInherited(
       data: GlassBackdropData(controller: widget.controller),
+      reduceEffects: widget.controller.reduceEffects,
+      tier: widget.controller.tier,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -78,13 +109,25 @@ class GlassBackdropScopeState extends State<GlassBackdropScope> {
 }
 
 class _GlassInherited extends InheritedWidget {
-  const _GlassInherited({required this.data, required super.child});
+  const _GlassInherited({
+    required this.data,
+    required this.reduceEffects,
+    required this.tier,
+    required super.child,
+  });
 
   final GlassBackdropData data;
 
+  /// Snapshot of the controller state that changes what surfaces paint, so a
+  /// rebuild of the scope actually reaches the surfaces.
+  final bool reduceEffects;
+  final GlassTier tier;
+
   @override
   bool updateShouldNotify(_GlassInherited old) =>
-      !identical(old.data.controller, data.controller);
+      !identical(old.data.controller, data.controller) ||
+      old.reduceEffects != reduceEffects ||
+      old.tier != tier;
 }
 
 /// Convenience: hosts that keep an existing [Scaffold] and want the glass
@@ -117,3 +160,4 @@ class GlassScaffoldHost extends StatelessWidget {
     );
   }
 }
+
