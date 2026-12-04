@@ -87,10 +87,16 @@ jobs:
         if: failure()
         working-directory: ./flutter_app
         run: |
-          if [ -f itest.log ]; then
-            echo "itest.log bytes: $(wc -c < itest.log)"
-            python3 -c "import urllib.parse; d=open('itest.log', errors='replace').read()[-5500:]; print('::error::ITEST LOG TAIL::' + urllib.parse.quote(d, safe=''))"
-            grep -n -m 5 -E "EXCEPTION|Test failed|Expected:|Timed out waiting" itest.log | while IFS= read -r line; do echo "::error::MATCH::$(echo "$line" | sed 's/%/%25/g')"; done || true
+          LOG=""
+          for f in itest.log ../itest.log "$GITHUB_WORKSPACE/itest.log" "$GITHUB_WORKSPACE/flutter_app/itest.log"; do
+            if [ -f "$f" ]; then LOG="$f"; break; fi
+          done
+          echo "searched from $PWD; found: ${LOG:-none}"
+          find "$GITHUB_WORKSPACE" -maxdepth 2 -name "itest.log" 2>/dev/null || true
+          if [ -n "$LOG" ]; then
+            echo "itest.log bytes: $(wc -c < "$LOG")"
+            python3 -c "import urllib.parse,sys; d=open(sys.argv[1], errors='replace').read()[-5500:]; print('::error::ITEST LOG TAIL::' + urllib.parse.quote(d, safe=''))" "$LOG"
+            grep -n -m 5 -E "EXCEPTION|Test failed|Expected:|Timed out waiting" "$LOG" | while IFS= read -r line; do echo "::error::MATCH::$(echo "$line" | sed 's/%/%25/g')"; done || true
           else
-            echo "::error::itest.log missing"
+            echo "::error::itest.log missing everywhere"
           fi
