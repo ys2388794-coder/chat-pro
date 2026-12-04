@@ -1,0 +1,54 @@
+name: Flutter Analyze & Unit Tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Prepare Flutter asset directories
+        working-directory: ./flutter_app
+        run: mkdir -p assets/images assets/stickers assets/avatars
+
+      - name: Install dependencies and generate code
+        working-directory: ./flutter_app
+        run: |
+          flutter pub get
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyze Flutter app
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub --no-fatal-infos > /tmp/flutter-analyze.log 2>&1
+          analyze_status=$?
+          set -e
+          cat /tmp/flutter-analyze.log
+          if grep -E '^[[:space:]]*error[[:space:]]*•' /tmp/flutter-analyze.log; then
+            echo "::error::Flutter analysis reported compile errors."
+            exit 1
+          fi
+          if [ "$analyze_status" -ne 0 ]; then
+            echo "Analyzer returned $analyze_status with no compile errors; continuing."
+          fi
+
+      - name: Run unit and widget tests
+        working-directory: ./flutter_app
+        run: flutter test
