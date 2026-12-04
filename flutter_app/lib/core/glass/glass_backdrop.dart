@@ -32,6 +32,7 @@ class GlassBackdropData {
     required this.shaderFailed,
     required this.coordScale,
     required this.pixelRatioFor,
+    required this.reduceEffects,
   });
 
   /// True when the fragment program could not be loaded on this device.
@@ -51,6 +52,11 @@ class GlassBackdropData {
   /// Capture ratio actually used for a layer, so the shader can size its
   /// smoothing kernel to one captured texel.
   final double Function(GlassLayer layer) pixelRatioFor;
+
+  /// "Reduce visual effects". Part of the inherited data (not just read off the
+  /// controller) so flipping the switch actually rebuilds every surface into
+  /// its flat Material 3 form.
+  final bool reduceEffects;
 
   /// Re-provides this backdrop below a route that sits outside the scope's
   /// subtree (dialogs, bottom sheets, pushed screens).
@@ -72,6 +78,7 @@ class _GlassInherited extends InheritedWidget {
       old.version != version ||
       old.data.program != data.program ||
       old.data.coordScale != data.coordScale ||
+      old.data.reduceEffects != data.reduceEffects ||
       !identical(old.data.controller, data.controller);
 }
 
@@ -285,6 +292,7 @@ class GlassBackdropScopeState extends State<GlassBackdropScope>
       pixelRatioFor: (layer) => layer == GlassLayer.wallpaper
           ? wallpaperPixelRatio(widget.controller.tier)
           : widget.controller.tier.capturePixelRatio,
+      reduceEffects: widget.controller.reduceEffects,
     );
     return _GlassInherited(
       data: data,

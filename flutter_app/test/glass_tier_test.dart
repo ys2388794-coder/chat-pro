@@ -5,6 +5,7 @@ import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/glass_tokens.dart';
 import 'package:chat_pro/core/glass/liquid_glass_surface.dart';
 import 'package:chat_pro/core/theme/app_theme.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -114,6 +115,10 @@ void main() {
     });
 
     test('theme carries the tokens for both brightnesses', () {
+      // AppTheme's text theme resolves Inter through google_fonts, which may
+      // need network on first use; the token assertion does not.
+      GoogleFonts.config.allowRuntimeFetching = false;
+      addTearDown(() => GoogleFonts.config.allowRuntimeFetching = true);
       final light = AppTheme.light();
       final dark = AppTheme.dark();
       expect(light.extension<GlassTokens>(), GlassTokens.light);
@@ -154,11 +159,12 @@ void main() {
       expect(GlassCoordinateProbe.classify(23.9, 3.0), 1.0);
     });
 
-    test('classifies Impeller raster coordinates as the device pixel ratio', () {
+    test('classifies Impeller raster coordinates back to logical px', () {
+      // Raster coordinates are logical * dpr, so the correction is 1 / dpr.
       const dpr = 3.0;
-      expect(GlassCoordinateProbe.classify(23.9 * dpr, dpr), dpr);
+      expect(GlassCoordinateProbe.classify(23.9 * dpr, dpr), closeTo(1 / dpr, 1e-9));
       const dpr2 = 2.625;
-      expect(GlassCoordinateProbe.classify(23.9 * dpr2, dpr2), dpr2);
+      expect(GlassCoordinateProbe.classify(23.9 * dpr2, dpr2), closeTo(1 / dpr2, 1e-9));
     });
 
     test('falls back to logical coordinates for unknown conventions', () {

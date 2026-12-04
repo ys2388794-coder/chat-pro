@@ -69,13 +69,20 @@ class GlassCoordinateProbe {
 
   /// Resolves the coordinate scale for a known device pixel ratio. Pure
   /// function so the classification can be unit tested without a GPU.
+  ///
+  /// The probe surface is [probeWidth] logical pixels wide. If the engine
+  /// reports logical pixels (Skia) the largest encoded x is ~[probeWidth] and
+  /// the scale stays 1. If it reports raster pixels (some Impeller versions)
+  /// the largest x is ~[probeWidth] * dpr, so the scale that turns raster
+  /// coordinates back into logical pixels is `1 / dpr`.
   static double classify(double measuredFragCoordX, double dpr) {
     if (measuredFragCoordX <= 0 || dpr <= 0) return 1.0;
     final scale = probeWidth / measuredFragCoordX;
     if ((scale - 1.0).abs() < 0.08) return 1.0;
-    if ((scale - dpr).abs() < 0.08 * dpr) return dpr;
-    // Unknown convention: fall back to the reference behaviour rather than
-    // mis-scaling the shape and clipping the glass.
+    final rasterScale = 1.0 / dpr;
+    if ((scale - rasterScale).abs() < 0.08 * rasterScale) return rasterScale;
+    // Unknown convention: fall back to the reference behaviour (logical px)
+    // rather than mis-scaling the shape and clipping the glass.
     return 1.0;
   }
 
