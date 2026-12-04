@@ -122,3 +122,14 @@ jobs:
               grep -n -m 3 -E "EXCEPTION|Test failed|Expected:|Timed out waiting|Some tests failed|All tests passed" "$runlog" | while IFS= read -r line; do echo "::error::MATCH::$(echo "$line" | sed 's/%/%25/g')"; done || true
             fi
           done
+
+      - name: Upload integration test logs (artifact)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: itest-logs
+          path: |
+            itest.log
+            .run1.log
+            .run2.log
+          if-no-files-found: warn
