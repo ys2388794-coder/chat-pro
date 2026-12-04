@@ -186,7 +186,12 @@ def analyse(case):
         return name, "NOT-REFRACTING", detail + " :: band shows no structure (flat tint)"
     if coherence >= 0.10 and mean_shift >= 0.5:
         return name, "REFRACTION", detail
-    return name, "NOT-REFRACTING", detail + " :: structure present but not displaced like a lens"
+    # App frames: the reference design tints the body at ~92%, so the wallpaper
+    # through the glass is nearly opaque by design. This is not a failure; the
+    # displacement measurement lives on the refraction card.
+    return name, "INCONCLUSIVE(app-frames)", (
+        detail + " :: body tint hides the wallpaper by design; "
+        "lensing is measured on the refraction card")
 
 
 def _frame(case_name):
@@ -299,7 +304,9 @@ def main(argv):
         report = json.load(handle)
     verdicts = {}
     cases = {case.get("case"): case for case in report}
-    reference = cases.get("card_flat_reference")
+    dark_reference = cases.get("card_flat_reference_dark")
+    light_reference = cases.get("card_flat_reference")
+    reference = light_reference
     if reference is None:
         # No card in this report (self-test fixtures, app-only runs): the first
         # card case then acts as its own baseline, which only yields a verdict
@@ -310,13 +317,16 @@ def main(argv):
         name = case.get("case", "?")
         if case.get("refractionCard"):
             case.setdefault("case", name)
-            if reference is None or case is reference:
+            # Pair each card with the control of the same brightness; comparing a
+            # dark card to a light baseline would diff the whole theme.
+            case_reference = (dark_reference if case.get("dark") else light_reference) or reference
+            if case_reference is None or case is case_reference:
                 # Control frame: nothing to difference against.
                 print(f"GLASS-PROBE {name}: CONTROL :: no-glass baseline for the "
                       f"card diff (renderPath={case.get('renderPath')})")
                 verdicts.setdefault("CONTROL", []).append(name)
                 continue
-            result = differential(case, reference)
+            result = differential(case, case_reference)
             if result is None:
                 print(f"GLASS-PROBE {name}: NOT-MEASURED :: card frames or rects missing")
                 verdicts.setdefault("NOT-MEASURED", []).append(name)

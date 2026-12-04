@@ -526,6 +526,7 @@ Future<void> _capture(
     'tier': tier.name,
     'reduceEffects': reduce,
     'dark': dark,
+    'brightness': dark ? 'dark' : 'light',
     'rtl': rtl,
     'shaderProgramLoaded': shaderLoadable,
     'liveCompositionRequested': _liveComposition,
@@ -611,7 +612,8 @@ void main() {
     ('card_full_dark', GlassTier.full, true),
     ('card_reduced_light', GlassTier.reduced, false),
     ('card_static_light', GlassTier.staticTexture, false),
-    ('card_flat_reference', GlassTier.full, false), // empty variant = control
+    ('card_flat_reference', GlassTier.full, false), // light control (no glass)
+    ('card_flat_reference_dark', GlassTier.full, true), // dark control (no glass)
   ];
 
   for (final (name, tier, dark) in cardCases) {
@@ -623,7 +625,7 @@ void main() {
         dark: dark,
         // The control frame renders the very same pattern with no glass in the
         // tree, so the probe can difference the two and measure displacement.
-        reduce: name == 'card_flat_reference',
+        reduce: name.startsWith('card_flat_reference'),
         refractCard: true,
       );
       final file = File('/tmp/glass_shots/$name.png');
