@@ -67,7 +67,7 @@ class ClerkAuthService {
 
   static const _tokenKey = 'chatpro_clerk_session_token_v1';
   static const _userKey = 'chatpro_clerk_user_v1';
-  static const _cookieKey = 'chatpro_clerk_client_cookie_v1';
+  static const _clientTokenKey = 'chatpro_clerk_client_token_v1';
 
   ClerkUser? _currentUser;
   ClerkUser? get currentUser => _currentUser;
@@ -259,18 +259,17 @@ class ClerkAuthService {
     return _completeFromResponse(data);
   }
 
-  /// Establishes (or reuses) the Clerk client for this device. Clerk's
-  /// Frontend API expects every step of a sign-up/sign-in flow to run on
-  /// a single client identified by the `__client` cookie; the client is
-  /// created by GET /v1/client. Without it, consecutive POSTs can land
-  /// on different clients and follow-up calls (prepare_verification,
-  /// attempt_*) fail with `signed_out`.
+  /// Establishes (or reuses) the Clerk client for this device. This
+  /// cookieless instance identifies the client by the `Authorization`
+  /// token returned from GET /v1/client (native mode); every step of a
+  /// sign-up/sign-in flow must run on that one client, or follow-up
+  /// calls (prepare_verification, attempt_*) fail with `signed_out`.
   Future<void> _ensureClient() async {
     try {
-      final existing = await _storage.read(key: _cookieKey);
+      final existing = await _storage.read(key: _clientTokenKey);
       // ignore: avoid_print
       print('CLERK-DIAG bootstrap GET /client '
-          'hadCookie=${existing != null && existing.isNotEmpty}');
+          'hadToken=${existing != null && existing.isNotEmpty}');
       await _get('/client');
     } catch (_) {
       // Best-effort: the flow call right after surfaces real errors.
@@ -285,9 +284,9 @@ class ClerkAuthService {
   }) async {
     await _ensureClient();
     final parts = displayName.trim().split(RegExp(r'\s+'));
-    Map<String, dynamic> data;
-    try {
-      data = await _post('/client/sign_ups', {
+    // Username is REQUIRED on this Clerk instance — always send one;
+    // a retry without it can only end in missing_requirements.
+    final data = await _post('/client/sign_ups', {
         // Clerk treats email identity case-insensitively; normalize so
         // Gmail addresses with uppercase/dots/plus-tags behave the same.
         'email_address': email.trim().toLowerCase(),
@@ -295,19 +294,7 @@ class ClerkAuthService {
         'username': username.trim(),
         if (parts.isNotEmpty) 'first_name': parts.first,
         if (parts.length > 1) 'last_name': parts.skip(1).join(' '),
-      });
-    } on AuthFailure catch (e) {
-      // Some Clerk instances have the optional `username` field disabled;
-      // Clerk then rejects the whole sign-up. Retry without it.
-      final text = '${e.code} ${e.detail} ${e.clerkMessage ?? ''}'.toLowerCase();
-      if (!text.contains('username')) rethrow;
-      data = await _post('/client/sign_ups', {
-        'email_address': email.trim(),
-        'password': password,
-        if (parts.isNotEmpty) 'first_name': parts.first,
-        if (parts.length > 1) 'last_name': parts.skip(1).join(' '),
-      });
-    }
+    });
     final signUp = _responseObject(data);
     final status = signUp['status'] as String? ?? '';
     if (status == 'complete') {
@@ -355,7 +342,7 @@ class ClerkAuthService {
     _currentUser = null;
     await _storage.delete(key: _tokenKey);
     await _storage.delete(key: _userKey);
-    await _storage.delete(key: _cookieKey);
+    await _storage.delete(key: _clientTokenKey);
     await Sentry.configureScope((scope) => scope.setUser(null));
   }
 
@@ -450,21 +437,35 @@ class ClerkAuthService {
     return null;
   }
 
+  /// Builds a Frontend API URI in native mode. This Clerk instance is
+  /// cookieless (`cookieless_dev`): it never issues a `__client` cookie,
+  /// so every call carries `_is_native=1` and the client is identified
+  /// by the `Authorization` token Clerk returns in response headers.
+  Uri _nativeUri(String path) {
+    final uri = Uri.parse('$_apiBase$path');
+    return uri.replace(
+      queryParameters: {...uri.queryParameters, '_is_native': '1'},
+    );
+  }
+
+  Future<Map<String, String>> _nativeHeaders() async {
+    final token = await _storage.read(key: _clientTokenKey);
+    return {
+      if (token != null && token.isNotEmpty) 'Authorization': token,
+    };
+  }
+
   Future<Map<String, dynamic>> _get(String path) async {
-    final cookie = await _storage.read(key: _cookieKey);
     http.Response response;
     try {
-      response = await _http.get(
-        Uri.parse('$_apiBase$path'),
-        headers: {
-          if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
-        },
-      ).timeout(const Duration(seconds: 20));
+      response = await _http
+          .get(_nativeUri(path), headers: await _nativeHeaders())
+          .timeout(const Duration(seconds: 20));
     } catch (e, st) {
       unawaited(Sentry.captureException(e, stackTrace: st));
       throw BackendUnavailableException('Clerk network error: $e');
     }
-    await _persistClientCookie(response.headers['set-cookie']);
+    await _persistClientToken(response.headers['authorization']);
     try {
       return jsonDecode(response.body) as Map<String, dynamic>;
     } catch (e) {
@@ -473,49 +474,36 @@ class ClerkAuthService {
     }
   }
 
-  /// Preserves Clerk's `__client` token across requests; it identifies
-  /// this app's Clerk client for multi-step sign-in/sign-up flows.
-  ///
-  /// Only the `__client` cookie is ever stored. Replaying any other
-  /// cookie Clerk sets on error responses (notably the dev-browser
-  /// `__clerk_db_jwt`) makes the next request look like an
-  /// unauthenticated browser and fails with
-  /// `dev_browser_unauthenticated`.
-  Future<void> _persistClientCookie(String? setCookie) async {
-    if (setCookie == null || setCookie.isEmpty) {
+  /// Persists the Clerk client token from the `Authorization` response
+  /// header. This cookieless instance identifies the native client by
+  /// that token (sent back raw, no `Bearer` prefix); without it every
+  /// follow-up call runs on an anonymous client and fails with
+  /// `signed_out`. Clerk rotates the token, so store it after every
+  /// response that carries one.
+  Future<void> _persistClientToken(String? authorization) async {
+    if (authorization == null || authorization.isEmpty) {
       // ignore: avoid_print
-      print('CLERK-DIAG cookie: no Set-Cookie header');
-      return;
-    }
-    final match = RegExp(r'__client=[^;,]+').firstMatch(setCookie);
-    if (match == null) {
-      final names = RegExp(r'(?:^|, )([A-Za-z0-9_\-]+)=')
-          .allMatches(setCookie)
-          .map((x) => x.group(1))
-          .toSet()
-          .join(',');
-      // ignore: avoid_print
-      print('CLERK-DIAG cookie: no __client in Set-Cookie (names=[$names])');
+      print('CLERK-DIAG token: no Authorization response header');
       return;
     }
     // ignore: avoid_print
-    print('CLERK-DIAG cookie: stored __client (len ${match.group(0)!.length})');
-    await _storage.write(key: _cookieKey, value: match.group(0));
+    print('CLERK-DIAG token: stored client Authorization '
+        '(len ${authorization.length})');
+    await _storage.write(key: _clientTokenKey, value: authorization);
   }
 
   Future<Map<String, dynamic>> _post(
     String path,
     Map<String, String> fields,
   ) async {
-    final cookie = await _storage.read(key: _cookieKey);
     http.Response response;
     try {
       response = await _http
           .post(
-            Uri.parse('$_apiBase$path'),
+            _nativeUri(path),
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded',
-              if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
+              ...await _nativeHeaders(),
             },
             body: fields,
           )
@@ -528,7 +516,7 @@ class ClerkAuthService {
       throw BackendUnavailableException('Clerk network error: $e');
     }
 
-    await _persistClientCookie(response.headers['set-cookie']);
+    await _persistClientToken(response.headers['authorization']);
 
     Map<String, dynamic> data;
     try {
