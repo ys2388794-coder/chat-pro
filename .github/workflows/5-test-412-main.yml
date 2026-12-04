@@ -1,0 +1,80 @@
+name: 4.1.2 analyze and unit tests
+
+# Test-only check for the 4.1.2 queue: runs analyze and the full unit test
+# suite on the branch WITHOUT building or publishing anything, so a red test
+# is caught before an APK build is dispatched. Deleted once 4.1.2 ships.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          # This workflow is registered on main (workflow_dispatch needs the
+          # file on the default branch) but tests the 4.1.2 branch code.
+          ref: release/4.1.2
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Prepare Flutter asset directories
+        working-directory: ./flutter_app
+        run: mkdir -p assets/images assets/stickers assets/avatars
+
+      - name: Install dependencies and generate branded assets/code
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          if ! flutter pub get > /tmp/flutter-pub-get.log 2>&1; then
+            tail -n 20 /tmp/flutter-pub-get.log
+            exit 1
+          fi
+          tail -n 5 /tmp/flutter-pub-get.log
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyze Flutter app
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub --no-fatal-infos > /tmp/flutter-analyze.log 2>&1
+          analyze_status=$?
+          set -e
+          cat /tmp/flutter-analyze.log
+          if grep -E '^[[:space:]]*error[[:space:]]*•' /tmp/flutter-analyze.log > /tmp/flutter-analysis-errors.log; then
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < /tmp/flutter-analysis-errors.log
+            echo "::error::Flutter analysis reported compile errors."
+            exit 1
+          fi
+          if [ "$analyze_status" -ne 0 ]; then
+            echo "Analyzer returned $analyze_status, but reported no errors; continuing."
+          fi
+
+      - name: Run unit tests
+        working-directory: ./flutter_app
+        run: flutter test
+
+      - name: Test summary
+        if: always()
+        run: echo "4.1.2 analyze and unit tests finished for $(git rev-parse --short HEAD)"
