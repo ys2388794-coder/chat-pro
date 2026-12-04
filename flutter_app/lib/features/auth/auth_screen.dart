@@ -5,13 +5,12 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_links/app_links.dart';
-import 'package:onesignal_flutter/onesignal_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/user_friendly_error.dart';
-import '../../core/config/app_config.dart';
 import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
+import '../../core/push/one_signal_service.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/supabase/supabase_service.dart';
@@ -180,10 +179,9 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
     // The server guarantees a unique, discoverable username; adopt whatever
     // final handle it stored (it may add a suffix on collision).
     // Link this device to the Clerk user so OneSignal can push incoming
-    // messages, friend requests and calls while the app is closed.
-    try {
-      if (AppConfig.isOneSignalConfigured) OneSignal.login(user.id);
-    } catch (_) {}
+    // messages, friend requests and calls while the app is closed —
+    // through the single serialized service (never a direct plugin call).
+    unawaited(OneSignalService.instance.setIdentity(user.id));
     final syncedHandle = await supabase.syncClerkProfile(
       userId: user.id,
       username: finalHandle,

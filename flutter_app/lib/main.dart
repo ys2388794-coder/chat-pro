@@ -1,15 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:onesignal_flutter/onesignal_flutter.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
-import 'core/config/app_config.dart';
 import 'core/db/app_database.dart';
 import 'core/glass/glass_settings.dart';
 import 'core/glass/glass_tier.dart';
+import 'core/push/one_signal_service.dart';
 import 'core/router/app_router.dart';
 import 'core/supabase/supabase_service.dart';
 import 'core/theme/app_theme.dart';
@@ -22,21 +21,13 @@ import 'l10n/app_localizations.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ErrorWidget.builder = (details) => const StartupFatalErrorWidget();
-
-  // Load the liquid-glass shaders and the Flutter GPU geometry bundle before
-  // the first glass mounts, so the first frame is not painted as FakeGlass.
-  // Bounded and non-throwing: a device or emulator without Flutter GPU starts
-  // anyway and the glass surfaces fall back visibly (see GlassFallbackChip).
   await precacheRealGlass();
 
-  // Free push via OneSignal (safe fallback: skipped when not configured).
-  if (AppConfig.isOneSignalConfigured) {
-    try {
-      OneSignal.initialize(AppConfig.oneSignalAppId);
-    } catch (error) {
-      debugPrint('OneSignal unavailable on this device: $error');
-    }
-  }
+  // Free push via OneSignal. Initialize through the single service
+  // (memoized, awaited) BEFORE Clerk init and before runApp, so the
+  // plugin is ready before anything can call into it. Skipped
+  // internally when push is not configured.
+  await OneSignalService.instance.initialize();
 
   const app = ChatProBootstrap();
   // Crash/error reporting: only initialized with a real DSN so local

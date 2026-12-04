@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:chat_pro/core/config/app_config.dart';
+import 'package:chat_pro/core/push/one_signal_service.dart';
 import 'package:chat_pro/core/storage/supabase_storage_service.dart';
 import 'package:chat_pro/core/supabase/supabase_chat_service.dart';
 import 'package:chat_pro/core/supabase/supabase_service.dart';
@@ -35,11 +36,24 @@ import 'package:integration_test/integration_test.dart';
 /// the browser opens, then the test ends.
 ///
 /// When backend keys are absent the test exits early (counts as passed).
+/// Long random password, generated fresh per run and never logged.
+/// 24 chars with at least one lower/upper/digit/symbol so it always
+/// clears Clerk's minimum length and is never a breached password.
 String _randomPassword() {
-  const chars =
-      'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#%';
+  const lower = 'abcdefghijklmnopqrstuvwxyz';
+  const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const digits = '0123456789';
+  const symbols = '!@#%';
+  const all = '$lower$upper$digits$symbols';
   final rnd = Random.secure();
-  return List.generate(14, (_) => chars[rnd.nextInt(chars.length)]).join();
+  final chars = <String>[
+    lower[rnd.nextInt(lower.length)],
+    upper[rnd.nextInt(upper.length)],
+    digits[rnd.nextInt(digits.length)],
+    symbols[rnd.nextInt(symbols.length)],
+    ...List.generate(20, (_) => all[rnd.nextInt(all.length)]),
+  ]..shuffle(rnd);
+  return chars.join();
 }
 
 Future<void> _pumpFor(WidgetTester tester, Duration d) async {
@@ -128,6 +142,11 @@ Future<ClerkUser> _createUser(
     username: username,
     displayName: displayName,
   );
+  // The 424242 test code only works for +clerk_test addresses; prove
+  // the exact address being verified carries it (never log passwords).
+  // ignore: avoid_print
+  print('CLERK-DIAG verify sign-up email=$email '
+      'containsPlusClerkTest=${email.contains('+clerk_test')}');
   final user = result.user ??
       await clerk.verifySignUpCode(signUpId: result.signUpId!, code: '424242');
   // Fresh Clerk client for the next flow (mirrors app account switching).
@@ -180,6 +199,13 @@ Future<void> _uiSignIn(
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // pumpWidget does not run main(), so the OneSignal plugin would stay
+  // uninitialized and any identity call would throw PlatformException
+  // ("Must call 'initWithContext' first") — including as a late async
+  // error after test completion. Initialize it here, once, through the
+  // same memoized service the app uses.
+  setUpAll(() async => await OneSignalService.instance.initialize());
 
   testWidgets(
     'full UI traversal, two-user chat, attachment, settings, profile',
