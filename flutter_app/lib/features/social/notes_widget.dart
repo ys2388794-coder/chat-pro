@@ -1086,7 +1086,7 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
         children: [
           Row(
             children: [
-              UserAvatar(value: n.avatar, size: 44),
+              UserAvatar(avatar: n.avatar, radius: 22),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(

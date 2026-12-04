@@ -187,7 +187,7 @@ class _MessageRequestsScreenState extends State<MessageRequestsScreen> {
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  UserAvatar(value: r.photoUrl, size: 48),
+                  UserAvatar(avatar: r.photoUrl, radius: 24),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(

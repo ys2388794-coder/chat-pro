@@ -286,7 +286,7 @@ class EditorialChatTile extends StatelessWidget {
           padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 12),
           child: Row(
             children: [
-              UserAvatar(value: row.photoUrl, size: 52),
+              UserAvatar(avatar: row.photoUrl, radius: 26),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
