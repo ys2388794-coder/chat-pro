@@ -171,56 +171,96 @@ class GlassFallbackChip extends StatelessWidget {
   }
 }
 
-/// Message input/send bar. Refracts what is painted behind it, because it
-/// floats above the message list inside the dock's Stack.
+/// Message input/send bar.
+///
+/// Two shapes: the real chat composer (own text field, attachment row, camera
+/// and the send button beside it) and the dock's compact bar. Both render the
+/// same glass; the extra widgets are optional so the composer keeps its
+/// behaviour while the dock stays a single line.
 class GlassInputBar extends StatelessWidget {
   const GlassInputBar({
     super.key,
-    required this.textController,
-    required this.hint,
-    required this.onSend,
+    this.textController,
+    this.hint,
+    this.onSend,
     this.focusNode,
     this.grouped = false,
+    this.minLines = 1,
+    this.maxLines = 4,
+    this.textInputAction,
+    this.leading,
+    this.trailing = const [],
+    this.showSendButton = true,
+    this.child,
   });
 
-  final TextEditingController textController;
-  final String hint;
-  final VoidCallback onSend;
+  final TextEditingController? textController;
+  final String? hint;
+  final VoidCallback? onSend;
   final FocusNode? focusNode;
   final bool grouped;
+  final int minLines;
+  final int maxLines;
+  final TextInputAction? textInputAction;
+  final Widget? leading;
+  final List<Widget> trailing;
+  final bool showSendButton;
+
+  /// Extra content below the field (reply preview, recording row, ...).
+  final Widget? child;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final extra = child;
+    final hasExtra = extra != null && extra is! SizedBox;
     return LiquidGlassSurface(
       borderRadius: 28,
       grouped: grouped,
-      padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 8, 6),
-      child: Row(
+      padding: EdgeInsetsDirectional.fromSTEB(textController == null ? 16 : 2, 6, 8, 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: TextField(
-              controller: textController,
-              focusNode: focusNode,
-              decoration: InputDecoration(border: InputBorder.none, hintText: hint),
-              minLines: 1,
-              maxLines: 4,
-            ),
-          ),
-          IconButton.filled(
-            onPressed: onSend,
-            icon: const Icon(Icons.send_rounded),
-            // Concentric rule: 28 - 8 side padding - 6 vertical = 14 inside
-            // the 28 bar, floored at half the parent radius.
-            style: IconButton.styleFrom(
-              backgroundColor: scheme.primary,
-              foregroundColor: scheme.onPrimary,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(
-                  GlassTokens.nestedRadius(28, 14),
+          if (hasExtra) extra,
+          Row(
+            children: [
+              if (leading != null) leading!,
+              if (textController != null)
+                Expanded(
+                  child: TextField(
+                    controller: textController,
+                    focusNode: focusNode,
+                    minLines: minLines,
+                    maxLines: maxLines,
+                    textInputAction: textInputAction,
+                    decoration: InputDecoration(
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      hintText: hint,
+                    ),
+                  ),
+                )
+              else
+                Expanded(child: Text(hint ?? '')),
+              ...trailing,
+              if (showSendButton && textController != null)
+                IconButton.filled(
+                  onPressed: onSend,
+                  icon: const Icon(Icons.send_rounded),
+                  // Concentric rule: 28 bar radius - 8 side padding - 6
+                  // vertical = 14 inside the bar, floored at half the parent.
+                  style: IconButton.styleFrom(
+                    backgroundColor: scheme.primary,
+                    foregroundColor: scheme.onPrimary,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        GlassTokens.nestedRadius(28, 14),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
+            ],
           ),
         ],
       ),

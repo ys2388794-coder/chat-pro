@@ -408,12 +408,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
               ),
             ),
           ),
-          ),
         );
       },
     );
   }
-
 }
 
 /// Communities & Updates hub page (pushed from the Chats app bar):

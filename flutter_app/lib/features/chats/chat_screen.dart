@@ -23,6 +23,7 @@ import '../../core/db/app_database.dart';
 import '../../core/glass/glass_backdrop.dart';
 import '../../core/glass/glass_settings.dart';
 import '../../core/glass/liquid_glass_surface.dart';
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import '../../core/glass/glass_widgets.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
@@ -1391,40 +1392,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 Expanded(
                   child: GlassInputBar(
                     grouped: glassActive,
-                    borderRadius: 26,
-                    padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.emoji_emotions_outlined),
-                          onPressed: _showEmojiPicker,
-                        ),
-                        Expanded(
-                          child: TextField(
-                            controller: _textController,
-                            minLines: 1,
-                            maxLines: 5,
-                            textInputAction: TextInputAction.newline,
-                            decoration: InputDecoration(
-                              hintText: _isArabic ? 'رسالة…' : 'Message…',
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              filled: false,
-                              contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.attach_file_rounded),
-                          onPressed: _showAttachSheet,
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.camera_alt_rounded),
-                          onPressed: () => _pickPhoto(ImageSource.camera),
-                        ),
-                      ],
+                    textController: _textController,
+                    hint: _isArabic ? 'رسالة…' : 'Message…',
+                    // Enter inserts a newline in the chat composer; sending is
+                    // the dedicated button beside the bar.
+                    onSend: _hasText
+                        ? _sendMessage
+                        : () => setState(() => _videoNoteMode = !_videoNoteMode),
+                    minLines: 1,
+                    maxLines: 5,
+                    textInputAction: TextInputAction.newline,
+                    leading: IconButton(
+                      icon: const Icon(Icons.emoji_emotions_outlined),
+                      onPressed: _showEmojiPicker,
                     ),
+                    trailing: [
+                      IconButton(
+                        icon: const Icon(Icons.attach_file_rounded),
+                        onPressed: _showAttachSheet,
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.camera_alt_rounded),
+                        onPressed: () => _pickPhoto(ImageSource.camera),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 6),
