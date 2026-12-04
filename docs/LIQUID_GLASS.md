@@ -27,8 +27,12 @@ Only the bottom chrome:
 Both sit in **one** `LiquidGlassLayer` (`GlassDockLayer`) and **one**
 `LiquidGlassBlendGroup(blend: 8)`, so the whole dock costs a single backdrop
 sample and the two shapes melt together when they come within 8 logical pixels.
-In the tab shell the gap between bar and pill is 12 px at rest and animates to
-2 px while the message field has focus — that is the merge.
+The gap between the bar and the pill is 12 px at rest, lifts to 14 px for one
+anticipation beat and settles at 2 px while the message field has focus — that
+is the merge. `GlassDock` owns both shapes; the tab shell currently renders
+only the pill (its screen has no message field) and a chat renders only the bar,
+so the melt is wired and tested in `GlassDock` but is not yet visible on either
+screen on its own.
 
 Chat tiles, bubbles and modals stay flat Material 3.
 
