@@ -80,18 +80,20 @@ jobs:
         run: |
           set +e
           failed=""
+          mkdir -p /tmp/test-logs
           for f in $(find test -name '*_test.dart' | sort); do
+            name=$(echo "$f" | tr '/' '_')
             echo "::group::$f"
-            flutter test --no-pub --reporter expanded "$f" > /tmp/t.log 2>&1
+            flutter test --no-pub --reporter expanded "$f" > "/tmp/test-logs/${name}.log" 2>&1
             status=$?
-            tail -n 40 /tmp/t.log
+            tail -n 40 "/tmp/test-logs/${name}.log"
             echo "::endgroup::"
             if [ "$status" -ne 0 ]; then
               failed="$failed $f"
               echo "::error title=failing-test::$f"
               # Annotations are capped at 10 per step, so spend all ten on the
               # first traceback in the file, chunked, instead of one line each.
-              awk '/EXCEPTION CAUGHT|following assertion was thrown|overflowed by|TestFailure/ {p=1} p' /tmp/t.log \
+              awk '/EXCEPTION CAUGHT|following assertion was thrown|overflowed by|TestFailure/ {p=1} p' "/tmp/test-logs/${name}.log" \
                 | head -n 26 \
                 | cut -c1-240 \
                 | head -n 10 | while IFS= read -r line; do
@@ -104,6 +106,14 @@ jobs:
             exit 1
           fi
           echo "Every test file passed."
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: /tmp/test-logs
+          if-no-files-found: ignore
 
       # The build hook that compiles liquid_glass_renderer's Flutter GPU bundle
       # runs for every target. A desktop release build is the cheapest proof
