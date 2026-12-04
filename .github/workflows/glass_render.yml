@@ -89,14 +89,13 @@ jobs:
             if [ "$status" -ne 0 ]; then
               failed="$failed $f"
               echo "::error title=failing-test::$f"
-              # The message that actually explains the failure, chunked so
-              # nothing is lost to the annotation length limit.
-              grep -nA6 -E 'Expected:|TestFailure|The following assertion was thrown|overflowed by|No Material widget|Bad state' /tmp/t.log \
-                | grep -vE '^--$' | head -n 60 \
-                | cut -c1-400 \
-                | fold -w 300 \
-                | head -n 60 | while IFS= read -r line; do
-                echo "::error title=$f::${line}"
+              # Annotations are capped at 10 per step, so spend all ten on the
+              # first traceback in the file, chunked, instead of one line each.
+              awk '/EXCEPTION CAUGHT|following assertion was thrown|overflowed by|TestFailure/ {p=1} p' /tmp/t.log \
+                | head -n 26 \
+                | cut -c1-240 \
+                | head -n 10 | while IFS= read -r line; do
+                echo "::error title=$f::${line:-（blank）}"
               done
             fi
           done
