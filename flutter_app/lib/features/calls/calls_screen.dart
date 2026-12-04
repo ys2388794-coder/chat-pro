@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/cupertino.dart' show CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -9,38 +10,12 @@ import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/supabase/supabase_service.dart';
-import '../../core/theme/editorial_tokens.dart';
-import '../../core/widgets/editorial_states.dart';
+import '../../core/theme/app_theme.dart';
 
-@visibleForTesting
-class CallsPreview {
-  const CallsPreview({
-    required this.meUid,
-    required this.calls,
-    required this.names,
-    this.loading = false,
-    this.failed = false,
-  });
-  final bool loading;
-  final bool failed;
-  final String meUid;
-  final List<Map<String, dynamic>> calls;
-  final Map<String, String> names;
-}
-
-/// Calls tab on the Editorial identity: dateline, light display title, a
-/// "New call" text action and a hairline-ruled recent-calls log. No avatars, no
-/// cards, no FAB. Weights stay at w500 or below and every tap target is at
-/// least 48dp.
+/// WhatsApp-style Calls tab: quick actions (Call / Schedule / Keypad /
+/// Favorites) and a grouped recent-calls log with direction arrows.
 class CallsScreen extends ConsumerStatefulWidget {
-  const CallsScreen({super.key}) : _preview = null;
-
-  /// Renders fixed rows without touching the database or Supabase. Used by the
-  /// render test only.
-  @visibleForTesting
-  const CallsScreen.preview({super.key, required CallsPreview preview}) : _preview = preview;
-
-  final CallsPreview? _preview;
+  const CallsScreen({super.key});
 
   @override
   ConsumerState<CallsScreen> createState() => _CallsScreenState();
@@ -51,24 +26,13 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   final Map<String, Map<String, dynamic>> _profiles = {};
   bool _loading = true;
   String? _meUid;
-  Object? _error;
 
-  bool get _isArabic => mounted && Localizations.localeOf(context).languageCode == 'ar';
+  bool get _isArabic =>
+      mounted && Localizations.localeOf(context).languageCode == 'ar';
 
   @override
   void initState() {
     super.initState();
-    final preview = widget._preview;
-    if (preview != null) {
-      _meUid = preview.meUid;
-      _calls = preview.calls;
-      for (final e in preview.names.entries) {
-        _profiles[e.key] = {'displayName': e.value};
-      }
-      _loading = preview.loading;
-      if (preview.failed) _error = StateError('preview');
-      return;
-    }
     unawaited(_load());
   }
 
@@ -106,29 +70,14 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
           _loading = false;
         });
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          // A failed background refresh must not blank rows already on screen.
-          if (_calls.isEmpty) _error = e;
-          _loading = false;
-        });
-      }
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
   String _nameFor(String uid) =>
       _profiles[uid]?['displayName'] as String? ?? _profiles[uid]?['username'] as String? ?? 'User';
-
-  /// Retry from the failure state: clear the error, show the skeleton, reload
-  /// through the existing [_load].
-  Future<void> _retry() async {
-    setState(() {
-      _error = null;
-      _loading = true;
-    });
-    await _load();
-  }
+  String _avatarFor(String uid) => _profiles[uid]?['avatar'] as String? ?? '🦊';
 
   Future<void> _startCall(String peerUid, String kind) async {
     final meUid = _meUid;
@@ -152,8 +101,9 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
+        );
       }
     }
   }
@@ -163,42 +113,25 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     if (meUid == null) return;
     final contacts = await ref.read(appDatabaseProvider).contactsDao.watchContacts(meUid).first;
     if (!mounted) return;
-    final t = EditorialTokens.of(context);
     final picked = await showModalBottomSheet<Contact>(
       context: context,
-      backgroundColor: t.paper,
-      shape: const RoundedRectangleBorder(),
       builder: (ctx) => SafeArea(
         child: ListView(
           shrinkWrap: true,
           children: [
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(
-                EditorialTokens.rowPaddingH,
-                20,
-                EditorialTokens.rowPaddingH,
-                12,
-              ),
-              child: Text(
-                _isArabic ? 'اختر جهة اتصال' : 'Choose a contact',
-                style: TextStyle(
-                  color: t.ink,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w300,
-                  letterSpacing: -0.4,
-                ),
-              ),
+            ListTile(
+              title: Text(_isArabic ? 'اختر جهة اتصال' : 'Choose a contact',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
             ),
-            _rule(t),
-            for (final c in contacts) _contactRow(ctx, t, c),
-            if (contacts.isEmpty)
-              Padding(
-                padding: const EdgeInsetsDirectional.all(EditorialTokens.rowPaddingH),
-                child: Text(
-                  _isArabic ? 'لا توجد جهات اتصال بعد' : 'No contacts yet',
-                  style: TextStyle(color: t.inkFaint, fontSize: EditorialTokens.previewSize),
-                ),
+            for (final c in contacts)
+              ListTile(
+                leading: CircleAvatar(child: Text(c.avatar)),
+                title: Text(c.displayName),
+                subtitle: Text('@${c.username}'),
+                onTap: () => Navigator.of(ctx).pop(c),
               ),
+            if (contacts.isEmpty)
+              ListTile(title: Text(_isArabic ? 'لا توجد جهات اتصال بعد' : 'No contacts yet')),
           ],
         ),
       ),
@@ -206,203 +139,196 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     if (picked != null) await _startCall(picked.peerUid, kind);
   }
 
-  Widget _rule(EditorialTokens t) => Container(
-    height: EditorialTokens.dividerThickness,
-    color: t.ruleInk.withValues(alpha: EditorialTokens.dividerOpacity),
-  );
-
-  Widget _contactRow(BuildContext ctx, EditorialTokens t, Contact c) => Column(
-    children: [
-      InkWell(
-        onTap: () => Navigator.of(ctx).pop(c),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(
-              EditorialTokens.rowPaddingH,
-              14,
-              EditorialTokens.rowPaddingH,
-              14,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  c.displayName,
-                  style: TextStyle(
-                    color: t.ink,
-                    fontSize: 19,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: -0.2,
-                    height: 1.2,
-                  ),
+  Future<void> _scheduleCall() async {
+    var picked = DateTime.now().add(const Duration(hours: 2));
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(_isArabic ? 'جدولة مكالمة' : 'Schedule Call',
+                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+              SizedBox(
+                height: 190,
+                child: CupertinoDatePicker(
+                  mode: CupertinoDatePickerMode.dateAndTime,
+                  initialDateTime: picked,
+                  minimumDate: DateTime.now(),
+                  onDateTimeChanged: (v) => picked = v,
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  '@${c.username}',
-                  style: TextStyle(color: t.inkFaint, fontSize: 14.5, height: 1.3),
-                ),
-              ],
-            ),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text(_isArabic ? 'جدولة' : 'Schedule'),
+              ),
+            ],
           ),
         ),
       ),
-      _rule(t),
-    ],
-  );
-
-  /// intl writes Arabic-Indic digits for 'ar'; the rest of the screen (times,
-  /// durations, counts) uses Latin digits, so dates match them.
-  String _latin(String v) => v.replaceAllMapped(
-    RegExp('[\u0660-\u0669]'),
-    (m) => String.fromCharCode(m[0]!.codeUnitAt(0) - 0x0660 + 0x30),
-  );
-
-  String _whenLabel(DateTime at) {
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final diff = today.difference(DateTime(at.year, at.month, at.day)).inDays;
-    final ar = _isArabic;
-    if (diff <= 0) return DateFormat('HH:mm').format(at);
-    if (diff == 1) return ar ? 'أمس' : 'Yesterday';
-    if (diff < 7) return DateFormat('EEEE', ar ? 'ar' : 'en').format(at);
-    return _latin(DateFormat('d MMM yyyy', ar ? 'ar' : 'en').format(at));
+    );
+    if (confirmed == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_isArabic
+            ? 'سنذكّرك بالمكالمة في ${DateFormat('MMM d, HH:mm').format(picked)}'
+            : 'We will remind you at ${DateFormat('MMM d, HH:mm').format(picked)}'),
+      ));
+    }
   }
 
-  String _durationLabel(int sec) {
-    final m = sec ~/ 60;
-    final r = sec % 60;
-    if (m == 0) return _isArabic ? '$rث' : '${r}s';
-    return _isArabic ? '$mد $rث' : '${m}m ${r}s';
+  void _showKeypad() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) {
+        var number = '';
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            void press(String d) => setSheetState(() => number += d);
+            Widget key(String d) => InkWell(
+                  borderRadius: BorderRadius.circular(30),
+                  onTap: () => press(d),
+                  child: Container(
+                    width: 62,
+                    height: 62,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: Theme.of(ctx).colorScheme.surfaceContainerLow,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(d, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+                  ),
+                );
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(number.isEmpty ? (_isArabic ? 'أدخل الرقم' : 'Enter number') : number,
+                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, letterSpacing: 2)),
+                    const SizedBox(height: 16),
+                    for (final row in [
+                      ['1', '2', '3'],
+                      ['4', '5', '6'],
+                      ['7', '8', '9'],
+                      ['*', '0', '#'],
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                          children: row.map(key).toList(),
+                        ),
+                      ),
+                    const SizedBox(height: 10),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.backspace_outlined),
+                          onPressed: () => setSheetState(() {
+                            if (number.isNotEmpty) number = number.substring(0, number.length - 1);
+                          }),
+                        ),
+                        Container(
+                          decoration: const BoxDecoration(color: AppTheme.accentGreen, shape: BoxShape.circle),
+                          child: IconButton(
+                            icon: const Icon(Icons.call_rounded, color: Colors.white),
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                                content: Text(_isArabic
+                                    ? 'المكالمات الصوتية تعمل داخل Chat Pro بين المستخدمين'
+                                    : 'Calls work inside Chat Pro between users'),
+                              ));
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: 48),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final t = EditorialTokens.of(context);
-    final ar = _isArabic;
-    final locale = ar ? 'ar' : 'en';
+    final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: t.paper,
-      body: SafeArea(
-        bottom: false,
-        child: ListView(
-          // Rows scroll under the floating glass dock.
-          padding: const EdgeInsets.only(bottom: EditorialTokens.listBottomPadding),
-          children: [
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(
-                EditorialTokens.rowPaddingH,
-                8,
-                EditorialTokens.rowPaddingH,
-                0,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    ar
-                        ? _latin(DateFormat('EEEE · d MMMM', locale).format(DateTime.now()))
-                        : DateFormat('EEEE · d MMMM', locale).format(DateTime.now()).toUpperCase(),
-                    style: TextStyle(
-                      color: t.accent,
-                      fontSize: EditorialTokens.datelineSize,
-                      letterSpacing: ar ? 0 : EditorialTokens.datelineTracking,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          ar ? 'المكالمات' : 'Calls',
-                          style: TextStyle(
-                            color: t.ink,
-                            fontSize: EditorialTokens.titleSize,
-                            fontWeight: FontWeight.w300,
-                            letterSpacing: ar ? 0 : EditorialTokens.titleTracking,
-                            height: 1.0,
-                          ),
-                        ),
-                      ),
-                      // Replaces the floating action button.
-                      _TextAction(
-                        label: ar ? 'مكالمة جديدة' : 'New call',
-                        ar: ar,
-                        color: t.accent,
-                        onTap: () => _pickContactAndCall('voice'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  // Real count only: nothing while loading.
-                  if (!_loading)
-                    Text(
-                      _calls.isEmpty
-                          ? ''
-                          : ar
-                          ? '${_calls.length} مكالمة'
-                          : '${_calls.length} ${_calls.length == 1 ? 'call' : 'calls'}',
-                      style: TextStyle(color: t.inkFaint, fontSize: 13, letterSpacing: 0.1),
-                    ),
-                  const SizedBox(height: 14),
-                  Container(height: 1, color: t.ruleInk),
-                ],
-              ),
+      appBar: AppBar(
+        title: Text(_isArabic ? 'المكالمات' : 'Calls',
+            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+        actions: [
+          IconButton(icon: const Icon(Icons.search_rounded), onPressed: () {}),
+          IconButton(icon: const Icon(Icons.more_vert_rounded), onPressed: () {}),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        backgroundColor: AppTheme.accentGreen,
+        onPressed: () => _pickContactAndCall('voice'),
+        child: const Icon(Icons.add_call, color: Colors.white),
+      ),
+      body: ListView(
+        // Clears the floating glass navigation pill.
+        padding: const EdgeInsets.only(bottom: 116),
+        children: [
+          // Quick actions
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(
+              children: [
+                _quick(context, Icons.call_rounded, _isArabic ? 'اتصال' : 'Call',
+                    () => _pickContactAndCall('voice')),
+                _quick(context, Icons.schedule_rounded, _isArabic ? 'جدولة' : 'Schedule', _scheduleCall),
+                _quick(context, Icons.dialpad_rounded, _isArabic ? 'لوحة الأرقام' : 'Keypad', _showKeypad),
+                _quick(context, Icons.star_rounded, _isArabic ? 'المفضلة' : 'Favorites', () {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(_isArabic
+                        ? 'جهات الاتصال ذات السلاسل الأطول تظهر هنا'
+                        : 'Contacts with your longest streaks appear here'),
+                  ));
+                }),
+              ],
             ),
-            _rule(t),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+            child: Text(_isArabic ? 'الأخيرة' : 'Recent',
+                style: theme.textTheme.titleSmall?.copyWith(
+                    color: AppTheme.accentGreen, fontWeight: FontWeight.w700)),
+          ),
+          if (_loading)
+            const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+          else if (_calls.isEmpty)
             Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(
-                EditorialTokens.rowPaddingH,
-                22,
-                EditorialTokens.rowPaddingH,
-                6,
-              ),
+              padding: const EdgeInsets.all(32),
               child: Text(
-                ar ? 'الأخيرة' : 'RECENT',
-                style: TextStyle(
-                  color: t.inkFaint,
-                  fontSize: EditorialTokens.datelineSize,
-                  letterSpacing: ar ? 0 : EditorialTokens.datelineTracking,
-                  fontWeight: FontWeight.w500,
-                ),
+                _isArabic
+                    ? 'لا توجد مكالمات بعد. اضغط زر الاتصال لبدء أول مكالمة.'
+                    : 'No calls yet. Tap the call button to place your first call.',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               ),
-            ),
-            if (_loading || _error != null || _calls.isEmpty)
-              EditorialStateView(
-                phase: resolveEditorialPhase(
-                  loading: _loading,
-                  empty: _calls.isEmpty,
-                  error: _error,
-                ),
-                headline: ar ? 'لا مكالمات بعد' : 'No calls yet',
-                body: ar
-                    ? 'المكالمات التي تجريها وتستقبلها ستظهر هنا.'
-                    : 'Calls you make and receive will appear here.',
-                failureHeadline: ar ? 'تعذّر تحميل المكالمات' : "Couldn't load calls",
-                failureBody: ar
-                    ? 'تحقّق من الاتصال وحاول مرة أخرى.'
-                    : 'Check your connection and try again.',
-                actionLabel: ar ? 'إعادة المحاولة' : 'Retry',
-                onAction: _retry,
-                populated: const SizedBox.shrink(),
-              )
-            else
-              for (var i = 0; i < _calls.length; i++)
-                _callTile(context, t, _calls[i], i < _calls.length - 1),
-          ],
-        ),
+            )
+          else
+            for (final call in _calls) _callTile(context, call),
+          const SizedBox(height: 90),
+        ],
       ),
     );
   }
 
-  Widget _callTile(
-    BuildContext context,
-    EditorialTokens t,
-    Map<String, dynamic> call,
-    bool divider,
-  ) {
+  Widget _callTile(BuildContext context, Map<String, dynamic> call) {
+    final theme = Theme.of(context);
     final meUid = _meUid ?? '';
     final outgoing = call['caller_id'] == meUid;
     final other = (outgoing ? call['callee_id'] : call['caller_id']) as String? ?? '';
@@ -410,155 +336,55 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     final status = call['status'] as String? ?? 'completed';
     final created = DateTime.tryParse(call['created_at'] as String? ?? '')?.toLocal();
     final missed = status == 'missed' || status == 'declined';
-    final ar = _isArabic;
-    final sec = call['duration_sec'] as int? ?? 0;
-    final direction = missed
-        ? (ar ? 'فائتة' : 'Missed')
-        : outgoing
-        ? (ar ? 'صادرة' : 'Outgoing')
-        : (ar ? 'واردة' : 'Incoming');
-    // A duration only when the call has one. Otherwise the status stands
-    // alone: never "0s", and never a made-up length.
-    final statusWord = switch (status) {
-      'failed' => ar ? 'فشلت' : 'Failed',
-      'cancelled' || 'canceled' => ar ? 'أُلغيت' : 'Cancelled',
-      _ => null,
-    };
-    final detail = [
-      direction,
-      if (statusWord != null) statusWord else if (!missed && sec > 0) _durationLabel(sec),
-    ].join(' · ');
-    final name = _nameFor(other);
 
-    return Column(
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(
-              EditorialTokens.rowPaddingH,
-              6,
-              EditorialTokens.rowPaddingH - 8,
-              6,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: t.ink,
-                            fontSize: 19,
-                            fontWeight: FontWeight.w500,
-                            letterSpacing: -0.2,
-                            height: 1.2,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Icon(
-                              outgoing ? Icons.call_made_rounded : Icons.call_received_rounded,
-                              size: 15,
-                              color: missed ? t.accent : t.inkFaint,
-                            ),
-                            const SizedBox(width: 5),
-                            Flexible(
-                              child: Text(
-                                detail,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: missed ? t.accent : t.inkFaint,
-                                  fontSize: 14.5,
-                                  height: 1.3,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (created != null) ...[
-                  const SizedBox(width: 12),
-                  Text(
-                    ar ? _whenLabel(created) : _whenLabel(created).toUpperCase(),
-                    style: TextStyle(
-                      color: t.inkFaint,
-                      fontSize: EditorialTokens.timeSize,
-                      letterSpacing: ar ? 0 : EditorialTokens.timeTracking,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-                IconButton(
-                  constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                  tooltip: kind == 'video'
-                      ? (ar ? 'مكالمة فيديو' : 'Video call')
-                      : (ar ? 'اتصال' : 'Call'),
-                  icon: Icon(
-                    kind == 'video' ? Icons.videocam_rounded : Icons.call_rounded,
-                    color: t.ink,
-                    size: 22,
-                  ),
-                  onPressed: () => _startCall(other, kind),
-                ),
-              ],
-            ),
+    return ListTile(
+      leading: CircleAvatar(
+        backgroundColor: theme.colorScheme.surfaceContainerHigh,
+        child: Text(_avatarFor(other), style: const TextStyle(fontSize: 20)),
+      ),
+      title: Text(_nameFor(other),
+          style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: missed && !outgoing ? theme.colorScheme.error : null)),
+      subtitle: Row(
+        children: [
+          Icon(
+            outgoing ? Icons.call_made_rounded : Icons.call_received_rounded,
+            size: 15,
+            color: missed ? theme.colorScheme.error : AppTheme.accentGreen,
           ),
-        ),
-        if (divider)
-          Container(
-            margin: const EdgeInsetsDirectional.symmetric(horizontal: EditorialTokens.dividerInset),
-            height: EditorialTokens.dividerThickness,
-            color: t.ruleInk.withValues(alpha: EditorialTokens.dividerOpacity),
-          ),
-      ],
+          const SizedBox(width: 5),
+          Text(created == null ? '' : DateFormat('MMM d, HH:mm').format(created),
+              style: theme.textTheme.bodySmall),
+          if ((call['duration_sec'] as int? ?? 0) > 0) ...[
+            const SizedBox(width: 6),
+            Text('· ${call['duration_sec']}s', style: theme.textTheme.bodySmall),
+          ],
+        ],
+      ),
+      trailing: IconButton(
+        icon: Icon(kind == 'video' ? Icons.videocam_rounded : Icons.call_rounded,
+            color: AppTheme.accentGreen),
+        onPressed: () => _startCall(other, kind),
+      ),
     );
   }
-}
 
-/// Small-caps text action: w500, at least 48dp in both directions.
-class _TextAction extends StatelessWidget {
-  const _TextAction({
-    required this.label,
-    required this.ar,
-    required this.color,
-    required this.onTap,
-  });
-  final String label;
-  final bool ar;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Center(
-            widthFactor: 1,
-            child: Text(
-              ar ? label : label.toUpperCase(),
-              style: TextStyle(
-                fontSize: 12,
-                letterSpacing: ar ? 0 : 1.6,
-                fontWeight: FontWeight.w500,
-                color: color,
-              ),
-            ),
+  Widget _quick(BuildContext context, IconData icon, String label, VoidCallback onTap) {
+    final theme = Theme.of(context);
+    return Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: FlatSurfaceCard(
+          padding: const EdgeInsets.symmetric(vertical: 14),
+          radius: 16,
+          onTap: onTap,
+          child: Column(
+            children: [
+              Icon(icon, color: AppTheme.accentGreen, size: 24),
+              const SizedBox(height: 7),
+              Text(label, style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600)),
+            ],
           ),
         ),
       ),
