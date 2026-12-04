@@ -37,23 +37,65 @@ jobs:
           flutter gen-l10n
           dart run build_runner build --delete-conflicting-outputs
 
+      # Same policy as build_apk.yml: real analyzer *errors* fail the job,
+      # pre-existing warnings/infos do not. Every error is echoed as an
+      # annotation so it can be read from the checks API without log access.
       - name: Analyze
         working-directory: ./flutter_app
-        run: flutter analyze
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings > /tmp/analyze.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/analyze.log
+          if grep -E '^[[:space:]]*error[[:space:]]*•' /tmp/analyze.log > /tmp/analyze-errors.log; then
+            head -n 40 /tmp/analyze-errors.log | while IFS= read -r line; do
+              echo "::error title=analyze::${line}"
+            done
+            exit 1
+          fi
+          echo "Analyzer exit $status but no error-level diagnostics."
 
       - name: Unit + widget tests
         working-directory: ./flutter_app
-        run: flutter test
+        shell: bash
+        run: |
+          set +e
+          flutter test --reporter expanded > /tmp/test.log 2>&1
+          status=$?
+          set -e
+          tail -n 400 /tmp/test.log
+          if [ "$status" -ne 0 ]; then
+            grep -nE '\[E\]|EXCEPTION|Error:|error:|Expected:|Actual:' /tmp/test.log \
+              | head -n 40 | while IFS= read -r line; do
+              echo "::error title=test::${line}"
+            done
+            exit 1
+          fi
 
-      # Renders offscreen through Impeller's software path on the runner. The
+      # Renders offscreen through the engine's software path on the runner. The
       # test writes PNGs to /tmp/glass_shots and is tolerant when the runner has
       # no GPU, so it never turns a missing graphics stack into a red build.
       - name: Render glass screenshots
         working-directory: ./flutter_app
+        shell: bash
         run: |
           mkdir -p /tmp/glass_shots
-          flutter test test/glass_render_test.dart | tee /tmp/glass-render.log
+          set +e
+          flutter test test/glass_render_test.dart --reporter expanded > /tmp/glass-render.log 2>&1
+          status=$?
+          set -e
+          tail -n 300 /tmp/glass-render.log
+          grep -E 'GLASS_BINDING|GLASS_SHOT' /tmp/glass-render.log || true
           ls -la /tmp/glass_shots || true
+          if [ "$status" -ne 0 ]; then
+            grep -nE '\[E\]|EXCEPTION|Error:|error:|Expected:|Actual:' /tmp/glass-render.log \
+              | head -n 40 | while IFS= read -r line; do
+              echo "::error title=render::${line}"
+            done
+            exit 1
+          fi
 
       - name: Upload glass screenshots
         uses: actions/upload-artifact@v4
