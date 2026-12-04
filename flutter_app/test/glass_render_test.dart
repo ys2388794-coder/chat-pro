@@ -178,7 +178,7 @@ Widget _refractionCard({required GlassController controller, required bool dark}
         content: SafeArea(
           child: Stack(
             children: [
-              const Positioned(
+              Positioned(
                 left: 16,
                 top: 24,
                 child: _Glow(dark: dark),
