@@ -1,97 +1,329 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/material.dart';
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
 import 'glass_backdrop.dart';
+import 'glass_tier.dart';
+import 'glass_tokens.dart';
 import 'liquid_glass_surface.dart';
+import 'package_glass_surface.dart';
 
-/// Chat Pro's two glass surfaces.
-///
-/// Design constraint from the owner (liquid-glass reference v2): glass exists
-/// **only** on the floating bottom-navigation pill and on the message
-/// input/send bar. Chat tiles, bubbles and modals stay flat so text keeps full
-/// contrast, and the app background is untouched.
+bool _isArabic(BuildContext c) => Localizations.localeOf(c).languageCode == 'ar';
 
-/// Floating bottom-navigation pill, rendered as real liquid glass.
+/// One shared glass layer for all of the bottom chrome, so the whole dock costs
+/// a single backdrop sample. Used by the tab shell, which owns the input field
+/// and the send action itself.
 ///
-/// It refracts the page wallpaper ([GlassLayer.wallpaper]) — the capture lives
-/// under the scrolling content, so the pill lenses the background and never
-/// itself. Items are supplied by the caller, which keeps all existing
-/// navigation state and logic in place; only the chrome changes.
-class GlassNavPill extends StatelessWidget {
-  const GlassNavPill({
-    super.key,
-    required this.child,
-    this.height = 66,
-    this.borderRadius = 34,
-    this.padding = EdgeInsets.zero,
-  });
+/// The shapes melt when they come within [blend] logical pixels of each other,
+/// which is why the gap between the bar and the pill closes to 2 px while the
+/// message field has focus: they join like drops of water, as in the reel.
+class GlassDockLayer extends StatelessWidget {
+  const GlassDockLayer({super.key, required this.child, required this.brightness});
 
   final Widget child;
-  final double height;
-  final double borderRadius;
-  final EdgeInsetsGeometry padding;
+  final Brightness brightness;
 
   @override
   Widget build(BuildContext context) {
-    return LiquidGlassSurface(
-      borderRadius: borderRadius,
-      layer: GlassLayer.wallpaper,
-      height: height,
-      padding: padding,
+    final tokens = GlassTokens.of(context);
+    return LiquidGlassLayer(
+      settings: reelGlassSettings(brightness),
+      defaultAppearance: glassAppearance(tokens: tokens, brightness: brightness),
       child: child,
     );
   }
 }
 
-/// Message input/send bar, rendered as real liquid glass.
-///
-/// Refracts the composite layer (chat wallpaper, bubbles scrolling underneath)
-/// because the bar floats above the message list. The bubbles themselves stay
-/// flat.
+/// Bottom chrome: the message input bar and the nav pill, in one glass layer
+/// and one blend group so the two shapes melt into each other when they meet.
+class GlassDock extends StatefulWidget {
+  const GlassDock({
+    super.key,
+    required this.textController,
+    required this.hint,
+    required this.onSend,
+    required this.items,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  final TextEditingController textController;
+  final String hint;
+  final VoidCallback onSend;
+  final List<({IconData icon, String label})> items;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  @override
+  State<GlassDock> createState() => _GlassDockState();
+}
+
+class _GlassDockState extends State<GlassDock> {
+  final FocusNode _focus = FocusNode();
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(_onFocus);
+  }
+
+  void _onFocus() {
+    if (_focus.hasFocus != _focused) setState(() => _focused = _focus.hasFocus);
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_onFocus);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = GlassBackdropScope.maybeOf(context)?.controller;
+    final brightness = Theme.of(context).brightness;
+    final flat = controller == null ||
+        controller.reduceEffects ||
+        controller.tier == GlassTier.staticTexture;
+
+    final bar = GlassInputBar(
+      textController: widget.textController,
+      hint: widget.hint,
+      onSend: widget.onSend,
+      focusNode: _focus,
+      grouped: !flat,
+    );
+    final pill = GlassNavPill(
+      items: widget.items,
+      selectedIndex: widget.selectedIndex,
+      onSelected: widget.onSelected,
+      grouped: !flat,
+    );
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (controller != null) GlassFallbackChip(controller: controller),
+        if (flat) ...[
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: bar),
+          const SizedBox(height: 10),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: pill),
+        ] else
+          GlassDockLayer(
+            brightness: brightness,
+            child: LiquidGlassBlendGroup(
+              blend: 8,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: bar),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    height: _focused ? 2 : 12,
+                  ),
+                  Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: pill),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Says plainly when the package is drawing FakeGlass, which has no refraction,
+/// so a downgraded device is never a guess.
+class GlassFallbackChip extends StatelessWidget {
+  const GlassFallbackChip({super.key, required this.controller});
+
+  final GlassController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = _isArabic(context);
+    return ValueListenableBuilder<bool?>(
+      valueListenable: controller.realGlass,
+      builder: (context, real, _) {
+        if (real != false) return const SizedBox(height: 8);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xCC8C2F1E),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Text(
+                ar ? 'FakeGlass — بدون انكسار' : 'FakeGlass — no refraction',
+                style: const TextStyle(
+                  color: Color(0xFFFFF3E8),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Message input/send bar. Refracts what is painted behind it, because it
+/// floats above the message list inside the dock's Stack.
 class GlassInputBar extends StatelessWidget {
   const GlassInputBar({
     super.key,
-    required this.child,
-    this.borderRadius = 26,
-    this.padding = EdgeInsets.zero,
+    required this.textController,
+    required this.hint,
+    required this.onSend,
+    this.focusNode,
+    this.grouped = false,
   });
 
-  final Widget child;
-  final double borderRadius;
-  final EdgeInsetsGeometry padding;
-
-  @override
-  Widget build(BuildContext context) {
-    return LiquidGlassSurface(
-      borderRadius: borderRadius,
-      layer: GlassLayer.composite,
-      padding: padding,
-      child: child,
-    );
-  }
-}
-
-/// Small model badge that mirrors the glass look as a flat chip. Reading aid,
-/// not glass: it labels which tier is active so a reviewer can see the effect.
-class GlassTierBadge extends StatelessWidget {
-  const GlassTierBadge({super.key, required this.label});
-
-  final String label;
+  final TextEditingController textController;
+  final String hint;
+  final VoidCallback onSend;
+  final FocusNode? focusNode;
+  final bool grouped;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(10),
+    return LiquidGlassSurface(
+      borderRadius: 28,
+      grouped: grouped,
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 6, 8, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: textController,
+              focusNode: focusNode,
+              decoration: InputDecoration(border: InputBorder.none, hintText: hint),
+              minLines: 1,
+              maxLines: 4,
+            ),
+          ),
+          IconButton.filled(
+            onPressed: onSend,
+            icon: const Icon(Icons.send_rounded),
+            // Concentric rule: 28 - 8 side padding - 6 vertical = 14 inside
+            // the 28 bar, floored at half the parent radius.
+            style: IconButton.styleFrom(
+              backgroundColor: scheme.primary,
+              foregroundColor: scheme.onPrimary,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(
+                  GlassTokens.nestedRadius(28, 14),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
-      child: Text(
-        label,
-        style: Theme.of(context)
-            .textTheme
-            .labelSmall
-            ?.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w600),
+    );
+  }
+}
+
+/// Floating bottom navigation pill. Items are laid out with directional
+/// semantics, so the order mirrors automatically in RTL.
+class GlassNavPill extends StatelessWidget {
+  const GlassNavPill({
+    super.key,
+    required this.items,
+    required this.selectedIndex,
+    required this.onSelected,
+    this.grouped = false,
+  });
+
+  final List<({IconData icon, String label})> items;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+  final bool grouped;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return LiquidGlassSurface(
+      borderRadius: 28,
+      grouped: grouped,
+      height: 64,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Row(
+        children: [
+          for (var i = 0; i < items.length; i++)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: i == selectedIndex,
+                label: items[i].label,
+                // Concentric rule: 28 - 8 = 20 inside the pill.
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(GlassTokens.nestedRadius(28, 8)),
+                  child: InkResponse(
+                    onTap: () => onSelected(i),
+                    radius: GlassTokens.nestedRadius(28, 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(items[i].icon,
+                            color: i == selectedIndex
+                                ? scheme.primary
+                                : scheme.onSurface.withValues(alpha: 0.75)),
+                        const SizedBox(height: 2),
+                        Text(items[i].label,
+                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                fontWeight:
+                                    i == selectedIndex ? FontWeight.w700 : FontWeight.w500,
+                                color: i == selectedIndex
+                                    ? scheme.primary
+                                    : scheme.onSurface.withValues(alpha: 0.8))),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The settings row for "Reduce visual effects". Kept configurable so the
+/// settings screen can pass its own labels.
+class ReduceEffectsTile extends StatelessWidget {
+  const ReduceEffectsTile({
+    super.key,
+    required this.controller,
+    this.titleEn = 'Reduce visual effects',
+    this.titleAr = 'تقليل المؤثرات البصرية',
+    this.subtitleEn = 'Use flat Material 3 surfaces instead of liquid glass',
+    this.subtitleAr = 'أسطح مسطحة بتصميم Material 3 بدلًا من الزجاج السائل',
+  });
+
+  final GlassController controller;
+  final String titleEn;
+  final String titleAr;
+  final String subtitleEn;
+  final String subtitleAr;
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = _isArabic(context);
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) => SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        secondary: const Icon(Icons.blur_on_rounded),
+        title: Text(ar ? titleAr : titleEn),
+        subtitle: Text(ar ? subtitleAr : subtitleEn),
+        value: controller.reduceEffects,
+        onChanged: (v) => controller.reduceEffects = v,
       ),
     );
   }

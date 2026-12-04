@@ -1,12 +1,15 @@
-name: Liquid glass render harness
+name: Liquid glass checks
 
-# Renders the two real glass surfaces (bottom nav pill + message input/send
-# bar) at every quality tier in light/dark and LTR/RTL, so the refraction can
-# be inspected as an artifact instead of taken on trust. Also the only place
-# that can verify the fragment-program path: `flutter test` on the plain VM has
-# no shader runtime.
+# Verifies the package renderer integration on every PR:
+#  * analyzer errors fail the job (same policy as build_apk.yml),
+#  * the full unit + widget suite runs,
+#  * a Linux desktop build proves the build hook compiles the Flutter GPU
+#    shader bundle and that the app still compiles where real glass cannot run.
 #
-# This workflow is read-only: it uploads screenshots and never publishes.
+# Real refraction needs Impeller + Flutter GPU on a physical device, which a
+# GitHub runner does not have; the widget tests exercise the FakeGlass path and
+# the visible fallback chip instead. This workflow is read-only.
+
 on:
   pull_request:
   workflow_dispatch:
@@ -15,9 +18,9 @@ permissions:
   contents: read
 
 jobs:
-  render:
+  verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -27,9 +30,23 @@ jobs:
         with:
           channel: stable
 
-      - name: Install dependencies
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            liblzma-dev libstdc++-12-dev libglu1-mesa
+
+      # The pinned liquid_glass_renderer carries a Dart SDK lower/upper bound and
+      # a Flutter GPU build hook, so report both tool versions and prove the
+      # resolution instead of letting a solver failure look like a code error.
+      - name: Toolchain and dependency resolution
         working-directory: ./flutter_app
-        run: flutter pub get
+        shell: bash
+        run: |
+          flutter --version
+          dart --version
+          flutter pub get
+          grep -A2 '^  liquid_glass_renderer:' pubspec.lock
 
       - name: Generate code (drift database, l10n)
         working-directory: ./flutter_app
@@ -37,9 +54,6 @@ jobs:
           flutter gen-l10n
           dart run build_runner build --delete-conflicting-outputs
 
-      # Same policy as build_apk.yml: real analyzer *errors* fail the job,
-      # pre-existing warnings/infos do not. Every error is echoed as an
-      # annotation so it can be read from the checks API without log access.
       - name: Analyze
         working-directory: ./flutter_app
         shell: bash
@@ -74,59 +88,23 @@ jobs:
             exit 1
           fi
 
-      # Renders offscreen through the engine's software path on the runner. The
-      # test writes PNGs to /tmp/glass_shots and is tolerant when the runner has
-      # no GPU, so it never turns a missing graphics stack into a red build.
-      - name: Render glass screenshots
+      # The build hook that compiles liquid_glass_renderer's Flutter GPU bundle
+      # runs for every target. A desktop release build is the cheapest proof
+      # that it produces the bundle and that nothing in the app depends on a
+      # GPU-only path at compile time.
+      - name: Build Linux release (shader bundle + compile check)
         working-directory: ./flutter_app
         shell: bash
         run: |
-          mkdir -p /tmp/glass_shots
           set +e
-          flutter test test/glass_render_test.dart --reporter expanded > /tmp/glass-render.log 2>&1
+          flutter build linux --release > /tmp/build.log 2>&1
           status=$?
           set -e
-          tail -n 300 /tmp/glass-render.log
-          grep -E 'GLASS_BINDING|GLASS_SHOT|GLASS_REPORT' /tmp/glass-render.log || true
-          ls -la /tmp/glass_shots || true
+          tail -n 60 /tmp/build.log
           if [ "$status" -ne 0 ]; then
-            grep -nE '\[E\]|EXCEPTION|Error:|error:|Expected:|Actual:' /tmp/glass-render.log \
-              | head -n 40 | while IFS= read -r line; do
-              echo "::error title=render::${line}"
+            grep -nE 'error|Error|FAILURE|Exception' /tmp/build.log | head -n 30 | while IFS= read -r line; do
+              echo "::error title=build::${line}"
             done
             exit 1
           fi
-
-      - name: Self-test the refraction probe
-        if: always()
-        working-directory: ./flutter_app
-        shell: bash
-        run: python3 tool/probe_glass_refraction_test.py
-
-      - name: Probe refraction in the rendered frames
-        if: always()
-        working-directory: ./flutter_app
-        shell: bash
-        run: |
-          if [ -f /tmp/glass_shots/report.json ]; then
-            python3 "$GITHUB_WORKSPACE/flutter_app/tool/probe_glass_refraction.py" \
-              /tmp/glass_shots/report.json | tee /tmp/glass-probe.txt
-            grep -nE 'REFRACTION|NOT-REFRACTING|GLASS-PROBE' /tmp/glass-probe.txt \
-              | head -n 20 | while IFS= read -r line; do
-              echo "::notice title=glass refraction::${line}"
-            done
-          else
-            echo "::warning title=glass refraction::report.json missing"
-          fi
-
-      - name: Upload glass screenshots
-        uses: actions/upload-artifact@v4
-        with:
-          name: liquid-glass-screenshots
-          if-no-files-found: warn
-          path: |
-            /tmp/glass_shots/*.png
-            /tmp/glass_shots/*.ppm
-            /tmp/glass_shots/*.json
-            /tmp/glass-render.log
-            /tmp/glass-probe.txt
+          ls -la build/linux/x64/release/bundle/lib | head

@@ -23,6 +23,12 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ErrorWidget.builder = (details) => const StartupFatalErrorWidget();
 
+  // Load the liquid-glass shaders and the Flutter GPU geometry bundle before
+  // the first glass mounts, so the first frame is not painted as FakeGlass.
+  // Bounded and non-throwing: a device or emulator without Flutter GPU starts
+  // anyway and the glass surfaces fall back visibly (see GlassFallbackChip).
+  await precacheRealGlass();
+
   // Free push via OneSignal (safe fallback: skipped when not configured).
   if (AppConfig.isOneSignalConfigured) {
     try {
@@ -75,6 +81,12 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
       final container = ProviderContainer();
       _container = container;
       unawaited(_initializeServices(container));
+      // Probe Flutter GPU once the first frame is up, so the UI can say plainly
+      // when the package fell back to FakeGlass (no refraction) instead of
+      // leaving it to guesswork.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(probeRealGlass(container.read(glassSettingsProvider)));
+      });
     } catch (error, stackTrace) {
       debugPrint('Chat Pro bootstrap failed: $error\n$stackTrace');
       _containerError = error;

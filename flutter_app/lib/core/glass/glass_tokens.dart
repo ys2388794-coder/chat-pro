@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
@@ -91,6 +92,22 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
     flatSurface: Color(0xFF2B2930),
     flatOutline: Color(0xFF49454F),
   );
+
+  /// Inner corner radius for a child nested inside a rounded parent.
+  ///
+  /// The outer radius starts at the outside edge, so [gap] is the padding plus
+  /// any border width: `parent - gap`. Below half the parent radius the two
+  /// corners stop reading as a pair, so the result is floored there. Once the
+  /// gap approaches twice the parent radius the corners are far enough apart to
+  /// be independent, so it eases back toward the child's own radius
+  /// [ownRadius] (the parent's by default).
+  static double nestedRadius(double parent, double gap, {double? ownRadius}) {
+    final own = ownRadius ?? parent;
+    final floored = math.max(parent - gap, parent * 0.5);
+    final t = (gap / (2 * parent)).clamp(0.0, 1.0);
+    final eased = t * t * (3 - 2 * t);
+    return floored + (own - floored) * eased;
+  }
 
   static GlassTokens of(BuildContext context) {
     final ext = Theme.of(context).extension<GlassTokens>();

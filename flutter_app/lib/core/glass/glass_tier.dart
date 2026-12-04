@@ -1,34 +1,28 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter_gpu/gpu.dart' as gpu;
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
-/// Quality tier for the liquid-glass renderer.
+/// Quality tier.
 ///
-/// Every tier is *real glass*: the edge lenses (bends) the captured backdrop,
-/// the interior is magnified and specular highlights follow the shape. None of
-/// the tiers is a blur or a flat tint — that is the explicit design
-/// requirement. The tiers only trade capture resolution/rate and dispersion.
+/// `liquid_glass_renderer` draws the real glass; the tiers decide how much
+/// backdrop work the app is willing to pay for. None of them is a plain blur.
 enum GlassTier {
-  /// Full shader: backdrop captured every frame at 0.6x, chromatic dispersion on.
-  full(captureEveryNFrames: 1, capturePixelRatio: 0.6, shaderDispersion: true),
+  /// Full glass: both surfaces sample the backdrop and the blend group melts
+  /// the bar into the pill when they meet.
+  full,
 
-  /// Reduced shader: captured every 3rd frame at 0.35x, no dispersion.
-  reduced(captureEveryNFrames: 3, capturePixelRatio: 0.35, shaderDispersion: false),
+  /// Reduced: glass still refracts, but the two shapes stop blending into one
+  /// surface and the dock geometry stops animating.
+  reduced,
 
-  /// Pre-rendered static glass texture (baked once); no live capture at all.
-  staticTexture(captureEveryNFrames: 0, capturePixelRatio: 0, shaderDispersion: false);
-
-  const GlassTier({
-    required this.captureEveryNFrames,
-    required this.capturePixelRatio,
-    required this.shaderDispersion,
-  });
-
-  final int captureEveryNFrames;
-  final double capturePixelRatio;
-  final bool shaderDispersion;
+  /// No backdrop sampling at all: an opaque Material surface in the glass
+  /// colours. The package's own guidance for low power.
+  staticTexture;
 
   /// One step down; [staticTexture] is the floor.
   GlassTier get lower => switch (this) {
@@ -39,13 +33,14 @@ enum GlassTier {
 
   /// Human readable label used by the settings diagnostics row.
   String get label => switch (this) {
-        GlassTier.full => 'Full shader',
-        GlassTier.reduced => 'Reduced shader',
-        GlassTier.staticTexture => 'Static glass texture',
+        GlassTier.full => 'Full glass',
+        GlassTier.reduced => 'Reduced glass',
+        GlassTier.staticTexture => 'Solid surface (no glass)',
       };
 }
 
-/// Shared controller: current tier plus the "Reduce visual effects" switch.
+/// Shared controller: current tier, the "Reduce visual effects" switch, and
+/// whether real glass is actually available on this device.
 ///
 /// Owned by the app (see `glassSettingsProvider` in `glass_settings.dart`) and
 /// handed to every surface through [GlassBackdropScope].
@@ -59,6 +54,11 @@ class GlassController extends ChangeNotifier {
 
   /// Hook so the host app persists the setting with its own storage.
   final void Function(bool value)? onReduceEffectsChanged;
+
+  /// True once the package is drawing real glass on Flutter GPU. False means
+  /// it fell back to FakeGlass, which has no refraction; null until
+  /// [probeRealGlass] has run.
+  final ValueNotifier<bool?> realGlass = ValueNotifier<bool?>(null);
 
   GlassTier _tier;
   bool _reduce;
@@ -75,6 +75,9 @@ class GlassController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// True when surfaces should sample the backdrop.
+  bool get glassActive => !_reduce && _tier != GlassTier.staticTexture;
+
   /// Manual tier override (used by the settings diagnostics row and by tests).
   /// Choosing [GlassTier.full] is also how a user re-enables the expensive tier
   /// after the monitor dropped it.
@@ -86,8 +89,8 @@ class GlassController extends ChangeNotifier {
 
   void dropTier() => setTier(_tier.lower);
 
-  /// Announces that environment data the shader depends on changed (e.g. the
-  /// measured `FlutterFragCoord` convention). No state is modified.
+  /// Announces that environment data the surfaces depend on changed. No state
+  /// is modified.
   void refreshEnvironment() => notifyListeners();
 
   /// Restores the highest-quality tier, e.g. after the user opens settings.
@@ -99,10 +102,16 @@ class GlassController extends ChangeNotifier {
     if (reduceEffects != null) _reduce = reduceEffects;
     if (tier != null) _tier = tier;
   }
+
+  @override
+  void dispose() {
+    realGlass.dispose();
+    super.dispose();
+  }
 }
 
-/// Watches frame timings and the backdrop-capture budget and drops tiers
-/// automatically when the 60 fps budget is missed.
+/// Watches frame timings and drops tiers automatically when the 60 fps budget
+/// is missed.
 ///
 /// It only ever drops — the user can raise the quality again from Settings.
 /// The 60 fps target on mid-range hardware is *not* a measured guarantee; this
@@ -125,22 +134,18 @@ class GlassPerformanceMonitor {
   /// Fraction of slow frames in a window that triggers a drop.
   final double slowFrameRatio;
 
-  /// Average per-frame time the backdrop capture may cost.
+  /// Kept for API compatibility: the package has no CPU capture to budget.
   final double captureBudgetMs;
   final int warmupFrames;
   final int cooldownFrames;
 
   final Queue<double> _frames = Queue<double>();
-  final Queue<double> _captures = Queue<double>();
   int _seen = 0;
   int _cooldown = 0;
   bool _started = false;
 
   double get averageFrameMs =>
       _frames.isEmpty ? 0 : _frames.reduce((a, b) => a + b) / _frames.length;
-
-  double get averageCaptureMs =>
-      _captures.isEmpty ? 0 : _captures.reduce((a, b) => a + b) / _captures.length;
 
   /// Smoothed estimate of the frame rate, for the settings diagnostics row.
   double get estimatedFps {
@@ -161,13 +166,8 @@ class GlassPerformanceMonitor {
     SchedulerBinding.instance.removeTimingsCallback(_onTimings);
   }
 
-  /// Called by the backdrop scope with how long a capture took.
-  void reportCapture(Duration d) {
-    _captures.add(d.inMicroseconds / 1000.0);
-    while (_captures.length > windowFrames) {
-      _captures.removeFirst();
-    }
-  }
+  /// Kept for call sites that used to report capture cost.
+  void reportCapture(Duration d) {}
 
   void _onTimings(List<ui.FrameTiming> timings) {
     for (final t in timings) {
@@ -190,12 +190,62 @@ class GlassPerformanceMonitor {
     if (_frames.length < windowFrames) return;
     final slow = _frames.where((f) => f > targetFrameMs * 1.1).length;
     final overFrames = slow / _frames.length > slowFrameRatio;
-    final overCapture = averageCaptureMs > captureBudgetMs;
-    if ((overFrames || overCapture) && controller.tier != GlassTier.staticTexture) {
+    if (overFrames && controller.tier != GlassTier.staticTexture) {
       controller.dropTier();
       _frames.clear();
-      _captures.clear();
       _cooldown = cooldownFrames;
     }
+  }
+}
+
+/// Probes Flutter GPU once so the UI can say plainly when the package is
+/// drawing FakeGlass (no refraction) instead of leaving it to guesswork.
+///
+/// Touching `gpu.gpuContext` is what initialises the engine's GPU context; the
+/// package's geometry pass needs the same context, so a success here means the
+/// real path will draw. Everything that can be bounded is bounded:
+///
+/// * web and any backend without shader filters resolve to `false` without
+///   touching the GPU at all (that is the emulator/Skia case as well);
+/// * the getter itself is synchronous, so a throw is caught and reported as
+///   `false` rather than escaping into the frame that scheduled the probe;
+/// * the expensive part — loading the geometry bundle — is bounded by
+///   [precacheRealGlass]'s timeout, not here.
+Future<void> probeRealGlass(GlassController controller) async {
+  if (kIsWeb || !ui.ImageFilter.isShaderFilterSupported) {
+    controller.realGlass.value = false;
+    return;
+  }
+  try {
+    // ignore: unnecessary_statements
+    gpu.gpuContext;
+    controller.realGlass.value = true;
+  } catch (error) {
+    debugPrint('Flutter GPU unavailable, liquid glass falls back to FakeGlass: $error');
+    controller.realGlass.value = false;
+  }
+}
+
+/// Loads the package's shaders and Flutter GPU geometry bundle before the first
+/// glass mounts, so the first frame is not painted as FakeGlass.
+///
+/// Bounded on purpose: a device or emulator without Flutter GPU must not be
+/// able to block startup, so the load is raced against [timeout]. On timeout
+/// the app still starts and the surfaces fall back to FakeGlass, which the
+/// "FakeGlass — no refraction" chip makes visible.
+Future<bool> precacheRealGlass({
+  Duration timeout = const Duration(seconds: 8),
+}) async {
+  try {
+    await LiquidGlass.precache().timeout(timeout);
+    return true;
+  } on TimeoutException catch (error) {
+    debugPrint('Liquid glass precache timed out, continuing with the fallback: $error');
+    return false;
+  } catch (error) {
+    // The package reports failures through FlutterError and never throws; this
+    // is belt and braces so a broken shader bundle cannot block the app.
+    debugPrint('Liquid glass precache failed, continuing with the fallback: $error');
+    return false;
   }
 }

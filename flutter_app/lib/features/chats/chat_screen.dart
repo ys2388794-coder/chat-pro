@@ -1307,16 +1307,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Widget _composer(ThemeData theme) {
-    final dark = theme.brightness == Brightness.dark;
+    final glassActive = ref.watch(glassSettingsProvider).glassActive;
     return SafeArea(
       top: false,
-      // Thin translucent capture channel: the chat wallpaper shows through
-      // around the floating glass bar, which is what the bar refracts.
-      child: Container(
-        color: (dark ? AppTheme.whatsappBg : theme.colorScheme.surface)
-            .withValues(alpha: 0.55),
+      // No tinted channel behind the bar: the glass samples the wallpaper and
+      // the bubbles that scroll underneath it, which is the whole point.
+      child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-        child: Column(
+        child: GlassDockLayer(
+          brightness: theme.brightness,
+          child: LiquidGlassBlendGroup(
+            blend: 8,
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (_replyTo != null)
@@ -1388,6 +1390,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               children: [
                 Expanded(
                   child: GlassInputBar(
+                    grouped: glassActive,
                     borderRadius: 26,
                     padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
                     child: Row(
@@ -1445,9 +1448,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         },
                   child: LiquidGlassSurface(
                     borderRadius: 24,
-                    thickness: 12,
-                    lensing: 0.85,
-                    specular: 1.05,
+                    grouped: glassActive,
                     width: 48,
                     height: 48,
                     child: GestureDetector(
@@ -1484,6 +1485,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ],
             ),
           ],
+            ),
+          ),
         ),
       ),
     );

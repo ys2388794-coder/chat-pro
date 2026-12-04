@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/db/app_database.dart';
 import '../../core/glass/glass_settings.dart';
 import '../../core/glass/glass_tier.dart';
+import '../../core/glass/glass_widgets.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/router/app_router.dart';
 import '../../core/security/security_service.dart';
@@ -545,22 +546,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         return Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              secondary: const Icon(Icons.blur_on_rounded),
-                              title: Text(
-                                isArabic
-                                    ? 'تقليل المؤثرات البصرية'
-                                    : 'Reduce visual effects',
-                              ),
-                              subtitle: Text(
-                                isArabic
-                                    ? 'أسطح مسطحة بتصميم Material 3 بدلًا من الزجاج السائل'
-                                    : 'Use flat Material 3 surfaces instead of liquid glass',
-                              ),
-                              value: glass.reduceEffects,
-                              onChanged: (v) => glass.reduceEffects = v,
-                            ),
+                            ReduceEffectsTile(controller: glass),
                             if (!glass.reduceEffects)
                               Padding(
                                 padding: const EdgeInsetsDirectional.only(top: 2, bottom: 6),

@@ -1,151 +1,105 @@
-# Liquid glass in Chat Pro
+# Liquid glass (package renderer)
 
-Real refraction, not a blur. The bottom navigation pill and the message
-input/send bar are drawn by a runtime fragment program (`shaders/liquid_glass.frag`)
-that samples a captured copy of what is behind them and bends it:
+The glass is drawn by [`liquid_glass_renderer`](https://pub.dev/packages/liquid_glass_renderer)
+**1.0.0-dev.3** — the iOS 27 bevel-lens material, on Impeller + Flutter GPU. It
+replaces the hand-rolled `FragmentProgram` from the earlier revisions of this
+branch. There is no CPU backdrop capture and no custom `.frag` in the repo.
 
-* **edge lensing** — pixels inside the `thickness` band are pulled along the
-  shape's normal, as a thick glass rim does;
-* **interior magnification** — the middle drifts slightly toward the centre;
-* **specular highlights** — one strong and one weaker opposite-side highlight
-  are computed from the lens slope, so they follow the shape's edge;
-* **chromatic dispersion** — optional, full tier only, strongest at the rim.
+## Why dev.3 and not dev.2
 
-Nothing else in the app uses glass. Chat tiles, message bubbles and modals stay
-flat Material 3, and the app background/theme is unchanged.
+| version | `environment.sdk` | resolves on CI (`channel: stable`) |
+| --- | --- | --- |
+| 1.0.0-dev.2 | `>=3.13.0 <3.14.0` | **no** — a current stable ships Dart 3.14+ |
+| 1.0.0-dev.3 | `>=3.13.0 <4.0.0` | yes |
 
-## Files
+dev.3's changelog is explicit: *"restore the Dart SDK upper bound … cap at the
+next major version"*. The dependency is pinned **exactly** (`1.0.0-dev.3`, no
+caret) because 1.0.0-dev.0 rewrote the API with no deprecations.
 
-| Path | Purpose |
-| --- | --- |
-| `flutter_app/shaders/liquid_glass.frag` | The refraction shader (lensing, magnification, specular, dispersion). |
-| `flutter_app/shaders/glass_probe.frag` | One-shot `FlutterFragCoord()` convention probe (Impeller guard). |
-| `lib/core/glass/glass_tokens.dart` | Shared light/dark optical tokens (thickness, lensing, magnify, specular, shininess, dispersion, light, tint, rim, flat colours). |
-| `lib/core/glass/glass_tier.dart` | Quality tiers + `GlassController` + fps/capture-budget monitor. |
-| `lib/core/glass/glass_backdrop.dart` | Captures the backdrop (`GlassBackdropScope`) at tier-appropriate rate/resolution. |
-| `lib/core/glass/liquid_glass_surface.dart` | `LiquidGlassSurface` widget + the uniform writer (single source of truth for the uniform block). |
-| `lib/core/glass/static_glass_cache.dart` | Pre-rendered glass textures for the lowest tier (baked *with the shader*). |
-| `lib/core/glass/glass_widgets.dart` | `GlassNavPill`, `GlassInputBar`. |
-| `lib/core/glass/glass_settings.dart` | Riverpod controller + persistence of the tier and the "Reduce visual effects" switch. |
-| `lib/core/glass/glass_coordinates.dart` | Measures the engine's `FlutterFragCoord` convention. |
+## Where the glass is
 
-Wiring: `AppTheme` registers `GlassTokens` as a `ThemeExtension`, the
-navigation shell hosts `GlassBackdropScope` (pill as overlay), and `ChatScreen`
-hosts it for the composer.
+Only the bottom chrome:
+
+* `GlassNavPill` — floating bottom navigation, `LiquidRoundedSuperellipse(borderRadius: 28)`;
+* `GlassInputBar` — message input + send button, same shape and radius;
+* inside a chat, the send button.
+
+Both sit in **one** `LiquidGlassLayer` (`GlassDockLayer`) and **one**
+`LiquidGlassBlendGroup(blend: 8)`, so the whole dock costs a single backdrop
+sample and the two shapes melt together when they come within 8 logical pixels.
+In the tab shell the gap between bar and pill is 12 px at rest and animates to
+2 px while the message field has focus — that is the merge.
+
+Chat tiles, bubbles and modals stay flat Material 3.
+
+## Material
+
+* Settings: `LiquidGlassSettings.ios27Regular(brightness:)` — 20 pt bevel,
+  60 pt displacement, `refractionFitsShape` on so the 64 pt pill's rim shrinks
+  to fit and never samples past its centre line.
+* Appearance: `LiquidGlassAppearance.ios27Regular(brightness:)` with the edge
+  band at 12 % so the bevel still shows the backdrop.
+* Body: the 92 % tint (`GlassTokens.light/dark.tint`) is painted inside the
+  bevel by `PackageGlassSurface`, feathered with a small `ImageFilter.blur` so
+  it does not end in a hard line against the bevel. That is the only blur in the
+  design and it is not the mechanism.
+
+## Fallback, and how you know it happened
+
+Real glass needs **Impeller + Flutter GPU**. Both are switched on by
+`flutter_app/tool/configure_android_release.py`, which the Android workflows run
+after the platform project is generated:
+
+* `AndroidManifest.xml` `<application>` meta-data:
+  `EnableImpeller=true`, `EnableFlutterGPU=true`, `ImpellerBackend=vulkan`;
+* `ios/Runner/Info.plist`: `FLTEnableFlutterGPU` = `true`.
+
+They are configured by script because `flutter_app/android` and `flutter_app/ios`
+are not in the repository — the workflows generate them.
+
+`probeRealGlass()` runs in a post-frame callback right after the first frame and
+sets `GlassController.realGlass`. When it is `false` the dock shows a visible
+**“FakeGlass — no refraction”** chip (`GlassFallbackChip`): a device without
+Flutter GPU is never a silent blur.
+
+**Devices without Flutter GPU.** They still run. The package catches the failed
+geometry-pipeline load and swaps the layer to `FakeGlass`; the chip appears; the
+rest of the app is unaffected. Emulators usually have no usable Vulkan driver,
+so this fallback is the expected result there, not a crash.
+
+**Startup cannot hang.** `precacheRealGlass()` awaits `LiquidGlass.precache()`
+before `runApp`, bounded by a timeout: on timeout or error the app starts anyway
+and falls back. This is the guard against the reported emulator hang/abort path.
 
 ## Quality tiers
 
-| Tier | Backdrop capture | Dispersion | Static texture |
-| --- | --- | --- | --- |
-| `full` | every frame @ 0.6x | yes | no |
-| `reduced` | every 3rd frame @ 0.35x | no | no |
-| `staticTexture` | none (baked once) | n/a | yes |
+`GlassTier` no longer trades capture resolution (there is no capture):
 
-All three tiers are refraction. If the shader cannot load at all the app drops
-straight to `staticTexture`, which bakes the *same* shader over a synthetic
-backdrop (and falls back to a hand-drawn optical bake only if fragment programs
-are unavailable), so there is never a plain blur or a flat tint.
+| tier | behaviour |
+| --- | --- |
+| `full` | glass + blend group |
+| `reduced` | glass, no blending/animated geometry |
+| `staticTexture` | no backdrop sampling at all: opaque Material surface in the glass colours |
 
-`GlassPerformanceMonitor` watches `SchedulerBinding` frame timings and the
-capture budget (5 ms/frame average) and steps the tier down when the 60 fps
-budget is missed. It only ever steps down; the user can raise it again in
-Settings → Appearance → *Liquid glass quality*.
+`GlassPerformanceMonitor` drops tiers on slow frames (45-frame window, 35 % slow
+frames, 30-frame warm-up, 90-frame cooldown) and only ever drops. **60 fps on
+mid-range hardware is still not measured**; the monitor plus the tier ladder is
+the safeguard. “Reduce visual effects” switches everything to flat Material 3
+via `ReduceEffectsTile`.
 
-## Settings
+## Tests
 
-* **Reduce visual effects** — swaps every glass surface to flat Material 3.
-* **Liquid glass quality** — manual tier override (visible only when effects
-  are on), so a dropped tier can be restored.
+`flutter test` runs on the Flutter test VM, which has neither Impeller nor
+Flutter GPU, so the package paints FakeGlass there. The suite therefore checks
+the integration, not the optics:
 
-Both are stored in the existing `app_settings` table (`reduce_visual_effects`,
-`glass_tier`) and restored during bootstrap before the first glass frame.
+* `test/glass_surface_test.dart` — one layer per dock, blend group present, the
+  focus gap animation, flat Material 3 with no `BackdropFilter` for
+  “reduce effects”/solid tier/no-host, RTL mirroring, and the chip appearing
+  only when the probe reports `false`;
+* `test/glass_tier_test.dart` — tier ladder, monitor behaviour, the 92 % tint,
+  the theme extensions, and the concentric corner-radius rule.
 
-## Known limits (honest list)
-
-1. **Impeller / `FlutterFragCoord`** — the shader was validated against Skia's
-   convention (logical pixels). `glass_probe.frag` measures the convention at
-   runtime and rescales, defaulting to logical pixels when inconclusive, so the
-   shape cannot mis-scale. **Still needs a real-device check on Android/iOS
-   (Impeller) and on Web.**
-2. **60 fps on mid-range hardware is not measured.** The tier ladder and the
-   monitor are the safeguard, not a proven result. Measure with a release build
-   on the target device.
-3. **Backdrop resolution** — the backdrop is a `RepaintBoundary.toImage` at
-   0.6x/0.35x, which stair-steps the *content* seen through the lens. Mitigated
-   by a triangular 3-tap kernel in the shader (`uSmooth`, sized to one captured
-   texel) plus a slight rim contrast; a higher capture ratio would remove the
-   rest but costs bandwidth.
-4. **Text contrast** — the body tint is ~92% opaque and the rim band gets a
-   contrast lift (`uEdgeContrast`) so labels sit on a nearly solid surface while
-   the edge still refracts. Verified as tokens/unit tests; still worth a manual
-   contrast pass on device.
-
-## Screenshots / render harness
-
-**Measured on CI (authoritative).** The `Liquid glass render harness` workflow
-renders a controlled refraction card — the same wallpaper + glow patch drawn
-twice, once with the glass surface and once with it disabled — and
-`flutter_app/tool/probe_glass_refraction.py` differences the two frames. Latest
-run on this branch:
-
-| case | tier | changed px on the glass silhouette | pattern displaced | verdict |
-| --- | --- | --- | --- | --- |
-| `card_full_light` | full | 97% | 100% of samples, mean 8.49 px | REFRACTION |
-| `card_full_dark` | full | 98% | 100% of samples, mean 8.49 px | REFRACTION |
-| `card_reduced_light` | reduced | 97% | 100% of samples, mean 8.49 px | REFRACTION |
-| `card_static_light` | staticTexture | 97% | 100% of samples, mean 8.49 px | REFRACTION |
-| `card_flat_reference*` | — | control (no glass) | — | CONTROL |
-
-The app frames (`en_light_full`, `ar_dark_full`, …) are reported as
-`INCONCLUSIVE(app-frames)`: the reference design deliberately tints the body at
-~92%, so the wallpaper behind the pill/bar is nearly opaque and cannot be used
-as a displacement reference. That is a property of the approved design, not a
-failure; the card is what proves the optics.
-
-**Preview image.** `docs/images/liquid_glass_card_preview.png` is a shader-free
-companion (`flutter_app/tool/glass_card_preview.py`) that draws the same card
-with the same optics as the fragment program (convex edge lensing, interior
-magnification, fresnel rim, two slope-driven specular highlights, 92% tint). It
-is for reviewing the *shape* of the effect where CI artifacts or a device are
-not reachable — not a substitute for the measured card.
-
-Harness outputs per run (`/tmp/glass_shots`, uploaded as the
-`liquid-glass-screenshots` artifact):
-
-* `<case>.png` — the composed frame,
-* `<case>.ppm` + `<case>.json` — raw RGB plus image diagnostics,
-* `report.json` — tier, shader loaded, capture count, render path, surface
-  rects, brightness, and the raw colour spread.
-
-**Important:** automated `flutter test` on a plain VM cannot execute fragment
-programs, so a run without a device records `flat-material3(no-shader-runtime)`
-for the app frames. True device frames and real-device timing come from running
-the same harness on hardware (`flutter test -d <device> test/glass_render_test.dart`),
-which is also the outstanding Impeller check.
-
-## Test bootstrap
-
-`test/flutter_test_config.dart` disables `google_fonts` runtime fetching and
-registers the bundled Inter faces (`assets/google_fonts/`, OFL-1.1) so no test
-needs the network.
-
-## Known limits (honest list)
-
-1. **Impeller / `FlutterFragCoord`** — the shader was validated against Skia's
-   convention (logical pixels). `glass_probe.frag` + `GlassCoordinateProbe`
-   measure the convention on Android/iOS (where Impeller differs), classify it
-   with a pure, unit-tested function and rescale; anything inconclusive — and
-   the test VM, web and desktop — stays on logical pixels. **Still needs a
-   real-device check on Android/iOS Impeller.**
-2. **60 fps on mid-range hardware is not measured.** The tier ladder and the
-   monitor are the safeguard, not a proven result. Measure with a release build
-   on the target device.
-3. **Backdrop resolution** — the backdrop is a `RepaintBoundary.toImage` at
-   0.6x/0.35x, which stair-steps the *content* seen through the lens. Mitigated
-   by a triangular 3-tap kernel (`uSmooth`, sized to one captured texel) plus a
-   slight rim contrast, and by baking the static wallpaper layer sharper; a
-   higher per-frame capture ratio would remove the rest but costs bandwidth.
-4. **Text contrast** — the body tint is ~92% opaque and the rim band gets a
-   contrast lift (`uEdgeContrast`) so labels sit on a nearly solid surface while
-   the edge still refracts. Covered by token tests; still worth a manual
-   contrast pass on device.
+Real refraction has to be seen on a device (or an Apple/Android GPU host):
+`flutter run --enable-flutter-gpu` with a physical phone that has a Vulkan
+driver.

@@ -18,9 +18,9 @@ import '../../features/social/stories_screen.dart';
 import '../config/app_config.dart';
 import '../db/app_database.dart';
 import '../glass/glass_backdrop.dart';
-import '../glass/glass_coordinates.dart';
 import '../glass/glass_settings.dart';
 import '../glass/glass_widgets.dart';
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import '../network/relay_repository.dart';
 import '../network/webrtc_p2p_service.dart';
 import '../security/security_service.dart';
@@ -332,21 +332,6 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   int _tabIndex = 0;
 
   @override
-  void initState() {
-    super.initState();
-    // Measures this engine's FlutterFragCoord convention once (Skia reports
-    // logical px, Impeller may report raster px) so the glass shader cannot
-    // mis-scale its shape. Falls back to logical px when inconclusive.
-    GlassCoordinateProbe.warmUpAfterFirstFrame(
-      onMeasured: () {
-        // Only fires when the probe actually ran (Android/iOS Impeller); the
-        // logical-pixel default needs no rebuild.
-        if (mounted) ref.read(glassSettingsProvider).refreshEnvironment();
-      },
-    );
-  }
-
-  @override
   Widget build(BuildContext context) {
     final db = ref.watch(appDatabaseProvider);
     final glass = ref.watch(glassSettingsProvider);
@@ -357,14 +342,13 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         final accounts = accSnap.data ?? [];
         final me = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
 
-        // The whole shell sits inside the liquid-glass backdrop scope: the
-        // scaffold (app bar + tab content) is captured as composite/wallpaper
-        // layer and only the floating navigation pill is drawn above it as a
-        // glass overlay, so the pill refracts the page behind it.
+        // The whole shell sits inside one glass host: the scaffold (app bar +
+        // tab content) paints first and the dock paints above it in the same
+        // Stack, so `liquid_glass_renderer` samples exactly what is behind it.
+        // One LiquidGlassLayer wraps the bottom chrome, so the whole dock costs
+        // a single backdrop sample.
         return GlassScaffoldHost(
           controller: glass,
-          // The bottom safe-area inset is handled by the overlay itself so the
-          // glass pill floats above the system gesture bar.
           content: MediaQuery.removePadding(
             context: context,
             removeBottom: true,
@@ -386,168 +370,50 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
             child: SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-                child: DecoratedBox(
-                  // Drop shadow lives on the host, not inside the glass shader,
-                  // so the refraction stays clean.
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(34),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.18),
-                        blurRadius: 18,
-                        offset: const Offset(0, 6),
+                padding: const EdgeInsets.only(bottom: 14),
+                child: GlassDockLayer(
+                  brightness: Theme.of(context).brightness,
+                  child: LiquidGlassBlendGroup(
+                    blend: 8,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      // Drop shadow lives under the glass, not inside it, so the
+                      // refraction stays clean.
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(28),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.18),
+                              blurRadius: 18,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: GlassNavPill(
+                          grouped: glass.glassActive,
+                          items: const [
+                            (icon: Icons.chat_bubble_outline_rounded, label: 'Chats'),
+                            (icon: Icons.play_circle_outline_rounded, label: 'Instants'),
+                            (icon: Icons.call_outlined, label: 'Calls'),
+                            (icon: Icons.person_outline_rounded, label: 'Profile'),
+                          ],
+                          selectedIndex: _tabIndex,
+                          onSelected: (i) => setState(() => _tabIndex = i),
+                        ),
                       ),
-                    ],
-                  ),
-                  child: GlassNavPill(
-                    height: 66,
-                    borderRadius: 34,
-                    child: Row(
-                      children: [
-                      _capsuleItem(
-                        context,
-                        index: 0,
-                        icon: Icons.chat_bubble_outline_rounded,
-                        selectedIcon: Icons.chat_bubble_rounded,
-                        label: 'Chats',
-                        badge: me == null
-                            ? null
-                            : StreamBuilder<List<Conversation>>(
-                                stream: db.chatsDao.watchConversations(me.uid),
-                                builder: (context, snap) {
-                                  final total = (snap.data ?? [])
-                                      .fold<int>(0, (sum, c) => sum + c.unreadCount);
-                                  if (total <= 0) return const SizedBox.shrink();
-                                  return _badge(context, total > 99 ? '99+' : '$total');
-                                },
-                              ),
-                      ),
-                      _capsuleItem(
-                        context,
-                        index: 1,
-                        icon: Icons.play_circle_outline_rounded,
-                        selectedIcon: Icons.play_circle_rounded,
-                        label: 'Instants',
-                      ),
-                      _capsuleItem(
-                        context,
-                        index: 2,
-                        icon: Icons.call_outlined,
-                        selectedIcon: Icons.call_rounded,
-                        label: 'Calls',
-                      ),
-                      _capsuleItem(
-                        context,
-                        index: 3,
-                        icon: Icons.person_outline_rounded,
-                        selectedIcon: Icons.person_rounded,
-                        label: 'Profile',
-                        avatarEmoji: me?.avatar,
-                      ),
-                      ],
                     ),
                   ),
                 ),
               ),
             ),
           ),
+          ),
         );
       },
     );
   }
 
-  Widget _badge(BuildContext context, String text) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: const BoxDecoration(
-        color: AppTheme.badgeCoral,
-        borderRadius: BorderRadius.all(Radius.circular(10)),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800),
-      ),
-    );
-  }
-
-  Widget _capsuleItem(
-    BuildContext context, {
-    required int index,
-    required IconData icon,
-    required IconData selectedIcon,
-    required String label,
-    Widget? badge,
-    String? avatarEmoji,
-  }) {
-    final theme = Theme.of(context);
-    final selected = _tabIndex == index;
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(30),
-        onTap: () => setState(() => _tabIndex = index),
-        // Centers the icon+label block inside the fixed-height glass pill
-        // (Expanded stretches, a bare Column would stick to the top).
-        child: Center(
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            margin: const EdgeInsets.all(6),
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-            decoration: BoxDecoration(
-              color: selected
-                  ? theme.colorScheme.primary.withValues(alpha: 0.16)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(26),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    if (avatarEmoji != null && index == 3)
-                      CircleAvatar(
-                        radius: 12,
-                        backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                        child: Text(avatarEmoji, style: const TextStyle(fontSize: 13)),
-                      )
-                    else
-                      Icon(
-                        selected ? selectedIcon : icon,
-                        size: 23,
-                        color: selected
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.onSurfaceVariant,
-                      ),
-                    if (badge != null)
-                      PositionedDirectional(
-                        top: -5,
-                        end: -12,
-                        child: badge,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  label,
-                  maxLines: 1,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontSize: 10.5,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: selected
-                        ? theme.colorScheme.primary
-                        : theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// Communities & Updates hub page (pushed from the Chats app bar):

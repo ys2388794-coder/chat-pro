@@ -8,6 +8,7 @@ import '../../core/network/relay_repository.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
@@ -18,6 +19,7 @@ import '../ai/gemini_chat_screen.dart';
 import '../social/notes_widget.dart';
 import '../social/stories_screen.dart';
 import 'chat_screen.dart';
+import 'editorial_chat_list.dart';
 import 'find_friends_screen.dart';
 
 class ChatListScreen extends ConsumerStatefulWidget {
@@ -397,7 +399,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
 
+        final editorial = EditorialTokens.of(context);
         return Scaffold(
+          // The paper is the page the glass samples: the dock's refraction has
+          // a surface to bend instead of a flat white sheet.
+          backgroundColor: editorial.paper,
           appBar: AppBar(
             titleSpacing: 16,
             title: InkWell(
@@ -762,145 +768,32 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           );
                         }
 
-                        return ListView.separated(
-                          // Bottom padding clears the floating glass nav pill and the
-                          // floating action button.
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 150),
-                          itemCount: chats.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
-                          itemBuilder: (context, idx) {
-                            final conv = chats[idx];
-                            final contact = contactMap[conv.id];
-                            final displayTitle = contact?.privateNickname ?? conv.title;
-                            final streak = contact?.streakCount ?? 0;
-
-                            return _EntranceTile(
-                              key: ValueKey('chat-${conv.id}'),
-                              child: GestureDetector(
-                              onLongPress: () => _showChatActions(me, conv),
-                              child: FlatSurfaceCard(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                              onTap: () => _openConversation(me, conv),
-                              child: Row(
-                                children: [
-                                  Hero(
-                                    tag: 'conv-avatar-${conv.id}',
-                                    child: Stack(
-                                    children: [
-                                      CircleAvatar(
-                                        radius: 24,
-                                        backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                                        child: Text(conv.avatar, style: const TextStyle(fontSize: 22)),
-                                      ),
-                                      if (conv.kind == 'direct')
-                                        Positioned(
-                                          right: 0,
-                                          bottom: 0,
-                                          child: _PresenceDot(peerUid: conv.id),
-                                        ),
-                                    ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                displayTitle,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: theme.textTheme.titleSmall?.copyWith(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
-                                            if (streak > 0) ...[
-                                              const SizedBox(width: 6),
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: AppTheme.streakOrange.withValues(alpha: 0.15),
-                                                  borderRadius: BorderRadius.circular(8),
-                                                ),
-                                                child: Text(
-                                                  '🔥 $streak',
-                                                  style: const TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: AppTheme.streakOrange,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                            if (conv.isPinned) ...[
-                                              const SizedBox(width: 4),
-                                              Icon(Icons.push_pin_rounded, size: 14, color: theme.colorScheme.primary),
-                                            ],
-                                            if (_isMutedNow(conv.id)) ...[
-                                              const SizedBox(width: 4),
-                                              Icon(Icons.notifications_off_rounded,
-                                                  size: 14, color: theme.colorScheme.onSurfaceVariant),
-                                            ],
-                                            if (conv.isLocked) ...[
-                                              const SizedBox(width: 4),
-                                              Icon(Icons.lock_rounded, size: 14, color: theme.colorScheme.tertiary),
-                                            ],
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          conv.lastMessagePreview.isEmpty
-                                              ? 'End-to-end encrypted chat'
-                                              : conv.lastMessagePreview,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodySmall?.copyWith(
-                                            color: theme.colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      if (conv.lastMessageAt != null)
-                                        Text(
-                                          DateFormat.Hm().format(conv.lastMessageAt!),
-                                          style: theme.textTheme.labelSmall?.copyWith(
-                                            color: theme.colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      const SizedBox(height: 6),
-                                      if (conv.unreadCount > 0)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                          decoration: const BoxDecoration(
-                                            color: AppTheme.badgeCoral,
-                                            borderRadius: BorderRadius.all(Radius.circular(10)),
-                                          ),
-                                          child: Text(
-                                            '${conv.unreadCount}',
-                                            style: TextStyle(
-                                              color: theme.colorScheme.onPrimary,
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              ),
-                              ),
-                            );
-                          },
+                        final isArabic = Localizations.localeOf(context).languageCode == 'ar';
+                        final rows = [
+                          for (final conv in chats)
+                            EditorialChatRow(
+                              id: conv.id,
+                              name: contactMap[conv.id]?.privateNickname ?? conv.title,
+                              preview: conv.lastMessagePreview.isEmpty
+                                  ? (isArabic ? 'محادثة مشفرة من الطرف إلى الطرف' : 'End-to-end encrypted chat')
+                                  : conv.lastMessagePreview,
+                              timestamp: conv.lastMessageAt,
+                              unreadCount: conv.unreadCount,
+                            ),
+                        ];
+                        final unread = chats.where((c) => c.unreadCount > 0).length;
+                        return EditorialChatList(
+                          rows: rows,
+                          title: isArabic ? 'المحادثات' : 'Chats',
+                          dateline: DateFormat('EEEE · d MMMM')
+                              .format(DateTime.now())
+                              .toUpperCase(),
+                          countLine: isArabic
+                              ? '${chats.length} محادثة · $unread غير مقروءة'
+                              : '${chats.length} ${chats.length == 1 ? 'conversation' : 'conversations'} · $unread unread',
+                          onTap: (i) => _openConversation(me, chats[i]),
+                          onLongPress: (i) => _showChatActions(me, chats[i]),
+                          scrollController: null,
                         );
                       },
                     );
@@ -909,91 +802,6 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               ),
             ],
           ),
-        );
-      },
-    );
-  }
-}
-
-/// Small green presence dot; loads peer presence once (Supabase last_seen).
-class _PresenceDot extends ConsumerStatefulWidget {
-  const _PresenceDot({required this.peerUid});
-  final String peerUid;
-
-  @override
-  ConsumerState<_PresenceDot> createState() => _PresenceDotState();
-}
-
-class _PresenceDotState extends ConsumerState<_PresenceDot> {
-  bool _online = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final online = await ref.read(relayRepositoryProvider).isPeerOnline(widget.peerUid);
-      if (mounted) setState(() => _online = online);
-    } catch (_) {}
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_online) return const SizedBox.shrink();
-    return Container(
-      width: 13,
-      height: 13,
-      decoration: BoxDecoration(
-        color: AppTheme.accentGreen,
-        shape: BoxShape.circle,
-        border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
-      ),
-    );
-  }
-}
-
-/// One-time staggered entrance for chat tiles (spring slide + fade).
-class _EntranceTile extends StatefulWidget {
-  const _EntranceTile({super.key, required this.child});
-  final Widget child;
-
-  @override
-  State<_EntranceTile> createState() => _EntranceTileState();
-}
-
-class _EntranceTileState extends State<_EntranceTile>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 420),
-    )..forward();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final curve = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack);
-    return AnimatedBuilder(
-      animation: curve,
-      child: widget.child,
-      builder: (context, child) {
-        final v = curve.value.clamp(0.0, 1.0);
-        return Opacity(
-          opacity: v,
-          child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: child),
         );
       },
     );
