@@ -123,13 +123,32 @@ jobs:
             fi
           done
 
+      - name: Collect integration test log tails (artifact)
+        if: failure()
+        run: |
+          OUT="$RUNNER_TEMP/itest-logs"
+          mkdir -p "$OUT"
+          # The failure lives at the END of each log (the start is Gradle
+          # build noise). Keep the last 200000 bytes of each as NON-hidden
+          # copies: upload-artifact@v4 excludes dotfiles by default
+          # (include-hidden-files defaults to false), which silently
+          # dropped .run1.log/.run2.log from earlier artifacts.
+          for pair in "itest.tail.log:$GITHUB_WORKSPACE/itest.log" "run1.tail.log:$GITHUB_WORKSPACE/.run1.log" "run2.tail.log:$GITHUB_WORKSPACE/.run2.log"; do
+            name="${pair%%:*}"
+            src="${pair#*:}"
+            if [ -f "$src" ]; then
+              tail -c 200000 "$src" > "$OUT/$name"
+              echo "tail $src ($(wc -c < "$src") bytes) -> $name ($(wc -c < "$OUT/$name") bytes)"
+            else
+              echo "missing: $src"
+            fi
+          done
+          ls -la "$OUT"
+
       - name: Upload integration test logs (artifact)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: itest-logs
-          path: |
-            itest.log
-            .run1.log
-            .run2.log
+          path: ${{ runner.temp }}/itest-logs/
           if-no-files-found: warn
