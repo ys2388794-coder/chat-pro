@@ -53,7 +53,7 @@ jobs:
           fi
           python3 tool/configure_android_release.py
 
-            # Flutter GPU is opt-in on Android through the manifest. Without this key
+      # Flutter GPU is opt-in on Android through the manifest. Without this key
       # liquid_glass_renderer falls back to FakeGlass, which reads as plain blur
       # on every device. The CLI flag does not work on Android; only the
       # meta-data does, and a missing or misspelled key silently defaults false.
@@ -72,20 +72,21 @@ jobs:
           from pathlib import Path
           manifest = Path('android/app/src/main/AndroidManifest.xml')
           xml = manifest.read_text()
+          keys = [
+              '        <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="true" />',
+              '        <meta-data android:name="io.flutter.embedding.android.EnableFlutterGPU" android:value="true" />',
+          ]
           if 'EnableFlutterGPU' in xml:
               print('Flutter GPU already enabled in the generated manifest')
           else:
-              block = (
-                  '        <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="true" />\n'
-                  '        <meta-data android:name="io.flutter.embedding.android.EnableFlutterGPU" android:value="true" />\n'
-              )
               if '</application>' not in xml:
                   raise SystemExit('generated manifest has no </application>')
+              block = chr(10).join(keys) + chr(10)
               manifest.write_text(xml.replace('</application>', block + '    </application>', 1))
               print('Inserted EnableImpeller + EnableFlutterGPU')
           PY
           grep -nE 'EnableImpeller|EnableFlutterGPU' android/app/src/main/AndroidManifest.xml
-- name: Install dependencies
+      - name: Install dependencies
         working-directory: ./flutter_app
         run: flutter pub get
 
