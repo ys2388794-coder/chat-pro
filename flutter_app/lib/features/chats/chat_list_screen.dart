@@ -8,15 +8,14 @@ import '../../core/network/relay_repository.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/glass/starter_prompts.dart';
 import '../../core/theme/editorial_tokens.dart';
-import '../../core/widgets/home_widget_service.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
 import '../../core/router/app_router.dart';
 import '../settings/settings_screen.dart';
 import '../social/friend_service.dart';
 import '../ai/gemini_chat_screen.dart';
-import '../social/notes_widget.dart';
 import '../social/stories_screen.dart';
 import 'chat_screen.dart';
 import 'editorial_chat_list.dart';
@@ -200,6 +199,22 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     } catch (_) {
       if (mounted) setState(() => _loadingRemote = false);
     }
+  }
+
+  /// Starter prompt: open a real thread whose composer already holds the
+  /// fuller sentence, focused and unsent. The user edits and sends.
+  void _fillComposer(String text) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => ChatScreen(draft: text)),
+    );
+  }
+
+  /// The one real action of the first-run page: the same destination as the
+  /// floating button, kept in one place.
+  void _startChat(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
+    );
   }
 
   Future<void> _openConversation(LocalAccount me, Conversation conv) async {
@@ -718,53 +733,63 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           };
                         }).toList();
                         if (chats.isEmpty) {
-                          final isAr = Localizations.localeOf(context).languageCode == 'ar';
-                          final (emptyIcon, emptyText) = _showLockedVault
-                              ? (Icons.lock_rounded, isAr ? 'لا توجد محادثات مقفلة في الخزنة.' : 'No locked chats in your vault.')
-                              : _showArchived
-                                  ? (Icons.archive_outlined, isAr ? 'لا توجد محادثات مؤرشفة بعد. اضغط مطولاً على أي محادثة لأرشفتها.' : 'No archived chats yet. Long-press any chat to archive it.')
-                                  : switch (_filter) {
-                                      'unread' => (Icons.mark_chat_read_rounded, isAr ? 'أنت على اطلاع بكل شيء — لا رسائل غير مقروءة.' : 'You are all caught up — no unread chats.'),
-                                      'favorites' => (Icons.star_outline_rounded, isAr ? 'لا مفضلة بعد. حدّد الأصدقاء المقربين بنجمة لتراهم هنا.' : 'No favorites yet. Star close friends to pin them here.'),
-                                      'groups' => (Icons.groups_outlined, isAr ? 'لا توجد مجموعات بعد.' : 'No groups yet.'),
-                                      _ => (Icons.forum_outlined, isAr ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة مشفرة.' : 'Search a @username above to start an E2EE conversation.'),
-                                    };
-                          return Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(32),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(emptyIcon, size: 54, color: theme.colorScheme.outline),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    emptyText,
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
+                          final isAr =
+                              Localizations.localeOf(context).languageCode == 'ar';
+                          // The first-run state is a quiet editorial page with
+                          // one real action. Filtered/archived/vault states
+                          // keep their explanatory copy.
+                          final firstRun = !_showLockedVault &&
+                              !_showArchived &&
+                              _filter == 'all' &&
+                              allChats.isEmpty;
+                          return EditorialChatList(
+                            rows: const [],
+                            title: isAr ? 'المحادثات' : 'Chats',
+                            dateline: DateFormat('EEEE · d MMMM')
+                                .format(DateTime.now())
+                                .toUpperCase(),
+                            countLine: '',
+                            onTap: (_) {},
+                            onLongPress: (_) {},
+                            empty: firstRun
+                                ? _FirstRunEmpty(
+                                    onStart: () => _startChat(context),
+                                    onPrompt: _fillComposer,
+                                  )
+                                : _EmptyNote(
+                                    icon: _showLockedVault
+                                        ? Icons.lock_rounded
+                                        : _showArchived
+                                            ? Icons.archive_outlined
+                                            : switch (_filter) {
+                                                'unread' => Icons.mark_chat_read_rounded,
+                                                'favorites' => Icons.star_outline_rounded,
+                                                'groups' => Icons.groups_outlined,
+                                                _ => Icons.forum_outlined,
+                                              },
+                                    message: _showLockedVault
+                                        ? (isAr
+                                            ? 'لا توجد محادثات مقفلة في الخزنة.'
+                                            : 'No locked chats in your vault.')
+                                        : _showArchived
+                                            ? (isAr
+                                                ? 'لا توجد محادثات مؤرشفة بعد. اضغط مطولاً على أي محادثة لأرشفتها.'
+                                                : 'No archived chats yet. Long-press any chat to archive it.')
+                                            : switch (_filter) {
+                                                'unread' => isAr
+                                                    ? 'أنت على اطلاع بكل شيء — لا رسائل غير مقروءة.'
+                                                    : 'You are all caught up — no unread chats.',
+                                                'favorites' => isAr
+                                                    ? 'لا مفضلة بعد. حدّد الأصدقاء المقربين بنجمة لتراهم هنا.'
+                                                    : 'No favorites yet. Star close friends to pin them here.',
+                                                'groups' => isAr
+                                                    ? 'لا توجد مجموعات بعد.'
+                                                    : 'No groups yet.',
+                                                _ => isAr
+                                                    ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة مشفرة.'
+                                                    : 'Search a @username above to start an E2EE conversation.',
+                                              },
                                   ),
-                                  if (!_showLockedVault && !_showArchived && _filter == 'all') ...[
-                                    const SizedBox(height: 14),
-                                    FilledButton.icon(
-                                      onPressed: () => Navigator.of(context).push(
-                                        MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
-                                      ),
-                                      icon: const Icon(Icons.person_search_rounded),
-                                      label: Text(isAr ? 'العثور على الأصدقاء' : 'Find Friends'),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    OutlinedButton.icon(
-                                      onPressed: () => Navigator.of(context).push(
-                                        MaterialPageRoute<void>(builder: (_) => const MigrationAndImportScreen()),
-                                      ),
-                                      icon: const Icon(Icons.upload_file_rounded),
-                                      label: Text(isAr ? 'استيراد سجل واتساب (.txt)' : 'Import WhatsApp .txt History'),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
                           );
                         }
 
@@ -794,6 +819,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           onTap: (i) => _openConversation(me, chats[i]),
                           onLongPress: (i) => _showChatActions(me, chats[i]),
                           scrollController: null,
+                          onNewChat: () => _startChat(context),
                         );
                       },
                     );
@@ -804,6 +830,123 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+/// First run: quiet editorial type, one line, then starter prompts, then the
+/// same New chat action the list header carries.
+///
+/// Ported from the harness design rather than copied: the harness hard-coded
+/// "FRIDAY, 4 DECEMBER" and its prompt rows only filled a dummy composer. Here
+/// the date comes from the clock, and a prompt opens a real thread with the
+/// sentence already in the composer, focused and unsent.
+class _FirstRunEmpty extends StatelessWidget {
+  const _FirstRunEmpty({required this.onStart, required this.onPrompt});
+
+  final VoidCallback onStart;
+
+  /// Called with the fuller sentence a prompt row fills the composer with.
+  final void Function(String fill) onPrompt;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EditorialTokens.of(context);
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final soft = t.ink.withValues(alpha: EditorialTokens.previewOpacity);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            EditorialTokens.rowPaddingH,
+            20,
+            EditorialTokens.rowPaddingH,
+            18,
+          ),
+          child: Text(
+            ar ? 'ابدأ بشخص واحد.' : 'Start with one person.',
+            style: TextStyle(fontSize: 16, color: soft),
+          ),
+        ),
+        for (final prompt in starterPrompts)
+          StarterPromptRow(
+            label: prompt.label(ar),
+            tokens: t,
+            onTap: () => onPrompt(prompt.fill(ar)),
+          ),
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            EditorialTokens.rowPaddingH - 4,
+            22,
+            EditorialTokens.rowPaddingH,
+            18,
+          ),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: NewChatAction(
+              onTap: onStart,
+              accent: t.accent,
+              underlined: true,
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            EditorialTokens.rowPaddingH,
+            0,
+            EditorialTokens.rowPaddingH,
+            0,
+          ),
+          child: Text(
+            ar ? 'مشفّرة من الطرف إلى الطرف' : 'END-TO-END ENCRYPTED',
+            style: TextStyle(
+              fontSize: 11,
+              letterSpacing: 1.6,
+              fontWeight: FontWeight.w700,
+              color: soft,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// A filtered, archived or locked list with nothing in it: the reason, no CTA.
+class _EmptyNote extends StatelessWidget {
+  const _EmptyNote({required this.icon, required this.message});
+
+  final IconData icon;
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EditorialTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        EditorialTokens.rowPaddingH,
+        28,
+        EditorialTokens.rowPaddingH,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 28, color: t.ink.withValues(alpha: 0.35)),
+          const SizedBox(height: 12),
+          Text(
+            message,
+            style: TextStyle(
+              fontSize: 15.5,
+              height: 1.4,
+              color: t.ink.withValues(alpha: EditorialTokens.previewOpacity),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

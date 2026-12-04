@@ -1,6 +1,7 @@
 import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/glass_tokens.dart';
 import 'package:chat_pro/core/glass/liquid_glass_surface.dart';
+import 'package:chat_pro/core/theme/editorial_tokens.dart';
 import 'package:chat_pro/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -158,6 +159,31 @@ void main() {
     test('the surface defaults to the superellipse radius from the reel', () {
       const surface = LiquidGlassSurface(child: SizedBox.shrink());
       expect(surface.borderRadius, 28);
+    });
+  });
+
+  group('editorial tokens', () {
+    test('AppTheme registers both extensions', () {
+      for (final theme in [AppTheme.light(), AppTheme.dark()]) {
+        expect(theme.extension<GlassTokens>(), isNotNull);
+        expect(theme.extension<EditorialTokens>(), isNotNull);
+      }
+    });
+
+    test('the layout numbers are the ones the design specifies', () {
+      expect(EditorialTokens.titleSize, 56);
+      expect(EditorialTokens.titleTracking, -1.5);
+      expect(EditorialTokens.nameSize, 21);
+      expect(EditorialTokens.previewSize, 15.5);
+      expect(EditorialTokens.rowPaddingH, 28);
+      expect(EditorialTokens.rowPaddingV, 18);
+      expect(EditorialTokens.listBottomPadding, 200);
+    });
+
+    test('light and dark carry their own paper and ink', () {
+      expect(EditorialTokens.light.paper, const Color(0xFFFAF8F4));
+      expect(EditorialTokens.dark.paper, const Color(0xFF121212));
+      expect(EditorialTokens.light.ink, isNot(EditorialTokens.dark.ink));
     });
   });
 }

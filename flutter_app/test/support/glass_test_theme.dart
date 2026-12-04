@@ -1,5 +1,6 @@
 import 'package:chat_pro/core/glass/glass_tokens.dart';
 import 'package:chat_pro/core/theme/app_theme.dart';
+import 'package:chat_pro/core/theme/editorial_tokens.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Deterministic theme for tests and the render harness.
@@ -36,6 +37,9 @@ ThemeData glassTestTheme([Brightness brightness = Brightness.light]) {
     scaffoldBackgroundColor: scheme.surface,
     extensions: <ThemeExtension<dynamic>>[
       brightness == Brightness.dark ? GlassTokens.dark : GlassTokens.light,
+      brightness == Brightness.dark
+          ? EditorialTokens.dark
+          : EditorialTokens.light,
     ],
   );
 }

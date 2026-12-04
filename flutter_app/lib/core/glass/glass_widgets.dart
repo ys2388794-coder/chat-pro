@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
@@ -5,6 +8,7 @@ import 'glass_backdrop.dart';
 import 'glass_tier.dart';
 import 'glass_tokens.dart';
 import 'liquid_glass_surface.dart';
+import 'motion_spec.dart';
 import 'package_glass_surface.dart';
 
 bool _isArabic(BuildContext c) => Localizations.localeOf(c).languageCode == 'ar';
@@ -44,7 +48,11 @@ class GlassDock extends StatefulWidget {
     required this.items,
     required this.selectedIndex,
     required this.onSelected,
+    this.focusNode,
   });
+
+  /// Optional host-owned focus node, so a prompt row can focus the composer.
+  final FocusNode? focusNode;
 
   final TextEditingController textController;
   final String hint;
@@ -58,23 +66,65 @@ class GlassDock extends StatefulWidget {
 }
 
 class _GlassDockState extends State<GlassDock> {
-  final FocusNode _focus = FocusNode();
+  late FocusNode _focus;
+  late bool _ownsFocus;
   bool _focused = false;
+  bool _anticipating = false;
+  bool _sent = false;
+  Timer? _anticipation;
+  Timer? _sentTimer;
 
   @override
   void initState() {
     super.initState();
+    _ownsFocus = widget.focusNode == null;
+    _focus = widget.focusNode ?? FocusNode();
     _focus.addListener(_onFocus);
   }
 
   void _onFocus() {
-    if (_focus.hasFocus != _focused) setState(() => _focused = _focus.hasFocus);
+    final focused = _focus.hasFocus;
+    _anticipation?.cancel();
+    if (focused) {
+      // Anticipation: the bar lifts before it drops into the pill.
+      setState(() => _anticipating = true);
+      _anticipation = Timer(MotionSpec.anticipation, () {
+        if (!mounted || !_focus.hasFocus) return;
+        setState(() {
+          _anticipating = false;
+          _focused = true;
+        });
+      });
+    } else {
+      setState(() {
+        _anticipating = false;
+        _focused = false;
+      });
+    }
   }
+
+  /// Peak-end: the confirmation after send is the one deliberate peak. The
+  /// send button itself stays animation-free (frequency of use).
+  void _handleSend() {
+    widget.onSend();
+    setState(() => _sent = true);
+    _sentTimer?.cancel();
+    _sentTimer = Timer(MotionSpec.peakIn + MotionSpec.peakHold, () {
+      if (mounted) setState(() => _sent = false);
+    });
+  }
+
+  /// 12 px at rest, 14 px on the wind-up, 2 px once the field holds focus.
+  double get _gap => _anticipating
+      ? 12 + MotionSpec.anticipationLift
+      : (_focused ? 2 : 12);
 
   @override
   void dispose() {
+    _anticipation?.cancel();
+    _sentTimer?.cancel();
     _focus.removeListener(_onFocus);
-    _focus.dispose();
+    if (_ownsFocus) _focus.dispose();
     super.dispose();
   }
 
@@ -89,7 +139,7 @@ class _GlassDockState extends State<GlassDock> {
     final bar = GlassInputBar(
       textController: widget.textController,
       hint: widget.hint,
-      onSend: widget.onSend,
+      onSend: _handleSend,
       focusNode: _focus,
       grouped: !flat,
     );
@@ -100,7 +150,7 @@ class _GlassDockState extends State<GlassDock> {
       grouped: !flat,
     );
 
-    return Column(
+    final dock = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (controller != null) GlassFallbackChip(controller: controller),
@@ -117,16 +167,30 @@ class _GlassDockState extends State<GlassDock> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: bar),
+                  // Rubber banding and slow in slow out from MotionSpec, plus a
+                  // one-beat stagger so the pill answers after the bar.
                   AnimatedContainer(
-                    duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    height: _focused ? 2 : 12,
+                    duration: _anticipating
+                        ? MotionSpec.anticipation
+                        : MotionSpec.staggered(1, MotionSpec.melt),
+                    curve: MotionSpec.meltCurve,
+                    height: _gap,
                   ),
                   Padding(padding: const EdgeInsets.symmetric(horizontal: 24), child: pill),
                 ],
               ),
             ),
           ),
+      ],
+    );
+
+    // The confirmation sits on the bar's top edge, not over a list row.
+    return Stack(
+      clipBehavior: Clip.none,
+      alignment: Alignment.topCenter,
+      children: [
+        dock,
+        Positioned(top: -15, child: SendConfirmation(visible: _sent)),
       ],
     );
   }
@@ -156,7 +220,7 @@ class GlassFallbackChip extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               child: Text(
-                ar ? 'FakeGlass — بدون انكسار' : 'FakeGlass — no refraction',
+                ar ? 'FakeGlass - بدون انكسار' : 'FakeGlass - no refraction',
                 style: const TextStyle(
                   color: Color(0xFFFFF3E8),
                   fontSize: 11,
@@ -167,6 +231,62 @@ class GlassFallbackChip extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// The peak: a short confirmation right after send.
+///
+/// It is the only generous beat in the app, and it is deliberately not on the
+/// button, which never animates.
+class SendConfirmation extends StatelessWidget {
+  const SendConfirmation({super.key, required this.visible});
+
+  final bool visible;
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = _isArabic(context);
+    final scheme = Theme.of(context).colorScheme;
+    final duration = visible ? MotionSpec.peakIn : MotionSpec.peakOut;
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration: duration,
+        curve: MotionSpec.peakCurve,
+        child: AnimatedSlide(
+          offset: Offset(0, visible ? 0 : 0.4),
+          duration: duration,
+          curve: MotionSpec.peakCurve,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_rounded, size: 16, color: scheme.primary),
+                    const SizedBox(width: 6),
+                    Text(
+                      ar ? 'تم الإرسال' : 'Sent',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface.withValues(alpha: 0.85),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -270,7 +390,11 @@ class GlassInputBar extends StatelessWidget {
 
 /// Floating bottom navigation pill. Items are laid out with directional
 /// semantics, so the order mirrors automatically in RTL.
-class GlassNavPill extends StatelessWidget {
+///
+/// The selection travels between items along a short arc instead of popping in
+/// place, and it grows out of the item that was tapped. A second tap retargets
+/// a travel that is still in flight, so nothing queues.
+class GlassNavPill extends StatefulWidget {
   const GlassNavPill({
     super.key,
     required this.items,
@@ -285,50 +409,139 @@ class GlassNavPill extends StatelessWidget {
   final bool grouped;
 
   @override
+  State<GlassNavPill> createState() => _GlassNavPillState();
+}
+
+class _GlassNavPillState extends State<GlassNavPill>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _travel =
+      AnimationController(vsync: this, duration: MotionSpec.select);
+  late double _from = widget.selectedIndex.toDouble();
+  late double _to = widget.selectedIndex.toDouble();
+
+  @override
+  void didUpdateWidget(GlassNavPill old) {
+    super.didUpdateWidget(old);
+    if (old.selectedIndex != widget.selectedIndex) {
+      // Start from wherever the highlight is right now.
+      _from = _position;
+      _to = widget.selectedIndex.toDouble();
+      _travel.forward(from: 0);
+    }
+  }
+
+  double get _position {
+    final eased = MotionSpec.selectCurve.transform(_travel.value.clamp(0.0, 1.0));
+    return _from + (_to - _from) * eased;
+  }
+
+  @override
+  void dispose() {
+    _travel.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return LiquidGlassSurface(
       borderRadius: 28,
-      grouped: grouped,
+      grouped: widget.grouped,
       height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Row(
-        children: [
-          for (var i = 0; i < items.length; i++)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: i == selectedIndex,
-                label: items[i].label,
-                // Concentric rule: 28 - 8 = 20 inside the pill.
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(GlassTokens.nestedRadius(28, 8)),
-                  child: InkResponse(
-                    onTap: () => onSelected(i),
-                    radius: GlassTokens.nestedRadius(28, 8),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.center,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final count = widget.items.length;
+          final itemWidth = constraints.maxWidth / count;
+          final rtl = Directionality.of(context) == TextDirection.rtl;
+          return AnimatedBuilder(
+            animation: _travel,
+            builder: (context, _) {
+              final t = _travel.value.clamp(0.0, 1.0);
+              final distance = (_to - _from).abs() * itemWidth;
+              // Arcs: the highlight bows along its travel instead of sliding on
+              // a straight line.
+              final lift = math.sin(math.pi * t) * distance * MotionSpec.arcBow;
+              final center = (_position + 0.5) * itemWidth;
+              final left =
+                  (rtl ? constraints.maxWidth - center : center) - itemWidth / 2;
+              return Stack(
+                children: [
+                  Positioned(
+                    key: const ValueKey('nav-highlight'),
+                    left: left + 6,
+                    top: 8 - lift,
+                    width: math.max(0, itemWidth - 12),
+                    height: 48,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.09),
+                        borderRadius:
+                            BorderRadius.circular(GlassTokens.nestedRadius(28, 14)),
+                      ),
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: Row(
                       children: [
-                        Icon(items[i].icon,
-                            color: i == selectedIndex
-                                ? scheme.primary
-                                : scheme.onSurface.withValues(alpha: 0.75)),
-                        const SizedBox(height: 2),
-                        Text(items[i].label,
-                            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                                fontWeight:
-                                    i == selectedIndex ? FontWeight.w700 : FontWeight.w500,
-                                color: i == selectedIndex
-                                    ? scheme.primary
-                                    : scheme.onSurface.withValues(alpha: 0.8))),
+                        for (var i = 0; i < count; i++)
+                          Expanded(
+                            child: Semantics(
+                              button: true,
+                              selected: i == widget.selectedIndex,
+                              label: widget.items[i].label,
+                              // The ripple needs a Material ancestor; the glass
+                              // shapes are not Material, so provide a
+                              // transparent one instead of inheriting the page.
+                              child: Material(
+                                type: MaterialType.transparency,
+                                // Concentric rule: 28 - 8 = 20 inside the pill.
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(
+                                      GlassTokens.nestedRadius(28, 8)),
+                                  child: InkResponse(
+                                    onTap: () => widget.onSelected(i),
+                                    radius: GlassTokens.nestedRadius(28, 8),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        Icon(widget.items[i].icon,
+                                            color: i == widget.selectedIndex
+                                                ? scheme.primary
+                                                : scheme.onSurface
+                                                    .withValues(alpha: 0.75)),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          widget.items[i].label,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall
+                                              ?.copyWith(
+                                                fontWeight: i == widget.selectedIndex
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500,
+                                                color: i == widget.selectedIndex
+                                                    ? scheme.primary
+                                                    : scheme.onSurface
+                                                        .withValues(alpha: 0.8),
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                   ),
-                ),
-              ),
-            ),
-        ],
+                ],
+              );
+            },
+          );
+        },
       ),
     );
   }

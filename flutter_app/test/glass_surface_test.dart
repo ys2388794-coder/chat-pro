@@ -126,8 +126,11 @@ void main() {
     expect(spacer, findsOneWidget);
     expect(tester.widget<AnimatedContainer>(spacer).constraints!.maxHeight, 12);
 
-    await tester.enterText(find.byType(TextField), 'hello');
+    // Focusing winds up to 14 px first (anticipation), then settles at 2 px.
+    await tester.tap(find.byType(TextField));
     await tester.pump();
+    expect(tester.widget<AnimatedContainer>(spacer).constraints!.maxHeight, 14);
+    await tester.pump(const Duration(milliseconds: 120));
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.widget<AnimatedContainer>(spacer).constraints!.maxHeight, 2);
 

@@ -22,6 +22,7 @@ class EditorialChatList extends StatelessWidget {
     this.empty,
     this.leading,
     this.scrollController,
+    this.onNewChat,
   });
 
   /// Already-filtered, already-ordered rows.
@@ -47,6 +48,9 @@ class EditorialChatList extends StatelessWidget {
 
   final ScrollController? scrollController;
 
+  /// Header action, right-aligned on the title baseline. Null hides it.
+  final VoidCallback? onNewChat;
+
   @override
   Widget build(BuildContext context) {
     final t = EditorialTokens.of(context);
@@ -58,7 +62,13 @@ class EditorialChatList extends StatelessWidget {
           if (leading != null)
             SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 4), child: leading)),
           SliverToBoxAdapter(
-            child: _Header(title: title, dateline: dateline, countLine: countLine, tokens: t),
+            child: _Header(
+              title: title,
+              dateline: dateline,
+              countLine: countLine,
+              tokens: t,
+              onNewChat: onNewChat,
+            ),
           ),
           if (rows.isEmpty)
             SliverFillRemaining(hasScrollBody: false, child: empty ?? const SizedBox.shrink())
@@ -110,12 +120,14 @@ class _Header extends StatelessWidget {
     required this.dateline,
     required this.countLine,
     required this.tokens,
+    this.onNewChat,
   });
 
   final String title;
   final String dateline;
   final String countLine;
   final EditorialTokens tokens;
+  final VoidCallback? onNewChat;
 
   @override
   Widget build(BuildContext context) {
@@ -139,15 +151,31 @@ class _Header extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 6),
-          Text(
-            title,
-            style: TextStyle(
-              color: tokens.ink,
-              fontSize: EditorialTokens.titleSize,
-              fontWeight: FontWeight.w300,
-              letterSpacing: EditorialTokens.titleTracking,
-              height: 1.0,
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: tokens.ink,
+                    fontSize: EditorialTokens.titleSize,
+                    fontWeight: FontWeight.w300,
+                    letterSpacing: EditorialTokens.titleTracking,
+                    height: 1.0,
+                  ),
+                ),
+              ),
+              // Findable in the header, not behind a floating button.
+              if (onNewChat != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: NewChatAction(
+                    onTap: onNewChat!,
+                    accent: tokens.accent,
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 10),
           Text(
@@ -279,6 +307,109 @@ class EditorialChatTile extends StatelessWidget {
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The New chat affordance, in the Editorial voice. The same widget is used in
+/// the list header and in the first-run page, so the two never read as
+/// different controls.
+class NewChatAction extends StatelessWidget {
+  const NewChatAction({
+    super.key,
+    required this.onTap,
+    required this.accent,
+    this.underlined = false,
+  });
+
+  final VoidCallback onTap;
+  final Color accent;
+  final bool underlined;
+
+  @override
+  Widget build(BuildContext context) {
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              ar ? 'محادثة جديدة' : 'NEW CHAT',
+              style: TextStyle(
+                fontSize: 12,
+                letterSpacing: 1.6,
+                fontWeight: FontWeight.w800,
+                color: accent,
+              ),
+            ),
+            if (underlined) ...[
+              const SizedBox(height: 4),
+              Container(
+                height: 1,
+                width: 96,
+                color: accent.withValues(alpha: 0.5),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One starter prompt: a full-width hairline-ruled row in the list's own type.
+///
+/// It fills the composer, it never sends: the user can edit before sending.
+class StarterPromptRow extends StatelessWidget {
+  const StarterPromptRow({
+    super.key,
+    required this.label,
+    required this.tokens,
+    required this.onTap,
+  });
+
+  final String label;
+  final EditorialTokens tokens;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsetsDirectional.fromSTEB(
+          EditorialTokens.rowPaddingH,
+          15,
+          EditorialTokens.rowPaddingH,
+          15,
+        ),
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: tokens.ruleInk, width: 0.5),
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 17,
+                  height: 1.3,
+                  color: tokens.ink,
+                  letterSpacing: -0.1,
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Icon(Icons.north_east_rounded, size: 15, color: tokens.inkFaint),
+          ],
         ),
       ),
     );

@@ -71,6 +71,29 @@ so this fallback is the expected result there, not a crash.
 before `runApp`, bounded by a timeout: on timeout or error the app starts anyway
 and falls back. This is the guard against the reported emulator hang/abort path.
 
+## Editorial surface
+
+The chat list and the thread are print-inspired, not Material cards: a
+small-caps dateline, an oversized light title, hairline rules and text-only
+rows (`lib/core/theme/editorial_tokens.dart`).
+
+* **New chat** lives in the list header, right-aligned on the title baseline, in
+  the same small-caps accent voice as the rest of the page — not behind a
+  floating button. `NewChatAction` is one widget, used in the header and in the
+  first-run page.
+* **First run** is never a blank screen. Under the one-line explanation sit four
+  hairline-ruled starter prompts from `lib/core/glass/starter_prompts.dart`
+  (English and Arabic side by side, one const list). A prompt opens a thread
+  with the fuller sentence already in the composer, cursor at the end, field
+  focused — it never sends — and the prompts disappear as soon as the composer
+  has any text.
+* **Delivery states** are quiet small-caps text: SENDING, SENT, DELIVERED,
+  READ. A failure is the one insistent state: NOT SENT in the accent with an
+  inline RETRY on the message itself (`lib/features/chats/editorial_thread.dart`).
+  A failed text send keeps its local row as `failed`, restores the draft and
+  retries through the same pipeline; **there are no SnackBars on the thread**,
+  notices sit in the layout above the composer.
+
 ## Quality tiers
 
 `GlassTier` no longer trades capture resolution (there is no capture):
@@ -98,7 +121,11 @@ the integration, not the optics:
   “reduce effects”/solid tier/no-host, RTL mirroring, and the chip appearing
   only when the probe reports `false`;
 * `test/glass_tier_test.dart` — tier ladder, monitor behaviour, the 92 % tint,
-  the theme extensions, and the concentric corner-radius rule.
+  the theme extensions, the Editorial layout numbers, and the concentric
+  corner-radius rule;
+* `test/glass_motion_test.dart` — the anticipation wind-up, the arc travel of
+  the selection, one confirmation per send, and the inline NOT SENT + RETRY
+  path (with no SnackBar anywhere).
 
 Real refraction has to be seen on a device (or an Apple/Android GPU host):
 `flutter run --enable-flutter-gpu` with a physical phone that has a Vulkan

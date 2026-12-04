@@ -31,6 +31,9 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
   /// Colour of the hairline rules, at the alpha the design asks for.
   final Color ruleInk;
 
+  /// Delivery states, timestamps and other secondary small print: 55% ink.
+  Color get inkFaint => ink.withValues(alpha: previewOpacity);
+
   // Spacing / type scale, shared by both brightnesses.
   static const double rowPaddingH = 28;
   static const double rowPaddingV = 18;

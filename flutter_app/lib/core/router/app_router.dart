@@ -371,39 +371,47 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
               top: false,
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 14),
-                child: GlassDockLayer(
-                  brightness: Theme.of(context).brightness,
-                  child: LiquidGlassBlendGroup(
-                    blend: 8,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      // Drop shadow lives under the glass, not inside it, so the
-                      // refraction stays clean.
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(28),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.18),
-                              blurRadius: 18,
-                              offset: const Offset(0, 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // A downgraded device says so instead of quietly painting
+                    // FakeGlass. The chip is flat, so it sits above the layer.
+                    GlassFallbackChip(controller: glass),
+                    GlassDockLayer(
+                      brightness: Theme.of(context).brightness,
+                      child: LiquidGlassBlendGroup(
+                        blend: 8,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          // The drop shadow lives under the glass, not inside
+                          // it, so the refraction stays clean.
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(28),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.18),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
-                        child: GlassNavPill(
-                          grouped: glass.glassActive,
-                          items: const [
-                            (icon: Icons.chat_bubble_outline_rounded, label: 'Chats'),
-                            (icon: Icons.play_circle_outline_rounded, label: 'Instants'),
-                            (icon: Icons.call_outlined, label: 'Calls'),
-                            (icon: Icons.person_outline_rounded, label: 'Profile'),
-                          ],
-                          selectedIndex: _tabIndex,
-                          onSelected: (i) => setState(() => _tabIndex = i),
+                            child: GlassNavPill(
+                              grouped: glass.glassActive,
+                              items: const [
+                                (icon: Icons.chat_bubble_outline_rounded, label: 'Chats'),
+                                (icon: Icons.play_circle_outline_rounded, label: 'Instants'),
+                                (icon: Icons.call_outlined, label: 'Calls'),
+                                (icon: Icons.person_outline_rounded, label: 'Profile'),
+                              ],
+                              selectedIndex: _tabIndex,
+                              onSelected: (i) => setState(() => _tabIndex = i),
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
             ),
