@@ -72,26 +72,29 @@ class ClerkAuthService {
   ClerkUser? _currentUser;
   ClerkUser? get currentUser => _currentUser;
 
+  /// Clerk Frontend API *origin* (`https://<name>.clerk.accounts.dev`).
   String get _base {
     final base = AppConfig.clerkFrontendApi;
     if (base.isEmpty) throw const BackendUnavailableException();
     return base;
   }
 
-  /// Clerk hosted sign-in page (fallback for Google OAuth via Clerk).
-  Uri get hostedSignInUri => Uri.parse('$_base/sign-in');
+  /// Clerk Frontend API base for all API calls. FAPI endpoints are
+  /// mounted under `/v1` (`/v1/client/sign_ins`, `/v1/client/sign_ups`,
+  /// ...); calling the bare origin 404s — that was the build-81
+  /// routing bug that broke every auth request.
+  String get _apiBase => '$_base/v1';
 
   /// The exact working Account Portal sign-in URL. The Frontend API host
   /// (`<name>.clerk.accounts.dev`) serves only the API and 404s in a
   /// browser; the Account Portal lives at `<name>.accounts.dev`. After
   /// sign-in the portal redirects back into the app via
   /// `chatpro://oauth-callback`.
-  Uri get accountPortalSignInUri {
-    final host = Uri.parse(_base).host.replaceFirst('.clerk.accounts.dev', '.accounts.dev');
-    return Uri.parse(
-      'https://$host/sign-in?redirect_url=chatpro://oauth-callback',
-    );
-  }
+  Uri get accountPortalSignInUri => Uri.parse(
+        AppConfig.accountPortalSignInUrlFromPublishableKey(
+          AppConfig.clerkPublishableKey,
+        ),
+      );
 
   String? _pendingGoogleSignInId;
 
@@ -404,7 +407,7 @@ class ClerkAuthService {
     http.Response response;
     try {
       response = await _http.get(
-        Uri.parse('$_base$path'),
+        Uri.parse('$_apiBase$path'),
         headers: {
           if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
         },
@@ -440,7 +443,7 @@ class ClerkAuthService {
     try {
       response = await _http
           .post(
-            Uri.parse('$_base$path'),
+            Uri.parse('$_apiBase$path'),
             headers: {
               'Content-Type': 'application/x-www-form-urlencoded',
               if (cookie != null && cookie.isNotEmpty) 'Cookie': cookie,
