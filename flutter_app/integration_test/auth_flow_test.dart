@@ -178,6 +178,20 @@ void main() {
       expect(sent['body'], 'integration hello $stamp');
       final row = await received;
       expect(row['body'], 'integration hello $stamp');
+
+      // ── Clean up every Supabase row this test created ──
+      try {
+        final client = supabase.client;
+        await client.from('messages').delete().eq('conversation_id', convId);
+        await client
+            .from('conversation_members')
+            .delete()
+            .eq('conversation_id', convId);
+        await client.from('conversations').delete().eq('id', convId);
+        await client.from('profiles').delete().inFilter('id', [alice.id, bob.id]);
+      } catch (_) {
+        // Cleanup is best-effort; rows carry E2E identities if left behind.
+      }
       });
     },
     timeout: const Timeout(Duration(minutes: 5)),
