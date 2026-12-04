@@ -347,12 +347,20 @@ class ClerkAuthService {
     // ignore: avoid_print
     print('CLERK-DIAG attempt_verification signUp=$signUpId '
         'boundClient=$boundClient');
+    // Refresh the client (and with it the sign-up's verification
+    // object) before attempting the code. prepare_verification ran
+    // in signUp(); without a refresh the first attempt_verification
+    // can hit a stale verification and return 422 form_code_incorrect
+    // even for the correct code, while an identical retry succeeds.
+    // A GET /client round-trip re-syncs the client token and the
+    // sign-up state so the code takes on the first attempt. When the
+    // token is absent this also re-bootstraps the client.
     if (!await _tokenPresent()) {
       // ignore: avoid_print
       print('CLERK-DIAG token absent before attempt_verification; '
           're-bootstrapping client');
-      await _ensureClient();
     }
+    await _ensureClient();
     final data = await _post('/client/sign_ups/$signUpId/attempt_verification', {
       'strategy': 'email_code',
       'code': code.trim(),
@@ -394,9 +402,17 @@ class ClerkAuthService {
     } catch (_) {
       // Local sign-out always proceeds.
     }
-    try {
-      OneSignal.logout();
-    } catch (_) {}
+    // OneSignal is only initialized by main() (before runApp) and
+    // only when configured. In tests main() never runs, so the
+    // plugin is uninitialized and logout() throws PlatformException
+    // ("Must call initWithContext first") — synchronously and as a
+    // late async error that fails tests after completion. Guard it
+    // exactly like every other OneSignal call site in the app.
+    if (AppConfig.isOneSignalConfigured) {
+      try {
+        OneSignal.logout();
+      } catch (_) {}
+    }
     _currentUser = null;
     _pendingSignUpId = null;
     _pendingSignUpClientId = null;
