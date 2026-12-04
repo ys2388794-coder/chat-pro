@@ -71,14 +71,10 @@ jobs:
           profile: pixel_6
           working-directory: ./flutter_app
           script: |
-            ec=0
-            flutter test integration_test/ \
-              --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} \
-              --dart-define=SUPABASE_URL=${SUPABASE_URL:-} \
-              --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} \
-              --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} \
-              --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > itest.log 2>&1 || ec=$?
-            tail -n 5 itest.log || true
+            cd "$GITHUB_WORKSPACE/flutter_app" || cd /home/runner/work/chat-pro/chat-pro/flutter_app
+            flutter test integration_test/ --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} --dart-define=SUPABASE_URL=${SUPABASE_URL:-} --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > "$GITHUB_WORKSPACE/itest.log" 2>&1
+            ec=$?
+            tail -n 5 "$GITHUB_WORKSPACE/itest.log"
             exit $ec
 
       - name: Probe workspace (diagnostics)
@@ -90,6 +86,7 @@ jobs:
           lines = ["PWD=" + os.getcwd()]
           lines.append(subprocess.run(["ls", "-la"], capture_output=True, text=True).stdout)
           lines.append(subprocess.run(["find", os.environ.get("GITHUB_WORKSPACE", ".."), "-maxdepth", "3", "-name", "itest.log"], capture_output=True, text=True).stdout)
+          lines.append(subprocess.run(["find", os.path.expanduser("~"), "-maxdepth", "2", "-name", "itest.log"], capture_output=True, text=True).stdout)
           print("::error::PROBE::" + urllib.parse.quote("\n".join(lines)[-4000:], safe=""))
           PY
 
