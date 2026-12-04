@@ -332,7 +332,9 @@ class ClerkAuthService {
 
   Future<void> signOut() async {
     try {
-      await _post('/client/sign_out', const {});
+      // ClerkJS signs out with DELETE /v1/client/sessions (all sessions
+      // of the current client); there is no POST /client/sign_out.
+      await _delete('/client/sessions');
     } catch (_) {
       // Local sign-out always proceeds.
     }
@@ -455,6 +457,27 @@ class ClerkAuthService {
     };
   }
 
+  /// Extracts the Clerk client id from a Frontend API response body
+  /// (diagnostics: proves whether a flow stays on one client).
+  String? _clientIdOf(Map<String, dynamic> data) {
+    final meta = data['meta'];
+    if (meta is Map<String, dynamic>) {
+      final client = meta['client'];
+      if (client is Map<String, dynamic> && client['id'] is String) {
+        return client['id'] as String;
+      }
+    }
+    final client = data['client'];
+    if (client is Map<String, dynamic> && client['id'] is String) {
+      return client['id'] as String;
+    }
+    final response = data['response'];
+    if (response is Map<String, dynamic> && response['object'] == 'client') {
+      return response['id'] as String?;
+    }
+    return null;
+  }
+
   Future<Map<String, dynamic>> _get(String path) async {
     http.Response response;
     try {
@@ -467,11 +490,32 @@ class ClerkAuthService {
     }
     await _persistClientToken(response.headers['authorization']);
     try {
-      return jsonDecode(response.body) as Map<String, dynamic>;
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      // ignore: avoid_print
+      print('CLERK-DIAG GET $path -> HTTP ${response.statusCode} '
+          'client=${_clientIdOf(data)}');
+      return data;
     } catch (e) {
       throw BackendUnavailableException(
           'Clerk returned a non-JSON response (HTTP ${response.statusCode}): $e');
     }
+  }
+
+  /// DELETE with the native client token (ClerkJS signs out via
+  /// `DELETE /v1/client/sessions`; there is no POST /client/sign_out).
+  Future<void> _delete(String path) async {
+    http.Response response;
+    try {
+      response = await _http
+          .delete(_nativeUri(path), headers: await _nativeHeaders())
+          .timeout(const Duration(seconds: 20));
+    } catch (e, st) {
+      unawaited(Sentry.captureException(e, stackTrace: st));
+      throw BackendUnavailableException('Clerk network error: $e');
+    }
+    await _persistClientToken(response.headers['authorization']);
+    // ignore: avoid_print
+    print('CLERK-DIAG DELETE $path -> HTTP ${response.statusCode}');
   }
 
   /// Persists the Clerk client token from the `Authorization` response
@@ -521,6 +565,11 @@ class ClerkAuthService {
     Map<String, dynamic> data;
     try {
       data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode < 400) {
+        // ignore: avoid_print
+        print('CLERK-DIAG POST $path -> HTTP ${response.statusCode} '
+            'client=${_clientIdOf(data)}');
+      }
     } catch (e) {
       // ignore: avoid_print
       print('CLERK-DIAG POST $path -> HTTP ${response.statusCode} '
