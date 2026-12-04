@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:chat_pro/core/auth/user_friendly_error.dart';
 import 'package:chat_pro/core/config/app_config.dart';
+import 'package:chat_pro/core/push/one_signal_service.dart';
 import 'package:chat_pro/core/supabase/supabase_chat_service.dart';
 import 'package:chat_pro/core/supabase/supabase_service.dart';
 import 'package:chat_pro/features/auth/clerk_auth_service.dart';
@@ -16,15 +17,38 @@ import 'package:integration_test/integration_test.dart';
 /// the test and never logged. When the backend keys are not provided
 /// via --dart-define the test exits early (counts as passed) so local
 /// runs without secrets stay green.
+/// Long random password, generated fresh per run and never logged.
+/// 24 chars with at least one lower/upper/digit/symbol so it always
+/// clears Clerk's minimum length and is never a breached password.
+/// (The only literal passwords in this file are the negative-test
+/// fixtures — too short / known-breached — which are never used as a
+/// real account password.)
 String _randomPassword() {
-  const chars =
-      'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#%';
+  const lower = 'abcdefghijklmnopqrstuvwxyz';
+  const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const digits = '0123456789';
+  const symbols = '!@#%';
+  const all = '$lower$upper$digits$symbols';
   final rnd = Random.secure();
-  return List.generate(14, (_) => chars[rnd.nextInt(chars.length)]).join();
+  final chars = <String>[
+    lower[rnd.nextInt(lower.length)],
+    upper[rnd.nextInt(upper.length)],
+    digits[rnd.nextInt(digits.length)],
+    symbols[rnd.nextInt(symbols.length)],
+    ...List.generate(20, (_) => all[rnd.nextInt(all.length)]),
+  ]..shuffle(rnd);
+  return chars.join();
 }
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  // pumpWidget does not run main(), so the OneSignal plugin would stay
+  // uninitialized and any identity call would throw PlatformException
+  // ("Must call 'initWithContext' first") — including as a late async
+  // error after test completion. Initialize it here, once, through the
+  // same memoized service the app uses.
+  setUpAll(() async => await OneSignalService.instance.initialize());
 
   testWidgets(
     'sign-up, sign-in, error states, device code, and message send',
@@ -78,6 +102,9 @@ void main() {
       );
 
       // ── Breached password is rejected (compromised-password check) ──
+      // 'password123' below is the intentionally known-breached
+      // negative-test fixture (never an account password); real test
+      // accounts use the long random per-run password above.
       await expectLater(
         clerk.signUp(
           email: emailA,
@@ -93,6 +120,14 @@ void main() {
       );
 
       // ── Sign-up succeeds; wrong code first, then the test code ──
+      // 424242 only works for +clerk_test addresses — prove the exact
+      // address under verification carries it (emails are test data;
+      // passwords are never logged).
+      expect(emailA.contains('+clerk_test'), isTrue);
+      expect(emailB.contains('+clerk_test'), isTrue);
+      // ignore: avoid_print
+      print('CLERK-DIAG verify sign-up email=$emailA '
+          'containsPlusClerkTest=${emailA.contains('+clerk_test')}');
       final signUp = await clerk.signUp(
         email: emailA,
         password: password,
@@ -100,6 +135,13 @@ void main() {
         displayName: 'Alice E2E',
       );
       if (signUp.needsVerification && signUp.signUpId != null) {
+        // Marker: the NEXT attempt_verification for this sign_up is the
+        // INTENTIONAL wrong-code probe (fixture 000000). A 422
+        // form_code_incorrect right after this line is the negative
+        // test itself — NOT a first-attempt anomaly.
+        // ignore: avoid_print
+        print('CLERK-DIAG probe: intentional wrong-code attempt '
+            '(fixture 000000) for signUp=${signUp.signUpId}');
         await expectLater(
           clerk.verifySignUpCode(signUpId: signUp.signUpId!, code: '000000'),
           throwsA(isA<AuthFailure>().having(
@@ -112,6 +154,12 @@ void main() {
       if (signUp.user == null && signUp.signUpId == null) {
         throw StateError('sign-up A returned neither user nor signUpId');
       }
+      // Marker: the next attempt_verification carries the REAL test
+      // code (424242). A 422 on THIS attempt would be a genuine
+      // first-attempt failure worth investigating in the artifact.
+      // ignore: avoid_print
+      print('CLERK-DIAG probe: real-code attempt (424242) for '
+          'signUp=${signUp.signUpId}');
       final alice = signUp.user ??
           await clerk.verifySignUpCode(
             signUpId: signUp.signUpId!,
@@ -243,12 +291,25 @@ void main() {
         try {
           for (var i = 0; i < addresses.length; i++) {
             final address = addresses[i];
+            // 424242 only works for +clerk_test addresses — assert and
+            // log the exact address under verification each time.
+            expect(address.contains('+clerk_test'), isTrue);
+            // ignore: avoid_print
+            print('CLERK-DIAG gmail verify email=$address '
+                'containsPlusClerkTest=${address.contains('+clerk_test')}');
             final signUp = await clerk.signUp(
               email: address,
               password: password,
               username: 'gmail$stamp$i',
               displayName: 'Gmail E2E $i',
             );
+            // Marker: the next attempt_verification for this sign_up
+            // carries the REAL test code (424242) — no wrong-code probe
+            // in this loop. A 422 here would be a genuine first-attempt
+            // failure.
+            // ignore: avoid_print
+            print('CLERK-DIAG gmail: real-code attempt (424242) for '
+                'signUp=${signUp.signUpId}');
             final user = signUp.user ??
                 await clerk.verifySignUpCode(
                   signUpId: signUp.signUpId!,
@@ -286,4 +347,5 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 8)),
   );
+
 }
