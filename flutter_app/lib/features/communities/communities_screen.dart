@@ -5,6 +5,7 @@ import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/user_avatar.dart';
 import '../chats/chat_screen.dart';
 
 /// Mega-Communities (up to 5,000 members) backed by Supabase
@@ -225,10 +226,11 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                         return FlatSurfaceCard(
                           onTap: () => _joinCommunity(me, d),
                           child: Row(children: [
-                            CircleAvatar(
+                            UserAvatar(
+                              avatar: avatar,
                               radius: 24,
                               backgroundColor: theme.colorScheme.secondaryContainer,
-                              child: Text(avatar, style: const TextStyle(fontSize: 22)),
+                              emojiSize: 22,
                             ),
                             const SizedBox(width: 12),
                             Expanded(

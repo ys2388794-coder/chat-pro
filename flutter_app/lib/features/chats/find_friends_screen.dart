@@ -7,6 +7,7 @@ import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/user_avatar.dart';
 import '../social/friend_service.dart';
 import 'chat_screen.dart';
 
@@ -172,11 +173,11 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
                             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                             child: Row(
                               children: [
-                                CircleAvatar(
+                                UserAvatar(
+                                  avatar: u['avatar'] as String? ?? '🦊',
                                   radius: 24,
                                   backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                                  child: Text(u['avatar'] as String? ?? '🦊',
-                                      style: const TextStyle(fontSize: 22)),
+                                  emojiSize: 22,
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(

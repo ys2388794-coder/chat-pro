@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../core/db/app_database.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/user_avatar.dart';
 
 /// Posts / "Instants" lightweight social feed backed by Supabase `instants_posts`.
 class InstantsFeedScreen extends ConsumerStatefulWidget {
@@ -172,10 +173,10 @@ class _InstantsFeedScreenState extends ConsumerState<InstantsFeedScreen> {
                                   children: [
                                     Row(
                                       children: [
-                                        CircleAvatar(
+                                        UserAvatar(
+                                          avatar: profile?['avatar_url'] as String? ?? '🦊',
                                           radius: 18,
                                           backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                                          child: Text(profile?['avatar_url'] as String? ?? '🦊'),
                                         ),
                                         const SizedBox(width: 10),
                                         Expanded(

@@ -10,6 +10,7 @@ import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/one_time_tip.dart';
+import '../../core/widgets/user_avatar.dart';
 
 /// Real voice/video call screen: WebRTC media signaled over Supabase
 /// `call_signals`, with mute, speaker, camera flip and screen sharing.
@@ -178,10 +179,11 @@ class _CallScreenState extends ConsumerState<CallScreen> {
             Column(
               children: [
                 const SizedBox(height: 24),
-                CircleAvatar(
+                UserAvatar(
+                  avatar: widget.avatar ?? '🦊',
                   radius: 44,
                   backgroundColor: AppTheme.elevatedCard,
-                  child: Text(widget.avatar ?? '🦊', style: const TextStyle(fontSize: 40)),
+                  emojiSize: 40,
                 ),
                 const SizedBox(height: 14),
                 Text(_name,

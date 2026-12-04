@@ -6,6 +6,7 @@ import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/user_avatar.dart';
 import '../../core/widgets/ringtone_tile.dart';
 import '../social/contact_actions.dart';
 
@@ -107,10 +108,11 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
             children: [
               const SizedBox(height: 12),
               Center(
-                child: CircleAvatar(
+                child: UserAvatar(
+                  avatar: widget.avatar,
                   radius: 52,
                   backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                  child: Text(widget.avatar, style: const TextStyle(fontSize: 48)),
+                  emojiSize: 48,
                 ),
               ),
               const SizedBox(height: 14),
