@@ -267,6 +267,10 @@ class ClerkAuthService {
   /// attempt_*) fail with `signed_out`.
   Future<void> _ensureClient() async {
     try {
+      final existing = await _storage.read(key: _cookieKey);
+      // ignore: avoid_print
+      print('CLERK-DIAG bootstrap GET /client '
+          'hadCookie=${existing != null && existing.isNotEmpty}');
       await _get('/client');
     } catch (_) {
       // Best-effort: the flow call right after surfaces real errors.
@@ -478,9 +482,24 @@ class ClerkAuthService {
   /// unauthenticated browser and fails with
   /// `dev_browser_unauthenticated`.
   Future<void> _persistClientCookie(String? setCookie) async {
-    if (setCookie == null || setCookie.isEmpty) return;
+    if (setCookie == null || setCookie.isEmpty) {
+      // ignore: avoid_print
+      print('CLERK-DIAG cookie: no Set-Cookie header');
+      return;
+    }
     final match = RegExp(r'__client=[^;,]+').firstMatch(setCookie);
-    if (match == null) return;
+    if (match == null) {
+      final names = RegExp(r'(?:^|, )([A-Za-z0-9_\-]+)=')
+          .allMatches(setCookie)
+          .map((x) => x.group(1))
+          .toSet()
+          .join(',');
+      // ignore: avoid_print
+      print('CLERK-DIAG cookie: no __client in Set-Cookie (names=[$names])');
+      return;
+    }
+    // ignore: avoid_print
+    print('CLERK-DIAG cookie: stored __client (len ${match.group(0)!.length})');
     await _storage.write(key: _cookieKey, value: match.group(0));
   }
 
@@ -515,11 +534,20 @@ class ClerkAuthService {
     try {
       data = jsonDecode(response.body) as Map<String, dynamic>;
     } catch (e) {
+      // ignore: avoid_print
+      print('CLERK-DIAG POST $path -> HTTP ${response.statusCode} '
+          'NON-JSON body=${response.body.length > 800 ? response.body.substring(0, 800) : response.body}');
       throw BackendUnavailableException(
           'Clerk returned a non-JSON response (HTTP ${response.statusCode}): $e');
     }
 
     if (response.statusCode >= 400) {
+      // DIAG (temporary): surface exactly what Clerk answered — real
+      // HTTP status and raw body — instead of collapsing the failure
+      // into a bare AuthFailure(code) in logs and test output.
+      // ignore: avoid_print
+      print('CLERK-DIAG POST $path -> HTTP ${response.statusCode} '
+          'body=${response.body.length > 800 ? response.body.substring(0, 800) : response.body}');
       final errors = data['errors'] as List<dynamic>?;
       if (errors != null && errors.isNotEmpty) {
         final first = errors.first as Map<String, dynamic>;
