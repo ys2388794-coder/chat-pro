@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -478,56 +477,33 @@ String _tierDetail(GlassTier t, bool ar) => switch (t) {
 
 /// Live frame rate and the tier actually in force.
 ///
-/// The monitor only runs while this page is open: it attaches a frame-timing
-/// callback on mount and removes it on dispose, so a shipped build pays
-/// nothing for a diagnostic nobody is looking at. The value is the package's
-/// own estimate (mean frame time over the last 45 frames), not a guess.
-class _GlassDiagnostics extends ConsumerStatefulWidget {
+/// The value is the package's own estimate (mean frame time over the last 45
+/// frames), not a guess, and it comes from the shared monitor the provider
+/// owns, so the row never runs a timer of its own.
+class _GlassDiagnostics extends ConsumerWidget {
   const _GlassDiagnostics({required this.ar});
 
   final bool ar;
 
   @override
-  ConsumerState<_GlassDiagnostics> createState() => _GlassDiagnosticsState();
-}
-
-class _GlassDiagnosticsState extends ConsumerState<_GlassDiagnostics> {
-  Timer? _ticker;
-  double _fps = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    final monitor = ref.read(glassMonitorProvider);
-    monitor.start();
-    _fps = monitor.estimatedFps;
-    _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (!mounted) return;
-      final next = monitor.estimatedFps;
-      if (next != _fps) setState(() => _fps = next);
-    });
-  }
-
-  @override
-  void dispose() {
-    _ticker?.cancel();
-    ref.read(glassMonitorProvider).stop();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final glass = ref.watch(glassSettingsProvider);
-    final fps = _fps <= 0 ? 60.0 : _fps;
+    // The provider owns the monitor's lifecycle (it starts it and stops it on
+    // dispose). This row never starts or stops it and runs no timer of its
+    // own: it reads the estimate once per build, which is enough for a
+    // diagnostic. A periodic Timer here kept pumpAndSettle-based widget tests
+    // spinning forever.
+    final monitor = ref.watch(glassMonitorProvider);
+    final fps = monitor.estimatedFps;
     final refraction = glass.realGlass.value;
     final state = glass.reduceEffects
-        ? (widget.ar ? 'مسطح' : 'Flat')
-        : _tierLabel(glass.tier, widget.ar);
+        ? (ar ? 'مسطح' : 'Flat')
+        : _tierLabel(glass.tier, ar);
     final suffix = refraction == false
-        ? (widget.ar ? ' · بدون انكسار' : ' · no refraction')
+        ? (ar ? ' · بدون انكسار' : ' · no refraction')
         : '';
     return SettingsRow(
-      title: widget.ar ? 'معدل الإطارات' : 'Live frame rate',
+      title: ar ? 'معدل الإطارات' : 'Live frame rate',
       subtitle: '${fps.round()} fps · $state$suffix',
     );
   }
