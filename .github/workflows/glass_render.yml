@@ -129,7 +129,14 @@ jobs:
       # The build hook that compiles liquid_glass_renderer's Flutter GPU bundle
       # runs for every target. A desktop release build is the cheapest proof
       # that it produces the bundle and that nothing in the app depends on a
-      # GPU-only path at compile time.
+      # GPU-only path at compile time. The runner has no android/, ios/ or
+      # linux/ directory in the repo, so generate the desktop project first.
+      - name: Generate Linux desktop project
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          flutter create --platforms=linux --project-name chat_pro .
+
       - name: Build Linux release (shader bundle + compile check)
         working-directory: ./flutter_app
         shell: bash
@@ -140,8 +147,9 @@ jobs:
           set -e
           tail -n 60 /tmp/build.log
           if [ "$status" -ne 0 ]; then
-            grep -nE 'error|Error|FAILURE|Exception' /tmp/build.log | head -n 30 | while IFS= read -r line; do
-              echo "::error title=build::${line}"
+            grep -nB2 -A4 -E 'CMake Error|error:|Error:|FAILURE|Exception' /tmp/build.log \
+              | head -n 10 | cut -c1-240 | while IFS= read -r line; do
+              echo "::error title=build::${line:-（blank）}"
             done
             exit 1
           fi
