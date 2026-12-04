@@ -152,6 +152,7 @@ class _GlassDockState extends State<GlassDock> {
 
     final dock = Column(
       mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.end,
       children: [
         if (controller != null) GlassFallbackChip(controller: controller),
         if (flat) ...[
