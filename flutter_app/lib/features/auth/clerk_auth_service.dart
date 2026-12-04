@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HttpDate;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -681,14 +682,18 @@ class ClerkAuthService {
     await _storage.write(key: _clientTokenKey, value: authorization);
   }
 
-  Future<Map<String, dynamic>> _post(
+  /// Clerk 429 (rate limit): retry ONCE after a short backoff —
+  /// respecting `Retry-After` when the server sends it, otherwise
+  /// ~2 seconds. If the retry is still 429, the failure carries the
+  /// `rate_limited` code, which the friendly-error system maps to
+  /// "Too many attempts. Please wait a minute and try again."
+  /// (EN + AR). No other status is retried or swallowed.
+  Future<http.Response> _sendPost(
     String path,
     Map<String, String> fields,
   ) async {
-    await _printTokenState('POST', path);
-    http.Response response;
     try {
-      response = await _http
+      return await _http
           .post(
             _nativeUri(path),
             headers: {
@@ -704,6 +709,70 @@ class ClerkAuthService {
     } catch (e, st) {
       unawaited(Sentry.captureException(e, stackTrace: st));
       throw BackendUnavailableException('Clerk network error: $e');
+    }
+  }
+
+  /// Backoff before the single 429 retry: honor `Retry-After` when
+  /// present (seconds or HTTP-date, clamped to 0–15 s so the backoff
+  /// stays short), otherwise ~2 seconds.
+  Duration _retryBackoff(http.Response response) {
+    String? retryAfter;
+    response.headers.forEach((key, value) {
+      if (key.toLowerCase() == 'retry-after') retryAfter = value;
+    });
+    final seconds = int.tryParse(retryAfter ?? '');
+    if (seconds != null) {
+      return Duration(seconds: seconds < 0 ? 0 : (seconds > 15 ? 15 : seconds));
+    }
+    if (retryAfter != null && retryAfter!.isNotEmpty) {
+      try {
+        final when = HttpDate.parse(retryAfter!);
+        final delta = when.difference(DateTime.now()).inSeconds;
+        return Duration(seconds: delta < 0 ? 0 : (delta > 15 ? 15 : delta));
+      } catch (_) {
+        // Not an HTTP-date either: fall through to the default.
+      }
+    }
+    return const Duration(seconds: 2);
+  }
+
+  Future<Map<String, dynamic>> _post(
+    String path,
+    Map<String, String> fields,
+  ) async {
+    await _printTokenState('POST', path);
+    http.Response response = await _sendPost(path, fields);
+
+    // Rate limit: retry the SAME request once after a short backoff
+    // (Retry-After when present, else ~2s). Only 429 takes this path;
+    // every other status flows through the normal handling unchanged.
+    if (response.statusCode == 429) {
+      final backoff = _retryBackoff(response);
+      // ignore: avoid_print
+      print('CLERK-DIAG POST $path -> HTTP 429; retrying once after '
+          '${backoff.inMilliseconds}ms');
+      await Future<void>.delayed(backoff);
+      response = await _sendPost(path, fields);
+      if (response.statusCode == 429) {
+        // ignore: avoid_print
+        print('CLERK-DIAG POST $path -> HTTP 429 after one retry; '
+            'failing with friendly rate_limited');
+        const failure = AuthFailure(
+          'rate_limited',
+          'Too many attempts (HTTP 429)',
+          'Too many attempts. Please wait a minute and try again.',
+          429,
+        );
+        unawaited(Sentry.captureException(
+          failure,
+          withScope: (scope) {
+            scope.setTag('step', 'clerk_api');
+            scope.setTag('clerk_path', path);
+            scope.setTag('clerk_code', 'rate_limited');
+          },
+        ));
+        throw failure;
+      }
     }
 
     await _persistClientToken(response.headers['authorization']);

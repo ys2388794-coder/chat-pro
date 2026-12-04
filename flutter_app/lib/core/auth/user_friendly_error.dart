@@ -169,11 +169,12 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'That verification code has expired. Request a new code and try again.';
   }
 
-  // Clerk: rate limited (HTTP 429 / too many attempts).
+  // Clerk: rate limited (HTTP 429 / too many attempts) — after one
+  // automatic retry still came back 429.
   if (has('too_many') || has('rate_limit') || has('rate limit') || has('429')) {
     return isArabic
-        ? 'محاولات كثيرة جداً. انتظر قليلاً ثم حاول مرة أخرى.'
-        : 'Too many attempts. Please wait a moment and try again.';
+        ? 'محاولات كثيرة جداً. انتظر دقيقة ثم حاول مرة أخرى.'
+        : 'Too many attempts. Please wait a minute and try again.';
   }
 
   if (has('form_param_format_invalid') ||
