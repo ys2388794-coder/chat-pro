@@ -110,3 +110,9 @@ jobs:
           else
             echo "::error::itest.log missing everywhere"
           fi
+          for runlog in "$GITHUB_WORKSPACE/.run1.log" "$GITHUB_WORKSPACE/.run2.log"; do
+            if [ -f "$runlog" ]; then
+              python3 -c "import urllib.parse,sys; d=open(sys.argv[1], errors='replace').read()[-4000:]; print('::error::TAIL ' + sys.argv[1].split('/')[-1] + '::' + urllib.parse.quote(d, safe=''))" "$runlog"
+              grep -n -m 3 -E "EXCEPTION|Test failed|Expected:|Timed out waiting|Some tests failed|All tests passed" "$runlog" | while IFS= read -r line; do echo "::error::MATCH::$(echo "$line" | sed 's/%/%25/g')"; done || true
+            fi
+          done

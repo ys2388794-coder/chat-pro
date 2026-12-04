@@ -439,22 +439,28 @@ class ClerkAuthService {
       unawaited(Sentry.captureException(e, stackTrace: st));
       throw BackendUnavailableException('Clerk network error: $e');
     }
-    final setCookie = response.headers['set-cookie'];
-    if (setCookie != null && setCookie.isNotEmpty) {
-      // Preserve Clerk's `__client` token across requests; it identifies
-      // this app's Clerk client for multi-step sign-in/sign-up flows.
-      final match = RegExp(r'__client=[^;,]+').firstMatch(setCookie);
-      await _storage.write(
-        key: _cookieKey,
-        value: match?.group(0) ?? setCookie.split(';').first,
-      );
-    }
+    await _persistClientCookie(response.headers['set-cookie']);
     try {
       return jsonDecode(response.body) as Map<String, dynamic>;
     } catch (e) {
       throw BackendUnavailableException(
           'Clerk returned a non-JSON response (HTTP ${response.statusCode}): $e');
     }
+  }
+
+  /// Preserves Clerk's `__client` token across requests; it identifies
+  /// this app's Clerk client for multi-step sign-in/sign-up flows.
+  ///
+  /// Only the `__client` cookie is ever stored. Replaying any other
+  /// cookie Clerk sets on error responses (notably the dev-browser
+  /// `__clerk_db_jwt`) makes the next request look like an
+  /// unauthenticated browser and fails with
+  /// `dev_browser_unauthenticated`.
+  Future<void> _persistClientCookie(String? setCookie) async {
+    if (setCookie == null || setCookie.isEmpty) return;
+    final match = RegExp(r'__client=[^;,]+').firstMatch(setCookie);
+    if (match == null) return;
+    await _storage.write(key: _cookieKey, value: match.group(0));
   }
 
   Future<Map<String, dynamic>> _post(
@@ -482,16 +488,7 @@ class ClerkAuthService {
       throw BackendUnavailableException('Clerk network error: $e');
     }
 
-    final setCookie = response.headers['set-cookie'];
-    if (setCookie != null && setCookie.isNotEmpty) {
-      // Preserve Clerk's `__client` token across requests; it identifies
-      // this app's Clerk client for multi-step sign-in/sign-up flows.
-      final match = RegExp(r'__client=[^;,]+').firstMatch(setCookie);
-      await _storage.write(
-        key: _cookieKey,
-        value: match?.group(0) ?? setCookie.split(';').first,
-      );
-    }
+    await _persistClientCookie(response.headers['set-cookie']);
 
     Map<String, dynamic> data;
     try {
