@@ -27,16 +27,20 @@ if [ -f "$APK" ]; then
 fi
 
 # Pre-create the app's external files queue dir as shell so the app can use it.
+adb -s $DEV root || true
+sleep 3
+adb -s $DEV wait-for-device
+adb -s $DEV shell "setenforce 0; chmod 777 /data/local /data/local/tmp; mkdir -p /data/local/tmp/shotqueue; chmod 777 /data/local/tmp/shotqueue" || true
 adb -s $DEV shell "mkdir -p $Q; chmod 777 $Q" || true
 adb -s $DEV shell "ls -ld $Q" || true
 
 (
   while :; do
-    READY=$(adb -s $DEV shell "ls $Q/*.ready 2>/dev/null" | tr -d '\r')
+    READY=$(adb -s $DEV shell "ls /data/local/tmp/shotqueue/*.ready $Q/*.ready 2>/dev/null" | tr -d '\r')
     for f in $READY; do
       base=$(basename "$f" .ready)
       adb -s $DEV exec-out screencap -p > "$SHOTS/$base.png" 2>/dev/null
-      adb -s $DEV shell "touch $Q/$base.done; rm -f $Q/$base.ready" >/dev/null 2>&1
+      adb -s $DEV shell "touch $(dirname $f)/$base.done; chmod 666 $(dirname $f)/$base.done; rm -f $(dirname $f)/$base.ready" >/dev/null 2>&1
       echo "[poller] captured $base.png"
     done
     sleep 1
