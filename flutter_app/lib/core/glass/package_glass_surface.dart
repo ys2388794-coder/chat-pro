@@ -71,44 +71,37 @@ class PackageGlassSurface extends StatelessWidget {
     final content = padding == null ? child : Padding(padding: padding!, child: child);
     final shape = LiquidRoundedSuperellipse(borderRadius: borderRadius);
 
-    // A transparent Material ancestor: the shapes hold InkResponses, and a
-    // glass surface is not Material, so the ripple must not inherit the page's
-    // Material across the layer boundary. Transparency keeps the backdrop
-    // visible, which is what the glass refracts.
-    final body = Material(
-      type: MaterialType.transparency,
-      child: SizedBox(
-        width: width,
-        height: height,
-        child: Stack(
-          fit: StackFit.passthrough,
-          children: [
-            if (bodyTint)
-              Positioned.fill(
-                // Feathered so the 92% body does not end in a hard line
-                // against the 12% bevel band.
-                child: ImageFiltered(
-                  imageFilter: ui.ImageFilter.blur(
-                    sigmaX: bevel * 0.35,
-                    sigmaY: bevel * 0.35,
-                    tileMode: TileMode.decal,
-                  ),
-                  child: Padding(
-                    padding: EdgeInsets.all(bevel * 0.5),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: tokens.tint,
-                        borderRadius: BorderRadius.circular(
-                          GlassTokens.nestedRadius(borderRadius, bevel),
-                        ),
+    final body = SizedBox(
+      width: width,
+      height: height,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          if (bodyTint)
+            Positioned.fill(
+              // Feathered so the 92% body does not end in a hard line against
+              // the 12% bevel band.
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(
+                  sigmaX: bevel * 0.35,
+                  sigmaY: bevel * 0.35,
+                  tileMode: TileMode.decal,
+                ),
+                child: Padding(
+                  padding: EdgeInsets.all(bevel * 0.5),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tokens.tint,
+                      borderRadius: BorderRadius.circular(
+                        GlassTokens.nestedRadius(borderRadius, bevel),
                       ),
                     ),
                   ),
                 ),
               ),
-            if (content != null) content,
-          ],
-        ),
+            ),
+          if (content != null) content,
+        ],
       ),
     );
 

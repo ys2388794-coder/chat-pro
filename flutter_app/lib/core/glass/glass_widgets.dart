@@ -186,13 +186,18 @@ class _GlassDockState extends State<GlassDock> {
     );
 
     // The confirmation sits on the bar's top edge, not over a list row.
-    return Stack(
-      clipBehavior: Clip.none,
-      alignment: Alignment.topCenter,
-      children: [
-        dock,
-        Positioned(top: -15, child: SendConfirmation(visible: _sent)),
-      ],
+    // The dock is always bottom-anchored chrome: in the app it is the host's
+    // overlay, but a bare parent must not be able to stretch it.
+    return Align(
+      alignment: AlignmentDirectional.bottomCenter,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.topCenter,
+        children: [
+          dock,
+          Positioned(top: -15, child: SendConfirmation(visible: _sent)),
+        ],
+      ),
     );
   }
 }

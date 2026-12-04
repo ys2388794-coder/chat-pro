@@ -26,10 +26,14 @@ Widget _host({
     theme: glassTestTheme(),
     home: Directionality(
       textDirection: textDirection,
+      // Same shape as the app: the dock is the host's overlay, so it is laid
+      // out against the bottom of a bounded box and nothing can grow the
+      // content column.
       child: GlassBackdropScope(
         controller: controller,
         wallpaper: const ColoredBox(color: Color(0xFFEFE7DA)),
-        content: Scaffold(body: child),
+        content: const SizedBox.expand(),
+        overlay: Align(alignment: Alignment.bottomCenter, child: child),
       ),
     ),
   );
@@ -76,16 +80,13 @@ void main() {
     await tester.pumpWidget(
       _host(
         controller: GlassController(),
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: GlassDock(
-            textController: text,
-            hint: 'Message',
-            onSend: () {},
-            items: _items,
-            selectedIndex: 0,
-            onSelected: (_) {},
-          ),
+        child: GlassDock(
+          textController: text,
+          hint: 'Message',
+          onSend: () {},
+          items: _items,
+          selectedIndex: 0,
+          onSelected: (_) {},
         ),
       ),
     );
@@ -120,16 +121,13 @@ void main() {
     await tester.pumpWidget(
       _host(
         controller: GlassController(),
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: GlassDock(
-            textController: text,
-            hint: 'Message',
-            onSend: () {},
-            items: _items,
-            selectedIndex: 0,
-            onSelected: (_) {},
-          ),
+        child: GlassDock(
+          textController: text,
+          hint: 'Message',
+          onSend: () {},
+          items: _items,
+          selectedIndex: 0,
+          onSelected: (_) {},
         ),
       ),
     );
@@ -160,16 +158,13 @@ void main() {
     await tester.pumpWidget(
       _host(
         controller: GlassController(),
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: GlassDock(
-            textController: text,
-            hint: 'Message',
-            onSend: () => sends++,
-            items: _items,
-            selectedIndex: 0,
-            onSelected: (_) {},
-          ),
+        child: GlassDock(
+          textController: text,
+          hint: 'Message',
+          onSend: () => sends++,
+          items: _items,
+          selectedIndex: 0,
+          onSelected: (_) {},
         ),
       ),
     );

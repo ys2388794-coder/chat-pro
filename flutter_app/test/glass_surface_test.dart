@@ -127,7 +127,10 @@ void main() {
     expect(tester.widget<AnimatedContainer>(spacer).constraints!.maxHeight, 12);
 
     // Focusing winds up to 14 px first (anticipation), then settles at 2 px.
-    await tester.tap(find.byType(TextField));
+    await tester.tap(find.descendant(
+      of: find.byType(GlassInputBar),
+      matching: find.byType(TextField),
+    ));
     await tester.pump();
     expect(tester.widget<AnimatedContainer>(spacer).constraints!.maxHeight, 14);
     await tester.pump(const Duration(milliseconds: 120));
