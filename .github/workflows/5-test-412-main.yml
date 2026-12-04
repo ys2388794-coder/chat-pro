@@ -73,7 +73,24 @@ jobs:
 
       - name: Run unit tests
         working-directory: ./flutter_app
-        run: flutter test
+        shell: bash
+        run: |
+          set +e
+          flutter test --reporter expanded > /tmp/tests.log 2>&1
+          code=$?
+          set -e
+          {
+            echo "## unit tests exit ${code}"
+            echo '```'
+            grep -nE '\[E\]|Expected:|Actual:|Which:|EXCEPTION|test .* failed' /tmp/tests.log | head -80
+            echo '```'
+            echo '### tail'
+            echo '```'
+            tail -50 /tmp/tests.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          tail -40 /tmp/tests.log
+          exit ${code}
 
       - name: Test summary
         if: always()
