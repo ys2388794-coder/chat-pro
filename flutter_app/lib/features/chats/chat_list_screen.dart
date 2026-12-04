@@ -41,6 +41,41 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   final Map<String, DateTime> _mutedUntil = {};
   List<Map<String, dynamic>> _remoteUsers = [];
 
+  // Streams are created once and reused: StreamBuilder resubscribes whenever
+  // the stream instance differs, so building them in build() re-ran the query
+  // and re-emitted the list on every parent rebuild.
+  Stream<List<LocalAccount>>? _accountsStream;
+  Stream<List<Contact>>? _contactsStream;
+  String? _contactsUid;
+  Stream<List<Conversation>>? _openConversationsStream;
+  Stream<List<Conversation>>? _lockedConversationsStream;
+  String? _conversationsUid;
+
+  Stream<List<LocalAccount>> get _accountStream => _accountsStream ??=
+      ref.read(appDatabaseProvider).accountsDao.watchAllAccounts();
+
+  Stream<List<Contact>> _contactStream(String uid) {
+    if (_contactsStream == null || _contactsUid != uid) {
+      _contactsUid = uid;
+      _contactsStream = ref.read(appDatabaseProvider).contactsDao.watchContacts(uid);
+    }
+    return _contactsStream!;
+  }
+
+  Stream<List<Conversation>> _conversationStream(String uid) {
+    final db = ref.read(appDatabaseProvider);
+    if (_conversationsUid != uid) {
+      _conversationsUid = uid;
+      _openConversationsStream = null;
+      _lockedConversationsStream = null;
+    }
+    if (_showLockedVault) {
+      return _lockedConversationsStream ??= db.chatsDao.watchLockedConversations(uid);
+    }
+    return _openConversationsStream ??=
+        db.chatsDao.watchConversations(uid, includeLocked: false);
+  }
+
   @override
   void dispose() {
     _searchCtrl.dispose();
@@ -404,11 +439,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final db = ref.watch(appDatabaseProvider);
     final theme = Theme.of(context);
 
     return StreamBuilder<List<LocalAccount>>(
-      stream: db.accountsDao.watchAllAccounts(),
+      stream: _accountStream,
       builder: (context, accSnap) {
         final accounts = accSnap.data ?? [];
         final me = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
@@ -711,16 +745,14 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               // Active / Pinned / Locked Conversations List
               Expanded(
                 child: StreamBuilder<List<Contact>>(
-                  stream: db.contactsDao.watchContacts(me.uid),
+                  stream: _contactStream(me.uid),
                   builder: (context, contactSnap) {
                     final contactMap = {
                       for (final c in (contactSnap.data ?? [])) c.peerUid: c,
                     };
 
                     return StreamBuilder<List<Conversation>>(
-                      stream: _showLockedVault
-                          ? db.chatsDao.watchLockedConversations(me.uid)
-                          : db.chatsDao.watchConversations(me.uid, includeLocked: false),
+                      stream: _conversationStream(me.uid),
                       builder: (context, chatSnap) {
                         final allChats = chatSnap.data ?? [];
                         final chats = allChats.where((c) {
