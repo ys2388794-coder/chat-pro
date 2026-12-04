@@ -82,12 +82,18 @@ jobs:
           failed=""
           for f in $(find test -name '*_test.dart' | sort); do
             echo "::group::$f"
-            flutter test --no-pub --reporter expanded "$f" 2>&1 | tail -n 60
-            status=${PIPESTATUS[0]}
+            flutter test --no-pub --reporter expanded "$f" > /tmp/t.log 2>&1
+            status=$?
+            tail -n 40 /tmp/t.log
             echo "::endgroup::"
             if [ "$status" -ne 0 ]; then
               failed="$failed $f"
               echo "::error title=failing-test::$f"
+              # The message that actually explains the failure.
+              grep -nE 'Expected:|Actual:|Which:|TestFailure|The following (assertion|.*) was thrown|overflowed by|No Material widget|EXCEPTION CAUGHT|Bad state|was thrown' /tmp/t.log \
+                | head -n 12 | while IFS= read -r line; do
+                echo "::error title=$f::${line}"
+              done
             fi
           done
           if [ -n "$failed" ]; then
