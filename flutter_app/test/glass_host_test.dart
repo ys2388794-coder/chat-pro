@@ -28,7 +28,6 @@ void main() {
   testWidgets('a surface under the host is glass, and goes flat with the switch',
       (tester) async {
     final controller = GlassSettingsController(db: db);
-    addTearDown(controller.dispose);
 
     await tester.pumpWidget(
       ProviderScope(
@@ -63,7 +62,6 @@ void main() {
   testWidgets('a pushed route is inside the host, so its surfaces are glass',
       (tester) async {
     final controller = GlassSettingsController(db: db);
-    addTearDown(controller.dispose);
     final navigator = GlobalKey<NavigatorState>();
 
     await tester.pumpWidget(

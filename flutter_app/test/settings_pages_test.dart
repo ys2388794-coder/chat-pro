@@ -178,6 +178,12 @@ void main() {
 
   testWidgets('the appearance page shows the live frame rate and the tier in force', (tester) async {
     await pump(tester, const SettingsAppearancePage());
+    // The page is a ListView, so a row below the fold is not built at all:
+    // give the test a viewport tall enough to hold the whole page.
+    tester.view.physicalSize = const Size(600, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester.pump();
     expect(find.text('Live frame rate'), findsOneWidget);
     expect(find.textContaining('fps'), findsOneWidget);
     final container = ProviderScope.containerOf(tester.element(find.byType(SettingsAppearancePage)));

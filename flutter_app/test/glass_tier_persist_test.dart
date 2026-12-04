@@ -28,7 +28,11 @@ void main() {
   testWidgets('the tier picked in Settings is stored and restored',
       (tester) async {
     final controller = GlassSettingsController(db: db);
-    addTearDown(controller.dispose);
+    // The appearance page is a ListView: give the test a viewport tall enough
+    // to build every row, so the tier rows are really in the tree.
+    tester.view.physicalSize = const Size(600, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
       ProviderScope(
@@ -65,7 +69,11 @@ void main() {
   testWidgets('the reduce-effects switch is stored and restored',
       (tester) async {
     final controller = GlassSettingsController(db: db);
-    addTearDown(controller.dispose);
+    // The appearance page is a ListView: give the test a viewport tall enough
+    // to build every row, so the tier rows are really in the tree.
+    tester.view.physicalSize = const Size(600, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
       ProviderScope(
