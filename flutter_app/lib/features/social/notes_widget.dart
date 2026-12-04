@@ -512,10 +512,10 @@ class NotesTray extends ConsumerWidget {
 
         return SizedBox(
           key: const Key('notes_tray'),
-          height: 130,
+          height: 144,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             itemCount: friendNotes.length + 1,
             separatorBuilder: (_, __) => const SizedBox(width: 8),
             itemBuilder: (context, index) {

@@ -51,4 +51,29 @@ jobs:
 
       - name: Run unit and widget tests
         working-directory: ./flutter_app
-        run: flutter test
+        shell: bash
+        run: |
+          set +e
+          flutter test --reporter expanded > /tmp/flutter-test.log 2>&1
+          test_status=$?
+          set -e
+          cat /tmp/flutter-test.log
+          if [ "$test_status" -ne 0 ]; then
+            python3 - <<'PY'
+          from pathlib import Path
+          import re
+          text = Path('/tmp/flutter-test.log').read_text(errors='replace')
+          lines = text.splitlines()
+          out = []
+          for i, line in enumerate(lines):
+              if '[E]' in line or 'EXCEPTION' in line or 'Expected:' in line or 'Actual:' in line or 'overflowed' in line:
+                  start = max(0, i - 1)
+                  end = min(len(lines), i + 4)
+                  out.extend(lines[start:end])
+          for line in out[:30]:
+              clean = line.strip().replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+              if clean:
+                  print(f'::error::{clean[:300]}')
+          PY
+            exit "$test_status"
+          fi
