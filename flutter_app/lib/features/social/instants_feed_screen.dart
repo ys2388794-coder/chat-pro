@@ -154,7 +154,8 @@ class _InstantsFeedScreenState extends ConsumerState<InstantsFeedScreen> {
                     : _posts.isEmpty
                         ? const Center(child: Text('No Instants posted yet.'))
                         : ListView.separated(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                            // Clears the floating glass navigation pill.
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 116),
                             itemCount: _posts.length,
                             separatorBuilder: (_, __) => const SizedBox(height: 10),
                             itemBuilder: (_, i) {

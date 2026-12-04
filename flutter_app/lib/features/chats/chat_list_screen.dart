@@ -763,7 +763,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                         }
 
                         return ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 80),
+                          // Bottom padding clears the floating glass nav pill and the
+                          // floating action button.
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 150),
                           itemCount: chats.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 8),
                           itemBuilder: (context, idx) {

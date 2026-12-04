@@ -20,6 +20,10 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
+import '../../core/glass/glass_backdrop.dart';
+import '../../core/glass/glass_settings.dart';
+import '../../core/glass/liquid_glass_surface.dart';
+import '../../core/glass/glass_widgets.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/storage/supabase_storage_service.dart';
@@ -58,6 +62,7 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _textController = TextEditingController();
+
   final _scrollController = ScrollController();
   final _uuid = const Uuid();
 
@@ -939,173 +944,188 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final db = ref.watch(appDatabaseProvider);
     final title = (widget.title != null && widget.title!.isNotEmpty) ? widget.title! : _targetUid;
 
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: InkWell(
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => ContactInfoScreen(
-                conversationId: _targetUid,
-                peerUid: _isGroup ? null : _targetUid,
-                title: title,
-                avatar: widget.avatar ?? '💬',
-                kind: widget.kind,
+    // Liquid glass host for the composer: the scaffold is captured as the
+    // composite backdrop and only the input/send bar is drawn above it, so the
+    // bar lenses the wallpaper and the bubbles scrolling underneath. Bubbles
+    // stay flat.
+    return GlassScaffoldHost(
+      controller: ref.watch(glassSettingsProvider),
+      wallpaper: Container(
+        color: theme.brightness == Brightness.dark
+            ? AppTheme.whatsappBg
+            : const Color(0xFFEFEDFA),
+        child: CustomPaint(
+          painter: _DoodlePainter(theme.brightness == Brightness.dark),
+        ),
+      ),
+      content: Scaffold(
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: InkWell(
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ContactInfoScreen(
+                  conversationId: _targetUid,
+                  peerUid: _isGroup ? null : _targetUid,
+                  title: title,
+                  avatar: widget.avatar ?? '💬',
+                  kind: widget.kind,
+                ),
               ),
             ),
-          ),
-          child: Row(
-            children: [
-              CircleAvatar(
-                radius: 19,
-                backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                child: Text(widget.avatar ?? '💬', style: const TextStyle(fontSize: 18)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                    if (_presenceLabel != null)
-                      Text(_presenceLabel!,
-                          maxLines: 1,
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: _presenceLabel == 'online' || _presenceLabel == 'متصل الآن'
-                                ? AppTheme.accentGreen
-                                : theme.colorScheme.onSurfaceVariant,
-                          )),
-                  ],
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 19,
+                  backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                  child: Text(widget.avatar ?? '💬', style: const TextStyle(fontSize: 18)),
                 ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                      if (_presenceLabel != null)
+                        Text(_presenceLabel!,
+                            maxLines: 1,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: _presenceLabel == 'online' || _presenceLabel == 'متصل الآن'
+                                  ? AppTheme.accentGreen
+                                  : theme.colorScheme.onSurfaceVariant,
+                            )),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            if (!_isGroup) ...[
+              IconButton(
+                tooltip: _isArabic ? 'مكالمة فيديو' : 'Video call',
+                icon: const Icon(Icons.videocam_rounded),
+                onPressed: () => _startCall('video'),
+              ),
+              IconButton(
+                tooltip: _isArabic ? 'مكالمة صوتية' : 'Voice call',
+                icon: const Icon(Icons.call_rounded),
+                onPressed: () => _startCall('voice'),
               ),
             ],
-          ),
-        ),
-        actions: [
-          if (!_isGroup) ...[
             IconButton(
-              tooltip: _isArabic ? 'مكالمة فيديو' : 'Video call',
-              icon: const Icon(Icons.videocam_rounded),
-              onPressed: () => _startCall('video'),
-            ),
-            IconButton(
-              tooltip: _isArabic ? 'مكالمة صوتية' : 'Voice call',
-              icon: const Icon(Icons.call_rounded),
-              onPressed: () => _startCall('voice'),
+              tooltip: _isArabic ? 'بحث' : 'Search',
+              icon: const Icon(Icons.search_rounded),
+              onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(_isArabic ? 'استخدم البحث من قائمة المحادثات' : 'Use search from the chat list')),
+              ),
             ),
           ],
-          IconButton(
-            tooltip: _isArabic ? 'بحث' : 'Search',
-            icon: const Icon(Icons.search_rounded),
-            onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(_isArabic ? 'استخدم البحث من قائمة المحادثات' : 'Use search from the chat list')),
+        ),
+        body: Column(
+          children: [
+            const OneTimeTip(
+              tipKey: 'tip_voice_note',
+              icon: Icons.mic_rounded,
+              message: 'Hold the mic to record a voice note. Tap it to switch to a circular video note.',
             ),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          const OneTimeTip(
-            tipKey: 'tip_voice_note',
-            icon: Icons.mic_rounded,
-            message: 'Hold the mic to record a voice note. Tap it to switch to a circular video note.',
-          ),
-          const OneTimeTip(
-            tipKey: 'tip_schedule_msg',
-            icon: Icons.schedule_send_rounded,
-            message: 'Type a message, then long-press Send to schedule it for the perfect moment.',
-          ),
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                color: theme.brightness == Brightness.dark
-                    ? AppTheme.whatsappBg
-                    : const Color(0xFFEFEDFA),
-              ),
-              child: CustomPaint(
-                painter: _DoodlePainter(theme.brightness == Brightness.dark),
-                child: StreamBuilder<LocalAccount?>(
-                  stream: db.accountsDao.watchAllAccounts().map(
-                        (list) => list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull,
-                      ),
-                  builder: (context, accSnap) {
-                    final me = accSnap.data;
-                    if (me == null) return const SizedBox.shrink();
-                    return StreamBuilder<List<Message>>(
-                      stream: db.messagesDao.watchMessages(me.uid, _targetUid),
-                      builder: (context, snap) {
-                        final messages = snap.data ?? [];
-                        if (messages.isEmpty) {
-                          return Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(24),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: theme.colorScheme.surfaceContainerLow,
-                                      borderRadius: BorderRadius.circular(10),
+            const OneTimeTip(
+              tipKey: 'tip_schedule_msg',
+              icon: Icons.schedule_send_rounded,
+              message: 'Type a message, then long-press Send to schedule it for the perfect moment.',
+            ),
+            Expanded(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: theme.brightness == Brightness.dark
+                      ? AppTheme.whatsappBg
+                      : const Color(0xFFEFEDFA),
+                ),
+                child: CustomPaint(
+                  painter: _DoodlePainter(theme.brightness == Brightness.dark),
+                  child: StreamBuilder<LocalAccount?>(
+                    stream: db.accountsDao.watchAllAccounts().map(
+                          (list) => list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull,
+                        ),
+                    builder: (context, accSnap) {
+                      final me = accSnap.data;
+                      if (me == null) return const SizedBox.shrink();
+                      return StreamBuilder<List<Message>>(
+                        stream: db.messagesDao.watchMessages(me.uid, _targetUid),
+                        builder: (context, snap) {
+                          final messages = snap.data ?? [];
+                          if (messages.isEmpty) {
+                            return Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                      decoration: BoxDecoration(
+                                        color: theme.colorScheme.surfaceContainerLow,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        _isArabic
+                                            ? '🔒 الرسائل مشفرة من الطرف إلى الطرف'
+                                            : '🔒 Messages are end-to-end encrypted',
+                                        style: theme.textTheme.bodySmall,
+                                      ),
                                     ),
-                                    child: Text(
+                                    const SizedBox(height: 16),
+                                    Text(
                                       _isArabic
-                                          ? '🔒 الرسائل مشفرة من الطرف إلى الطرف'
-                                          : '🔒 Messages are end-to-end encrypted',
-                                      style: theme.textTheme.bodySmall,
+                                          ? 'لا توجد رسائل بعد — قل مرحباً لبدء المحادثة 👋'
+                                          : 'No messages yet — say hello to start the conversation 👋',
+                                      textAlign: TextAlign.center,
+                                      style: theme.textTheme.bodyMedium?.copyWith(
+                                        color: theme.colorScheme.onSurfaceVariant,
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  Text(
-                                    _isArabic
-                                        ? 'لا توجد رسائل بعد — قل مرحباً لبدء المحادثة 👋'
-                                        : 'No messages yet — say hello to start the conversation 👋',
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          );
-                        }
-                        return ListView.builder(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
-                          itemCount: messages.length,
-                          itemBuilder: (context, index) {
-                            final msg = messages[index];
-                            final isMe = msg.senderUid == me.uid;
-                            final replyMsg = msg.replyToId == null
-                                ? null
-                                : messages.where((m) => m.id == msg.replyToId).firstOrNull;
-                            return Dismissible(
-                              key: ValueKey('msg-${msg.id}'),
-                              direction: DismissDirection.startToEnd,
-                              confirmDismiss: (_) async {
-                                setState(() => _replyTo = msg);
-                                return false;
-                              },
-                              background: Container(
-                                alignment: Alignment.centerLeft,
-                                padding: const EdgeInsets.only(left: 14),
-                                child: Icon(Icons.reply_rounded, color: AppTheme.accentGreen),
-                              ),
-                              child: _bubble(msg, isMe, replyMsg, theme),
                             );
-                          },
-                        );
-                      },
-                    );
-                  },
+                          }
+                          return ListView.builder(
+                            controller: _scrollController,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                            itemCount: messages.length,
+                            itemBuilder: (context, index) {
+                              final msg = messages[index];
+                              final isMe = msg.senderUid == me.uid;
+                              final replyMsg = msg.replyToId == null
+                                  ? null
+                                  : messages.where((m) => m.id == msg.replyToId).firstOrNull;
+                              return Dismissible(
+                                key: ValueKey('msg-${msg.id}'),
+                                direction: DismissDirection.startToEnd,
+                                confirmDismiss: (_) async {
+                                  setState(() => _replyTo = msg);
+                                  return false;
+                                },
+                                background: Container(
+                                  alignment: Alignment.centerLeft,
+                                  padding: const EdgeInsets.only(left: 14),
+                                  child: Icon(Icons.reply_rounded, color: AppTheme.accentGreen),
+                                ),
+                                child: _bubble(msg, isMe, replyMsg, theme),
+                              );
+                            },
+                          );
+                        },
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
-          ),
-          _composer(theme),
-        ],
+            _composer(theme),
+          ],
+        ),
       ),
     );
   }
@@ -1287,10 +1307,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Widget _composer(ThemeData theme) {
+    final dark = theme.brightness == Brightness.dark;
     return SafeArea(
       top: false,
+      // Thin translucent capture channel: the chat wallpaper shows through
+      // around the floating glass bar, which is what the bar refracts.
       child: Container(
-        color: theme.brightness == Brightness.dark ? AppTheme.panelBg : theme.colorScheme.surface,
+        color: (dark ? AppTheme.whatsappBg : theme.colorScheme.surface)
+            .withValues(alpha: 0.55),
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1363,11 +1387,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Expanded(
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(26),
-                    ),
+                  child: GlassInputBar(
+                    borderRadius: 26,
+                    padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
                     child: Row(
                       children: [
                         IconButton(
@@ -1421,29 +1443,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             _finishVoiceRecording(send: true);
                           }
                         },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutBack,
+                  child: LiquidGlassSurface(
+                    borderRadius: 24,
+                    thickness: 12,
+                    lensing: 0.85,
+                    specular: 1.05,
                     width: 48,
                     height: 48,
-                    decoration: BoxDecoration(
-                      color: _recording ? AppTheme.badgeCoral : AppTheme.accentGreen,
-                      shape: BoxShape.circle,
-                    ),
-                    child: IconButton(
-                      icon: Icon(
-                        _hasText
-                            ? Icons.send_rounded
-                            : _videoNoteMode
-                                ? Icons.videocam_rounded
-                                : Icons.mic_rounded,
-                        color: Colors.white,
-                      ),
-                      onPressed: _sending
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _sending
                           ? null
                           : _hasText
                               ? _sendMessage
                               : () => setState(() => _videoNoteMode = !_videoNoteMode),
+                      child: Center(
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutBack,
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: _recording ? AppTheme.badgeCoral : AppTheme.accentGreen,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            _hasText
+                                ? Icons.send_rounded
+                                : _videoNoteMode
+                                    ? Icons.videocam_rounded
+                                    : Icons.mic_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),

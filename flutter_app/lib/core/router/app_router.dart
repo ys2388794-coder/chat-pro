@@ -17,6 +17,10 @@ import '../../features/social/instants_feed_screen.dart';
 import '../../features/social/stories_screen.dart';
 import '../config/app_config.dart';
 import '../db/app_database.dart';
+import '../glass/glass_backdrop.dart';
+import '../glass/glass_coordinates.dart';
+import '../glass/glass_settings.dart';
+import '../glass/glass_widgets.dart';
 import '../network/relay_repository.dart';
 import '../network/webrtc_p2p_service.dart';
 import '../security/security_service.dart';
@@ -328,9 +332,22 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   int _tabIndex = 0;
 
   @override
+  void initState() {
+    super.initState();
+    // Measures this engine's FlutterFragCoord convention once (Skia reports
+    // logical px, Impeller may report raster px) so the glass shader cannot
+    // mis-scale its shape. Falls back to logical px when inconclusive.
+    GlassCoordinateProbe.warmUpAfterFirstFrame(
+      onMeasured: () {
+        if (mounted) ref.read(glassSettingsProvider).refreshEnvironment();
+      },
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final db = ref.watch(appDatabaseProvider);
+    final glass = ref.watch(glassSettingsProvider);
 
     return StreamBuilder<List<LocalAccount>>(
       stream: db.accountsDao.watchAllAccounts(),
@@ -338,83 +355,97 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         final accounts = accSnap.data ?? [];
         final me = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
 
-        return Scaffold(
-          extendBody: true,
-          body: IndexedStack(
-            index: _tabIndex,
-            children: const [
-              ChatListScreen(),
-              InstantsFeedScreen(),
-              CallsScreen(),
-              ProfileScreen(),
-            ],
+        // The whole shell sits inside the liquid-glass backdrop scope: the
+        // scaffold (app bar + tab content) is captured as composite/wallpaper
+        // layer and only the floating navigation pill is drawn above it as a
+        // glass overlay, so the pill refracts the page behind it.
+        return GlassScaffoldHost(
+          controller: glass,
+          // The bottom safe-area inset is handled by the overlay itself so the
+          // glass pill floats above the system gesture bar.
+          content: MediaQuery.removePadding(
+            context: context,
+            removeBottom: true,
+            child: Scaffold(
+              extendBody: true,
+              body: IndexedStack(
+                index: _tabIndex,
+                children: const [
+                  ChatListScreen(),
+                  InstantsFeedScreen(),
+                  CallsScreen(),
+                  ProfileScreen(),
+                ],
+              ),
+            ),
           ),
-          bottomNavigationBar: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-              child: Container(
-                height: 66,
-                decoration: BoxDecoration(
-                  color: theme.brightness == Brightness.dark
-                      ? const Color(0xFF161E24)
-                      : theme.colorScheme.surfaceContainerLowest,
-                  borderRadius: BorderRadius.circular(34),
-                  border: Border.all(
-                    color: theme.brightness == Brightness.dark
-                        ? const Color(0xFF27343C)
-                        : const Color(0xFFE2E6EE),
+          overlay: Align(
+            alignment: Alignment.bottomCenter,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                child: DecoratedBox(
+                  // Drop shadow lives on the host, not inside the glass shader,
+                  // so the refraction stays clean.
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(34),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        blurRadius: 18,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
                   ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.18),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
+                  child: GlassNavPill(
+                    height: 66,
+                    borderRadius: 34,
+                    child: Row(
+                      children: [
+                      _capsuleItem(
+                        context,
+                        index: 0,
+                        icon: Icons.chat_bubble_outline_rounded,
+                        selectedIcon: Icons.chat_bubble_rounded,
+                        label: 'Chats',
+                        badge: me == null
+                            ? null
+                            : StreamBuilder<List<Conversation>>(
+                                stream: db.chatsDao.watchConversations(me.uid),
+                                builder: (context, snap) {
+                                  final total = (snap.data ?? [])
+                                      .fold<int>(0, (sum, c) => sum + c.unreadCount);
+                                  if (total <= 0) return const SizedBox.shrink();
+                                  return _badge(context, total > 99 ? '99+' : '$total');
+                                },
+                              ),
+                      ),
+                      _capsuleItem(
+                        context,
+                        index: 1,
+                        icon: Icons.play_circle_outline_rounded,
+                        selectedIcon: Icons.play_circle_rounded,
+                        label: 'Instants',
+                      ),
+                      _capsuleItem(
+                        context,
+                        index: 2,
+                        icon: Icons.call_outlined,
+                        selectedIcon: Icons.call_rounded,
+                        label: 'Calls',
+                      ),
+                      _capsuleItem(
+                        context,
+                        index: 3,
+                        icon: Icons.person_outline_rounded,
+                        selectedIcon: Icons.person_rounded,
+                        label: 'Profile',
+                        avatarEmoji: me?.avatar,
+                      ),
+                      ],
                     ),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    _capsuleItem(
-                      context,
-                      index: 0,
-                      icon: Icons.chat_bubble_outline_rounded,
-                      selectedIcon: Icons.chat_bubble_rounded,
-                      label: 'Chats',
-                      badge: me == null
-                          ? null
-                          : StreamBuilder<List<Conversation>>(
-                              stream: db.chatsDao.watchConversations(me.uid),
-                              builder: (context, snap) {
-                                final total = (snap.data ?? [])
-                                    .fold<int>(0, (sum, c) => sum + c.unreadCount);
-                                if (total <= 0) return const SizedBox.shrink();
-                                return _badge(context, total > 99 ? '99+' : '$total');
-                              },
-                            ),
-                    ),
-                    _capsuleItem(
-                      context,
-                      index: 1,
-                      icon: Icons.play_circle_outline_rounded,
-                      selectedIcon: Icons.play_circle_rounded,
-                      label: 'Instants',
-                    ),
-                    _capsuleItem(
-                      context,
-                      index: 2,
-                      icon: Icons.call_outlined,
-                      selectedIcon: Icons.call_rounded,
-                      label: 'Calls',
-                    ),
-                    _capsuleItem(
-                      context,
-                      index: 3,
-                      icon: Icons.person_outline_rounded,
-                      selectedIcon: Icons.person_rounded,
-                      label: 'Profile',
-                      avatarEmoji: me?.avatar,
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -453,59 +484,63 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       child: InkWell(
         borderRadius: BorderRadius.circular(30),
         onTap: () => setState(() => _tabIndex = index),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          margin: const EdgeInsets.all(6),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-          decoration: BoxDecoration(
-            color: selected
-                ? theme.colorScheme.primary.withValues(alpha: 0.16)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(26),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  if (avatarEmoji != null && index == 3)
-                    CircleAvatar(
-                      radius: 12,
-                      backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                      child: Text(avatarEmoji, style: const TextStyle(fontSize: 13)),
-                    )
-                  else
-                    Icon(
-                      selected ? selectedIcon : icon,
-                      size: 23,
-                      color: selected
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.onSurfaceVariant,
-                    ),
-                  if (badge != null)
-                    PositionedDirectional(
-                      top: -5,
-                      end: -12,
-                      child: badge,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 10.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
+        // Centers the icon+label block inside the fixed-height glass pill
+        // (Expanded stretches, a bare Column would stick to the top).
+        child: Center(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            margin: const EdgeInsets.all(6),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+            decoration: BoxDecoration(
+              color: selected
+                  ? theme.colorScheme.primary.withValues(alpha: 0.16)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(26),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (avatarEmoji != null && index == 3)
+                      CircleAvatar(
+                        radius: 12,
+                        backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                        child: Text(avatarEmoji, style: const TextStyle(fontSize: 13)),
+                      )
+                    else
+                      Icon(
+                        selected ? selectedIcon : icon,
+                        size: 23,
+                        color: selected
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                    if (badge != null)
+                      PositionedDirectional(
+                        top: -5,
+                        end: -12,
+                        child: badge,
+                      ),
+                  ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10.5,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: selected
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

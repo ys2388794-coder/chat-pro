@@ -631,7 +631,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.only(bottom: 96),
+        // Clears the floating glass navigation pill.
+        padding: const EdgeInsets.only(bottom: 128),
         children: [
           // ── Facebook-style cover with camera badge ──
           Stack(

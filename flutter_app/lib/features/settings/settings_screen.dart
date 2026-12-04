@@ -9,6 +9,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/glass/glass_settings.dart';
+import '../../core/glass/glass_tier.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/router/app_router.dart';
 import '../../core/security/security_service.dart';
@@ -534,6 +536,80 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       },
                     ),
                     const SizedBox(height: 12),
+                    const Divider(height: 20),
+                    Consumer(
+                      builder: (consumerContext, consumerRef, _) {
+                        final glass = consumerRef.watch(glassSettingsProvider);
+                        final isArabic =
+                            Localizations.localeOf(consumerContext).languageCode == 'ar';
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              secondary: const Icon(Icons.blur_on_rounded),
+                              title: Text(
+                                isArabic
+                                    ? 'تقليل المؤثرات البصرية'
+                                    : 'Reduce visual effects',
+                              ),
+                              subtitle: Text(
+                                isArabic
+                                    ? 'أسطح مسطحة بتصميم Material 3 بدلًا من الزجاج السائل'
+                                    : 'Use flat Material 3 surfaces instead of liquid glass',
+                              ),
+                              value: glass.reduceEffects,
+                              onChanged: (v) => glass.reduceEffects = v,
+                            ),
+                            if (!glass.reduceEffects)
+                              Padding(
+                                padding: const EdgeInsetsDirectional.only(top: 2, bottom: 6),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        isArabic
+                                            ? 'جودة الزجاج السائل (تُخفَّض تلقائيًا للحفاظ على 60 إطارًا/ثانية)'
+                                            : 'Liquid glass quality (auto-lowered to protect 60 fps)',
+                                        style: theme.textTheme.bodySmall?.copyWith(
+                                          color: theme.colorScheme.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    DropdownButton<GlassTier>(
+                                      value: glass.tier,
+                                      underline: const SizedBox.shrink(),
+                                      isDense: true,
+                                      onChanged: (t) {
+                                        if (t != null) glass.setTier(t);
+                                      },
+                                      items: GlassTier.values
+                                          .map(
+                                            (t) => DropdownMenuItem<GlassTier>(
+                                              value: t,
+                                              child: Text(
+                                                isArabic
+                                                    ? switch (t) {
+                                                        GlassTier.full => 'كامل',
+                                                        GlassTier.reduced => 'مخفّض',
+                                                        GlassTier.staticTexture => 'ثابت',
+                                                      }
+                                                    : t.label,
+                                                style: theme.textTheme.labelLarge,
+                                              ),
+                                            ),
+                                          )
+                                          .toList(),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                    const Divider(height: 1),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.widgets_outlined),

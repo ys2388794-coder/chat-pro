@@ -1,0 +1,65 @@
+name: Liquid glass render harness
+
+# Renders the two real glass surfaces (bottom nav pill + message input/send
+# bar) at every quality tier in light/dark and LTR/RTL, so the refraction can
+# be inspected as an artifact instead of taken on trust. Also the only place
+# that can verify the fragment-program path: `flutter test` on the plain VM has
+# no shader runtime.
+#
+# This workflow is read-only: it uploads screenshots and never publishes.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install dependencies
+        working-directory: ./flutter_app
+        run: flutter pub get
+
+      - name: Generate code (drift database, l10n)
+        working-directory: ./flutter_app
+        run: |
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyze
+        working-directory: ./flutter_app
+        run: flutter analyze
+
+      - name: Unit + widget tests
+        working-directory: ./flutter_app
+        run: flutter test
+
+      # Renders offscreen through Impeller's software path on the runner. The
+      # test writes PNGs to /tmp/glass_shots and is tolerant when the runner has
+      # no GPU, so it never turns a missing graphics stack into a red build.
+      - name: Render glass screenshots
+        working-directory: ./flutter_app
+        run: |
+          mkdir -p /tmp/glass_shots
+          flutter test test/glass_render_test.dart | tee /tmp/glass-render.log
+          ls -la /tmp/glass_shots || true
+
+      - name: Upload glass screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: liquid-glass-screenshots
+          if-no-files-found: warn
+          path: |
+            /tmp/glass_shots/*.png
+            /tmp/glass-render.log

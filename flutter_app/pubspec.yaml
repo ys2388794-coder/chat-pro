@@ -81,6 +81,13 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   generate: true
+  # Liquid-glass refraction shaders (runtime fragment programs).
+  # liquid_glass.frag: the glass itself (edge lensing, interior magnification,
+  # specular). glass_probe.frag: one-shot FlutterFragCoord convention probe so
+  # the shape cannot be mis-scaled on Impeller.
+  shaders:
+    - shaders/liquid_glass.frag
+    - shaders/glass_probe.frag
   assets:
     - assets/images/
     - assets/stickers/
