@@ -378,18 +378,18 @@ class ClerkAuthService {
   Future<void> signOut() async {
     try {
       // End the active session on the native API (there is no
-      // POST /client/sign_out — that returned 405). Preferred form is
-      // DELETE /v1/client/sessions/<session_id>; if the instance
-      // rejects it, fall back to POST .../sessions/<id>/remove. The
-      // call is always made when a session is known.
+      // POST /client/sign_out — that returned 405). This instance
+      // REJECTS DELETE /v1/client/sessions/<session_id> with HTTP 405;
+      // the native sign-out it accepts is DELETE /v1/client/sessions
+      // (no id, returns 200), with POST .../sessions/<id>/remove as
+      // the fallback when a session id is known. The call is always
+      // made.
       final sessionId = await _storage.read(key: _sessionKey);
-      if (sessionId != null && sessionId.isNotEmpty) {
-        final status = await _delete('/client/sessions/$sessionId');
-        if (status >= 400) {
-          await _post('/client/sessions/$sessionId/remove', const {});
-        }
-      } else {
-        await _delete('/client/sessions');
+      final status = await _delete('/client/sessions');
+      if (status >= 400 &&
+          sessionId != null &&
+          sessionId.isNotEmpty) {
+        await _post('/client/sessions/$sessionId/remove', const {});
       }
     } catch (_) {
       // Local sign-out always proceeds.
@@ -588,10 +588,10 @@ class ClerkAuthService {
     }
   }
 
-  /// DELETE with the native client token (ClerkJS signs out via
-  /// `DELETE /v1/client/sessions/<id>`; there is no POST
-  /// /client/sign_out). Returns the HTTP status so callers can fall
-  /// back to the POST .../remove form when the instance rejects it.
+  /// DELETE with the native client token (this instance signs out via
+  /// `DELETE /v1/client/sessions` — the `<id>` form returns 405, and
+  /// there is no POST /client/sign_out). Returns the HTTP status so
+  /// callers can fall back to the POST .../remove form when needed.
   Future<int> _delete(String path) async {
     await _printTokenState('DELETE', path);
     http.Response response;
