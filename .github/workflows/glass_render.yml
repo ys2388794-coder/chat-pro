@@ -97,27 +97,26 @@ jobs:
             exit 1
           fi
 
-      - name: Summarize render report
+      - name: Self-test the refraction probe
+        if: always()
+        working-directory: ./flutter_app
+        shell: bash
+        run: python3 tool/probe_glass_refraction_test.py
+
+      - name: Probe refraction in the rendered frames
         if: always()
         working-directory: ./flutter_app
         shell: bash
         run: |
-          cat > /tmp/summarize_glass.py <<'PY'
-          import json
-          rows = json.load(open('/tmp/glass_shots/report.json'))
-          for r in rows:
-              print("%s: path=%s tier=%s shader=%s captures=%s colors=%s" % (
-                  r['case'], r['renderPath'], r['tier'],
-                  r['shaderProgramLoaded'], r['backdropCaptureCount'],
-                  r.get('distinctColors')))
-          PY
           if [ -f /tmp/glass_shots/report.json ]; then
-            python3 /tmp/summarize_glass.py | tee /tmp/report-summary.txt
-            head -n 12 /tmp/report-summary.txt | while IFS= read -r line; do
-              echo "::notice title=glass render::${line}"
+            python3 "$GITHUB_WORKSPACE/flutter_app/tool/probe_glass_refraction.py" \
+              /tmp/glass_shots/report.json | tee /tmp/glass-probe.txt
+            grep -nE 'REFRACTION|NOT-REFRACTING|GLASS-PROBE' /tmp/glass-probe.txt \
+              | head -n 20 | while IFS= read -r line; do
+              echo "::notice title=glass refraction::${line}"
             done
           else
-            echo "::warning title=glass render::report.json missing"
+            echo "::warning title=glass refraction::report.json missing"
           fi
 
       - name: Upload glass screenshots
@@ -130,3 +129,4 @@ jobs:
             /tmp/glass_shots/*.ppm
             /tmp/glass_shots/*.json
             /tmp/glass-render.log
+            /tmp/glass-probe.txt

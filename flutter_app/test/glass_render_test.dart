@@ -30,6 +30,16 @@ import 'support/glass_test_theme.dart';
 /// produce captures (so a CI runner never reports a silently empty harness).
 Map<String, Object?>? _lastShotDiagnostics;
 
+/// Global (logical px) rect of the first widget of [type].
+Rect _globalRect(WidgetTester tester, Type type) {
+  final finder = find.byType(type);
+  if (finder.evaluate().isEmpty) return Rect.zero;
+  final box = tester.renderObject<RenderBox>(finder.first);
+  return box.localToGlobal(Offset.zero) & box.size;
+}
+
+List<double> _rect(Rect r) => [r.left, r.top, r.width, r.height];
+
 Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
   await tester.runAsync(() async {
     final boundary = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
@@ -373,6 +383,23 @@ Future<void> _capture(
     tester.element(find.byType(GlassInputBar)),
   );
   final diag = _lastShotDiagnostics;
+  final pill = _globalRect(tester, GlassNavPill);
+  final bar = _globalRect(tester, GlassInputBar);
+  final shaderLoadable = scope.debugProgramLoaded;
+  final String renderPath;
+  if (reduce) {
+    renderPath = 'flat-material3';
+  } else if (!shaderLoadable) {
+    renderPath = 'flat-material3(no-shader-runtime)';
+  } else if (tier == GlassTier.staticTexture) {
+    // Pre-rendered refraction: the texture is baked with the same shader, no
+    // live capture needed.
+    renderPath = 'static-glass-texture';
+  } else {
+    renderPath = scope.debugCaptureCount > 0
+        ? 'refraction'
+        : 'refraction(no-backdrop-yet)';
+  }
   _report.add({
     'case': name,
     'png': '/tmp/glass_shots/$name.png',
@@ -384,15 +411,15 @@ Future<void> _capture(
     'reduceEffects': reduce,
     'dark': dark,
     'rtl': rtl,
-    'shaderProgramLoaded': scope.debugProgramLoaded,
+    'shaderProgramLoaded': shaderLoadable,
     'liveCompositionRequested': _liveComposition,
     'backdropCaptureCount': scope.debugCaptureCount,
     'capturedBackdrop': data?.compositeImage() != null,
-    'renderPath': reduce
-        ? 'flat-material3'
-        : (scope.debugProgramLoaded && scope.debugCaptureCount > 0
-            ? 'refraction'
-            : 'flat-material3(no-shader-runtime)'),
+    'renderPath': renderPath,
+    // Logical-pixel geometry of the two glass surfaces, so the refraction probe
+    // knows exactly where to look (captures are 2x, so multiply by 2).
+    'pillRect': _rect(pill),
+    'barRect': _rect(bar),
   });
 
   // Unmount so the scope's idle-refresh timer is cancelled.
