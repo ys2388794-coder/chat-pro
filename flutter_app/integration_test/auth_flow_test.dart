@@ -16,11 +16,27 @@ import 'package:integration_test/integration_test.dart';
 /// the test and never logged. When the backend keys are not provided
 /// via --dart-define the test exits early (counts as passed) so local
 /// runs without secrets stay green.
+/// Long random password, generated fresh per run and never logged.
+/// 24 chars with at least one lower/upper/digit/symbol so it always
+/// clears Clerk's minimum length and is never a breached password.
+/// (The only literal passwords in this file are the negative-test
+/// fixtures — too short / known-breached — which are never used as a
+/// real account password.)
 String _randomPassword() {
-  const chars =
-      'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#%';
+  const lower = 'abcdefghijklmnopqrstuvwxyz';
+  const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const digits = '0123456789';
+  const symbols = '!@#%';
+  const all = '$lower$upper$digits$symbols';
   final rnd = Random.secure();
-  return List.generate(14, (_) => chars[rnd.nextInt(chars.length)]).join();
+  final chars = <String>[
+    lower[rnd.nextInt(lower.length)],
+    upper[rnd.nextInt(upper.length)],
+    digits[rnd.nextInt(digits.length)],
+    symbols[rnd.nextInt(symbols.length)],
+    ...List.generate(20, (_) => all[rnd.nextInt(all.length)]),
+  ]..shuffle(rnd);
+  return chars.join();
 }
 
 void main() {
@@ -78,6 +94,9 @@ void main() {
       );
 
       // ── Breached password is rejected (compromised-password check) ──
+      // 'password123' below is the intentionally known-breached
+      // negative-test fixture (never an account password); real test
+      // accounts use the long random per-run password above.
       await expectLater(
         clerk.signUp(
           email: emailA,
@@ -93,6 +112,14 @@ void main() {
       );
 
       // ── Sign-up succeeds; wrong code first, then the test code ──
+      // 424242 only works for +clerk_test addresses — prove the exact
+      // address under verification carries it (emails are test data;
+      // passwords are never logged).
+      expect(emailA.contains('+clerk_test'), isTrue);
+      expect(emailB.contains('+clerk_test'), isTrue);
+      // ignore: avoid_print
+      print('CLERK-DIAG verify sign-up email=$emailA '
+          'containsPlusClerkTest=${emailA.contains('+clerk_test')}');
       final signUp = await clerk.signUp(
         email: emailA,
         password: password,
@@ -243,6 +270,12 @@ void main() {
         try {
           for (var i = 0; i < addresses.length; i++) {
             final address = addresses[i];
+            // 424242 only works for +clerk_test addresses — assert and
+            // log the exact address under verification each time.
+            expect(address.contains('+clerk_test'), isTrue);
+            // ignore: avoid_print
+            print('CLERK-DIAG gmail verify email=$address '
+                'containsPlusClerkTest=${address.contains('+clerk_test')}');
             final signUp = await clerk.signUp(
               email: address,
               password: password,

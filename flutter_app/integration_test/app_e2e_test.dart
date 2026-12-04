@@ -35,11 +35,24 @@ import 'package:integration_test/integration_test.dart';
 /// the browser opens, then the test ends.
 ///
 /// When backend keys are absent the test exits early (counts as passed).
+/// Long random password, generated fresh per run and never logged.
+/// 24 chars with at least one lower/upper/digit/symbol so it always
+/// clears Clerk's minimum length and is never a breached password.
 String _randomPassword() {
-  const chars =
-      'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#%';
+  const lower = 'abcdefghijklmnopqrstuvwxyz';
+  const upper = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const digits = '0123456789';
+  const symbols = '!@#%';
+  const all = '$lower$upper$digits$symbols';
   final rnd = Random.secure();
-  return List.generate(14, (_) => chars[rnd.nextInt(chars.length)]).join();
+  final chars = <String>[
+    lower[rnd.nextInt(lower.length)],
+    upper[rnd.nextInt(upper.length)],
+    digits[rnd.nextInt(digits.length)],
+    symbols[rnd.nextInt(symbols.length)],
+    ...List.generate(20, (_) => all[rnd.nextInt(all.length)]),
+  ]..shuffle(rnd);
+  return chars.join();
 }
 
 Future<void> _pumpFor(WidgetTester tester, Duration d) async {
@@ -128,6 +141,11 @@ Future<ClerkUser> _createUser(
     username: username,
     displayName: displayName,
   );
+  // The 424242 test code only works for +clerk_test addresses; prove
+  // the exact address being verified carries it (never log passwords).
+  // ignore: avoid_print
+  print('CLERK-DIAG verify sign-up email=$email '
+      'containsPlusClerkTest=${email.contains('+clerk_test')}');
   final user = result.user ??
       await clerk.verifySignUpCode(signUpId: result.signUpId!, code: '424242');
   // Fresh Clerk client for the next flow (mirrors app account switching).

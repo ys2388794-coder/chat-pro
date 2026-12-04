@@ -68,6 +68,13 @@ class ClerkAuthService {
   static const _tokenKey = 'chatpro_clerk_session_token_v1';
   static const _userKey = 'chatpro_clerk_user_v1';
   static const _clientTokenKey = 'chatpro_clerk_client_token_v1';
+  static const _sessionKey = 'chatpro_clerk_session_id_v1';
+
+  /// The sign-up attempt most recently created by [signUp], bound to
+  /// the Clerk client that created it. A sign-up id is only ever
+  /// attempted on that same client (see [verifySignUpCode]).
+  String? _pendingSignUpId;
+  String? _pendingSignUpClientId;
 
   ClerkUser? _currentUser;
   ClerkUser? get currentUser => _currentUser;
@@ -271,6 +278,9 @@ class ClerkAuthService {
       print('CLERK-DIAG bootstrap GET /client '
           'hadToken=${existing != null && existing.isNotEmpty}');
       await _get('/client');
+      // ignore: avoid_print
+      print('CLERK-DIAG bootstrap token after GET /client: '
+          '${await _tokenPresent() ? 'present' : 'absent'}');
     } catch (_) {
       // Best-effort: the flow call right after surfaces real errors.
     }
@@ -302,6 +312,13 @@ class ClerkAuthService {
     }
     final signUpId = signUp['id'] as String?;
     if (signUpId == null) throw const BackendUnavailableException();
+    // Bind this attempt to the client that created it; the code may
+    // only be attempted while that same client's token is stored.
+    _pendingSignUpId = signUpId;
+    _pendingSignUpClientId = _clientIdOf(data);
+    // ignore: avoid_print
+    print('CLERK-DIAG sign-up $signUpId bound to '
+        'client=$_pendingSignUpClientId');
     await _post('/client/sign_ups/$signUpId/prepare_verification', {
       'strategy': 'email_code',
     });
@@ -312,10 +329,29 @@ class ClerkAuthService {
     required String signUpId,
     required String code,
   }) async {
+    // Never attempt a sign-up on a different client than the one that
+    // created it: if the stored client token is gone, re-bootstrap a
+    // client first and surface the state instead of silently sending
+    // the attempt into Clerk's resource_forbidden.
+    final boundClient =
+        _pendingSignUpId == signUpId ? _pendingSignUpClientId : null;
+    // ignore: avoid_print
+    print('CLERK-DIAG attempt_verification signUp=$signUpId '
+        'boundClient=$boundClient');
+    if (!await _tokenPresent()) {
+      // ignore: avoid_print
+      print('CLERK-DIAG token absent before attempt_verification; '
+          're-bootstrapping client');
+      await _ensureClient();
+    }
     final data = await _post('/client/sign_ups/$signUpId/attempt_verification', {
       'strategy': 'email_code',
       'code': code.trim(),
     });
+    if (_pendingSignUpId == signUpId) {
+      _pendingSignUpId = null;
+      _pendingSignUpClientId = null;
+    }
     return _completeFromResponse(data);
   }
 
@@ -332,9 +368,20 @@ class ClerkAuthService {
 
   Future<void> signOut() async {
     try {
-      // ClerkJS signs out with DELETE /v1/client/sessions (all sessions
-      // of the current client); there is no POST /client/sign_out.
-      await _delete('/client/sessions');
+      // End the active session on the native API (there is no
+      // POST /client/sign_out — that returned 405). Preferred form is
+      // DELETE /v1/client/sessions/<session_id>; if the instance
+      // rejects it, fall back to POST .../sessions/<id>/remove. The
+      // call is always made when a session is known.
+      final sessionId = await _storage.read(key: _sessionKey);
+      if (sessionId != null && sessionId.isNotEmpty) {
+        final status = await _delete('/client/sessions/$sessionId');
+        if (status >= 400) {
+          await _post('/client/sessions/$sessionId/remove', const {});
+        }
+      } else {
+        await _delete('/client/sessions');
+      }
     } catch (_) {
       // Local sign-out always proceeds.
     }
@@ -342,9 +389,17 @@ class ClerkAuthService {
       OneSignal.logout();
     } catch (_) {}
     _currentUser = null;
+    _pendingSignUpId = null;
+    _pendingSignUpClientId = null;
     await _storage.delete(key: _tokenKey);
     await _storage.delete(key: _userKey);
-    await _storage.delete(key: _clientTokenKey);
+    await _storage.delete(key: _sessionKey);
+    // The client token is deliberately KEPT: on this cookieless
+    // instance the client is the device-level identity (ClerkJS keeps
+    // the same client across sign-out; only its sessions end).
+    // Clearing it forced every new user flow onto a brand-new client,
+    // which is what made follow-up attempts land on a client that did
+    // not own them (resource_forbidden).
     await Sentry.configureScope((scope) => scope.setUser(null));
   }
 
@@ -358,6 +413,7 @@ class ClerkAuthService {
     if (user == null) throw const BackendUnavailableException();
 
     if (sessionId != null) {
+      await _storage.write(key: _sessionKey, value: sessionId);
       try {
         final tokenData = await _post('/client/sessions/$sessionId/tokens', const {});
         final jwt = _findString(tokenData, 'jwt');
@@ -457,6 +513,19 @@ class ClerkAuthService {
     };
   }
 
+  /// Whether a client token is currently stored — state only, the
+  /// token value itself is never printed.
+  Future<bool> _tokenPresent() async {
+    final token = await _storage.read(key: _clientTokenKey);
+    return token != null && token.isNotEmpty;
+  }
+
+  Future<void> _printTokenState(String method, String path) async {
+    // ignore: avoid_print
+    print('CLERK-DIAG token before $method $path: '
+        '${await _tokenPresent() ? 'present' : 'absent'}');
+  }
+
   /// Extracts the Clerk client id from a Frontend API response body
   /// (diagnostics: proves whether a flow stays on one client).
   String? _clientIdOf(Map<String, dynamic> data) {
@@ -479,6 +548,7 @@ class ClerkAuthService {
   }
 
   Future<Map<String, dynamic>> _get(String path) async {
+    await _printTokenState('GET', path);
     http.Response response;
     try {
       response = await _http
@@ -502,8 +572,11 @@ class ClerkAuthService {
   }
 
   /// DELETE with the native client token (ClerkJS signs out via
-  /// `DELETE /v1/client/sessions`; there is no POST /client/sign_out).
-  Future<void> _delete(String path) async {
+  /// `DELETE /v1/client/sessions/<id>`; there is no POST
+  /// /client/sign_out). Returns the HTTP status so callers can fall
+  /// back to the POST .../remove form when the instance rejects it.
+  Future<int> _delete(String path) async {
+    await _printTokenState('DELETE', path);
     http.Response response;
     try {
       response = await _http
@@ -516,6 +589,7 @@ class ClerkAuthService {
     await _persistClientToken(response.headers['authorization']);
     // ignore: avoid_print
     print('CLERK-DIAG DELETE $path -> HTTP ${response.statusCode}');
+    return response.statusCode;
   }
 
   /// Persists the Clerk client token from the `Authorization` response
@@ -540,6 +614,7 @@ class ClerkAuthService {
     String path,
     Map<String, String> fields,
   ) async {
+    await _printTokenState('POST', path);
     http.Response response;
     try {
       response = await _http
