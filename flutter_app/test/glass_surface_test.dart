@@ -3,7 +3,7 @@ import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/glass_widgets.dart';
 import 'package:chat_pro/core/glass/liquid_glass_surface.dart';
 import 'package:chat_pro/core/theme/app_theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Behavioural tests for the glass chrome.

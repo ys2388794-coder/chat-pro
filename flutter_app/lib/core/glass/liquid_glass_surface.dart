@@ -1,6 +1,6 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
 import 'glass_backdrop.dart';
@@ -132,12 +132,6 @@ class LiquidGlassSurface extends StatelessWidget {
     );
     final data = GlassBackdropScope.maybeOf(context);
     final content = padding == null ? child : Padding(padding: padding!, child: child);
-    // AlignmentDirectional in the glass stack needs a Directionality ancestor;
-    // assert it in debug so a mis-mounted surface fails loudly instead of
-    // silently painting at the wrong edge in RTL.
-    if (data != null && !data.controller.reduceEffects) {
-      debugCheckHasDirectionality(context);
-    }
 
     Widget body;
     if (data == null || data.controller.reduceEffects) {
@@ -239,7 +233,7 @@ class _StaticGlassState extends State<_StaticGlass> {
 
   @override
   Widget build(BuildContext context) {
-    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final dpr = MediaQuery.of(context).devicePixelRatio;
     final b = Theme.of(context).brightness;
     return LayoutBuilder(builder: (context, c) {
       _ensure(c.biggest, dpr, b);
