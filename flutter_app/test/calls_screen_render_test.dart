@@ -81,13 +81,24 @@ void main() {
     ],
   );
 
+  // Renders are written to a temp dir: CI runners have no /downloads and
+  // /downloads is not creatable there, which failed every test in this file.
+  final outDir = Directory('${Directory.systemTemp.path}/chat_pro_calls_renders')
+    ..createSync(recursive: true);
+
   Future<void> loadFonts() async {
     Future<void> reg(String fam, List<String> paths) async {
       final l = FontLoader(fam);
+      var added = false;
       for (final p in paths) {
-        l.addFont(Future.value(ByteData.sublistView(File(p).readAsBytesSync())));
+        final f = File(p);
+        // Font packages differ between machines; a missing file must not fail
+        // the layout assertions below.
+        if (!f.existsSync()) continue;
+        l.addFont(Future.value(ByteData.sublistView(f.readAsBytesSync())));
+        added = true;
       }
-      await l.load();
+      if (added) await l.load();
     }
 
     final m = '${Platform.environment['HOME']}/flutter/bin/cache/artifacts/material_fonts/';
@@ -141,7 +152,7 @@ void main() {
       final b = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
       final img = await tester.runAsync(() => b.toImage(pixelRatio: 1));
       final bytes = await tester.runAsync(() => img!.toByteData(format: ui.ImageByteFormat.png));
-      File('/downloads/renders/real_calls_state_${st}_ar.png')
+      File('${outDir.path}/real_calls_state_${st}_ar.png')
           .writeAsBytesSync(bytes!.buffer.asUint8List());
     });
   }
@@ -184,8 +195,8 @@ void main() {
         final b = key.currentContext!.findRenderObject() as RenderRepaintBoundary;
         final img = await tester.runAsync(() => b.toImage(pixelRatio: 1));
         final bytes = await tester.runAsync(() => img!.toByteData(format: ui.ImageByteFormat.png));
-        Directory('/downloads/renders').createSync(recursive: true);
-        File('/downloads/renders/real_$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+        File('${outDir.path}/real_$name.png')
+            .writeAsBytesSync(bytes!.buffer.asUint8List());
       });
     }
   }
