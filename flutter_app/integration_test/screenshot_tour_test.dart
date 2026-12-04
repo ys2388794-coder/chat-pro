@@ -170,18 +170,35 @@ Future<void> _uiSignIn(
       timeout: const Duration(seconds: 20));
 }
 
-const String _queueDir =
-    '/sdcard/Android/data/com.example.chat_pro/files/shotqueue';
+const List<String> _queueDirs = [
+  '/data/local/tmp/shotqueue',
+  '/sdcard/Android/data/com.example.chat_pro/files/shotqueue',
+];
+String? _activeQueueDir;
 
 /// Settles the UI, asks the host poller for a screenshot, and waits for
 /// confirmation. The poller (tool/screenshot_tour.sh) captures with
 /// `adb exec-out screencap`, so the PNG is the real device frame.
 Future<void> _shot(WidgetTester tester, String name) async {
   await _pumpFor(tester, const Duration(milliseconds: 1200));
-  final ready = File('$_queueDir/$name.ready');
-  await ready.create(recursive: true);
-  await ready.writeAsString('go');
-  final done = File('$_queueDir/$name.done');
+  File? ready;
+  for (final dir in _activeQueueDir == null ? _queueDirs : [_activeQueueDir!]) {
+    try {
+      final f = File('$dir/$name.ready');
+      await f.create(recursive: true);
+      await f.writeAsString('go');
+      ready = f;
+      _activeQueueDir = dir;
+      break;
+    } catch (e) {
+      // ignore: avoid_print
+      print('queue dir $dir not writable: $e');
+    }
+  }
+  if (ready == null) {
+    throw TestFailure('no writable screenshot queue dir');
+  }
+  final done = File('$_activeQueueDir/$name.done');
   final sw = Stopwatch()..start();
   while (!done.existsSync()) {
     if (sw.elapsed > const Duration(minutes: 4)) {
