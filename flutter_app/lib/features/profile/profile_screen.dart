@@ -318,7 +318,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final educationCtrl = TextEditingController(text: _education);
     final locationCtrl = TextEditingController(text: _location);
     final phoneCtrl = TextEditingController(text: _phone);
-    var coverHexLocal = _coverHex;
 
     final songs = List<FavoriteSong>.from(_profile.favoriteSongs);
     var selectedAvatar = _avatar;
@@ -355,7 +354,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               _education = educationCtrl.text.trim();
                               _location = locationCtrl.text.trim();
                               _phone = phoneCtrl.text.trim();
-                              _coverHex = coverHexLocal;
                               final updatedLinks = <String, String>{};
                               for (final entry in linkControllers.entries) {
                                 if (entry.value.text.trim().isNotEmpty) {
@@ -548,28 +546,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                const Text('Cover color', style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: ['#3390EC', '#25D366', '#5B4BDB', '#E53935', '#1E2433', '#F59E0B'].map((hex) {
-                    final selected = coverHexLocal == hex;
-                    return GestureDetector(
-                      onTap: () => setSheetState(() => coverHexLocal = hex),
-                      child: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: _hexToColor(hex),
-                          shape: BoxShape.circle,
-                          border: selected ? Border.all(color: Colors.white, width: 2.5) : null,
-                        ),
-                        child: selected ? const Icon(Icons.check_rounded, size: 16, color: Colors.white) : null,
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 10),
                 Row(
                   children: [
                     DropdownButton<String>(
@@ -746,7 +722,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         .toList();
 
     final db = ref.watch(appDatabaseProvider);
-    final cover = _hexToColor(_coverHex);
 
     return Scaffold(
       appBar: AppBar(
@@ -777,251 +752,250 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         // Clears the floating glass navigation pill.
         padding: const EdgeInsets.only(bottom: 128),
         children: [
-          // ── Facebook-style cover with camera badge ──
-          Stack(
-            clipBehavior: Clip.none,
+          // ── Header: photo with note bubble, identity beside it ──
+          Column(
             children: [
-              Container(
-                height: 168,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [cover, cover.withValues(alpha: 0.55)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                ),
-              ),
-              if (_isOwnProfile)
-                Positioned(
-                  right: 12,
-                  bottom: 12,
-                  child: _coverBadge(
-                    icon: Icons.camera_alt_rounded,
-                    onTap: _openEditProfileSheet,
-                  ),
-                ),
-            ],
-          ),
-          // ── Overlapping avatar + identity ──
-          Transform.translate(
-            offset: const Offset(0, -46),
-            child: Column(
-              children: [
-                Stack(
+              SizedBox(
+                height: 149,
+                width: double.infinity,
+                child: Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: theme.scaffoldBackgroundColor, width: 4),
-                      ),
-                      child: _isOwnProfile && _me != null
-                          ? ProfileNoteAvatar(me: _me!)
-                          : UserAvatar(avatar: _avatar, radius: 46, backgroundColor: theme.colorScheme.primaryContainer, emojiSize: 42),
-                    ),
-                    if (_isOwnProfile)
-                      Positioned(
-                        right: -2,
-                        bottom: 2,
-                        child: _coverBadge(
-                          icon: Icons.camera_alt_rounded,
-                          small: true,
-                          onTap: _openEditProfileSheet,
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _peerContact?.privateNickname ?? _displayName,
-                  style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-                ),
-                Text(
-                  '@$_username',
-                  style: theme.textTheme.bodyMedium?.copyWith(color: AppTheme.accentBlue),
-                ),
-                if (_profile.moodText.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Chip(
-                    avatar: Text(_profile.moodEmoji),
-                    label: Text(_profile.moodText),
-                  ),
-                ],
-                const SizedBox(height: 12),
-                // ── Counts row (Posts · Friends · Best streak) ──
-                if (_me != null)
-                  StreamBuilder<List<Contact>>(
-                    stream: db.contactsDao.watchContacts(_me!.uid),
-                    builder: (context, contactSnap) {
-                      final contacts = contactSnap.data ?? [];
-                      final bestStreak = contacts.fold<int>(
-                        0,
-                        (best, c) => c.streakCount > best ? c.streakCount : best,
-                      );
-                      return StreamBuilder<List<LocalStory>>(
-                        stream: db.socialDao.watchActiveStories(),
-                        builder: (context, storySnap) {
-                          final myStories = (storySnap.data ?? [])
-                              .where((s) => s.authorUid == _me!.uid)
-                              .length;
-                          return Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                            children: [
-                              _countStat(myStories.toString(), 'Posts'),
-                              _countStat(contacts.length.toString(), 'Friends'),
-                              _countStat('🔥 $bestStreak', 'Streak'),
-                            ],
-                          );
-                        },
-                      );
-                    },
-                  ),
-                if (_profile.bio.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 28),
-                    child: Text(
-                      _profile.bio,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 14),
-                if (_isOwnProfile)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.icon(
-                            style: FilledButton.styleFrom(backgroundColor: AppTheme.accentGreen),
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
-                            ),
-                            icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                            label: const Text('Add to story'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _openEditProfileSheet,
-                            icon: const Icon(Icons.edit_outlined, size: 18),
-                            label: const Text('Edit profile'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (!_isOwnProfile && _me != null) ...[
-                  const SizedBox(height: 14),
-                  // Facebook-style friend actions
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        Expanded(child: _friendButton()),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => ChatScreen(
-                                  peerUid: widget.peerUid,
-                                  title: _displayName,
+                    Positioned(
+                      left: 0,
+                      top: 0,
+                      child: SizedBox(
+                        width: 132,
+                        child: _isOwnProfile && _me != null
+                            ? ProfileNoteAvatar(me: _me!)
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 57),
+                                child: UserAvatar(
                                   avatar: _avatar,
-                                  kind: 'direct',
+                                  radius: 46,
+                                  backgroundColor: theme.colorScheme.primaryContainer,
+                                  emojiSize: 42,
                                 ),
                               ),
-                            ),
-                            icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-                            label: const Text('Message'),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
-                  ),
-                  if (_mutualFriends > 0) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      '$_mutualFriends mutual friends',
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    Positioned(
+                      left: 140,
+                      top: 28,
+                      right: 0,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _peerContact?.privateNickname ?? _displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '@$_username',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
+                          ),
+                          const SizedBox(height: 10),
+                          // The three counters with a real source: posts from
+                          // the active local stories, friends from the contacts
+                          // list, streak from the best streakCount on them.
+                          if (_me != null)
+                            StreamBuilder<List<Contact>>(
+                              stream: db.contactsDao.watchContacts(_me!.uid),
+                              builder: (context, contactSnap) {
+                                final contacts = contactSnap.data ?? [];
+                                final bestStreak = contacts.fold<int>(
+                                  0,
+                                  (best, c) => c.streakCount > best ? c.streakCount : best,
+                                );
+                                return StreamBuilder<List<LocalStory>>(
+                                  stream: db.socialDao.watchActiveStories(),
+                                  builder: (context, storySnap) {
+                                    final myStories = (storySnap.data ?? [])
+                                        .where((s) => s.authorUid == _me!.uid)
+                                        .length;
+                                    return Row(
+                                      children: [
+                                        Expanded(
+                                          child: Align(
+                                            alignment: AlignmentDirectional.centerStart,
+                                            child: _countStat(myStories.toString(), 'Posts'),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Align(
+                                            alignment: AlignmentDirectional.centerStart,
+                                            child: _countStat(contacts.length.toString(), 'Friends'),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Align(
+                                            alignment: AlignmentDirectional.centerStart,
+                                            child: _countStat('🔥 $bestStreak', 'Streak'),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                );
+                              },
+                            ),
+                        ],
+                      ),
                     ),
                   ],
-                  const SizedBox(height: 12),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      OutlinedButton.icon(
-                        icon: const Icon(Icons.edit_note_rounded, size: 18),
-                        label: const Text('Private Nickname'),
-                        onPressed: () async {
-                          final ctrl = TextEditingController(text: _peerContact?.privateNickname ?? '');
-                          await showDialog<void>(
-                            context: context,
-                            builder: (ctx) => AlertDialog(
-                              title: const Text('Private Custom Nickname'),
-                              content: TextField(
-                                controller: ctrl,
-                                decoration: const InputDecoration(hintText: 'Only visible to you'),
-                              ),
-                              actions: [
-                                TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-                                FilledButton(
-                                  onPressed: () async {
-                                    await ref
-                                        .read(appDatabaseProvider)
-                                        .contactsDao
-                                        .setNickname(_me!.uid, widget.peerUid!, ctrl.text);
-                                    await _loadProfile();
-                                    if (ctx.mounted) Navigator.of(ctx).pop();
-                                  },
-                                  child: const Text('Save'),
-                                ),
-                              ],
-                            ),
-                          );
-                          ctrl.dispose();
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      FilterChip(
-                        selected: _peerContact?.isCloseFriend ?? false,
-                        avatar: const Icon(Icons.stars_rounded, size: 16),
-                        label: const Text('Close Friend'),
-                        onSelected: (val) async {
-                          await ref
-                              .read(appDatabaseProvider)
-                              .contactsDao
-                              .setCloseFriend(_me!.uid, widget.peerUid!, val);
-                          await _loadProfile();
-                        },
-                      ),
-                    ],
+                ),
+              ),
+              if (_profile.bio.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                  child: Text(
+                    _profile.bio,
+                    style: theme.textTheme.bodyMedium?.copyWith(fontSize: 15, height: 1.35),
                   ),
-                ],
-                const SizedBox(height: 16),
-                // ── Filter pills ──
+                ),
+              const SizedBox(height: 14),
+              if (_isOwnProfile)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Row(
                     children: [
-                      for (final pill in const [('all', 'All'), ('media', 'Media'), ('about', 'About')])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(pill.$2),
-                            selected: _sectionFilter == pill.$1,
-                            onSelected: (_) => setState(() => _sectionFilter = pill.$1),
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(backgroundColor: AppTheme.accentGreen),
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
                           ),
+                          icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                          label: const Text('Add to story'),
                         ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _openEditProfileSheet,
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          label: const Text('Edit profile'),
+                        ),
+                      ),
                     ],
                   ),
                 ),
+              if (!_isOwnProfile && _me != null) ...[
+                const SizedBox(height: 14),
+                // Facebook-style friend actions
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Expanded(child: _friendButton()),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => ChatScreen(
+                                peerUid: widget.peerUid,
+                                title: _displayName,
+                                avatar: _avatar,
+                                kind: 'direct',
+                              ),
+                            ),
+                          ),
+                          icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
+                          label: const Text('Message'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_mutualFriends > 0) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '$_mutualFriends mutual friends',
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.edit_note_rounded, size: 18),
+                      label: const Text('Private Nickname'),
+                      onPressed: () async {
+                        final ctrl = TextEditingController(text: _peerContact?.privateNickname ?? '');
+                        await showDialog<void>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: const Text('Private Custom Nickname'),
+                            content: TextField(
+                              controller: ctrl,
+                              decoration: const InputDecoration(hintText: 'Only visible to you'),
+                            ),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+                              FilledButton(
+                                onPressed: () async {
+                                  await ref
+                                      .read(appDatabaseProvider)
+                                      .contactsDao
+                                      .setNickname(_me!.uid, widget.peerUid!, ctrl.text);
+                                  await _loadProfile();
+                                  if (ctx.mounted) Navigator.of(ctx).pop();
+                                },
+                                child: const Text('Save'),
+                              ),
+                            ],
+                          ),
+                        );
+                        ctrl.dispose();
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    FilterChip(
+                      selected: _peerContact?.isCloseFriend ?? false,
+                      avatar: const Icon(Icons.stars_rounded, size: 16),
+                      label: const Text('Close Friend'),
+                      onSelected: (val) async {
+                        await ref
+                            .read(appDatabaseProvider)
+                            .contactsDao
+                            .setCloseFriend(_me!.uid, widget.peerUid!, val);
+                        await _loadProfile();
+                      },
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+              // ── Filter pills ──
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  children: [
+                    for (final pill in const [('all', 'All'), ('media', 'Media'), ('about', 'About')])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(pill.$2),
+                          selected: _sectionFilter == pill.$1,
+                          onSelected: (_) => setState(() => _sectionFilter = pill.$1),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
               ],
             ),
-          ),
 
           if (_isOwnProfile && _me != null && _sectionFilter != 'about') ...[
             _ownMediaSection(db, _me!),
@@ -1336,21 +1310,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       if (val != null) return Color(val);
     }
     return AppTheme.accentBlue;
-  }
-
-  Widget _coverBadge({required IconData icon, required VoidCallback onTap, bool small = false}) {
-    return Material(
-      color: AppTheme.elevatedCard,
-      shape: const CircleBorder(side: BorderSide(color: Color(0xFF27343C))),
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: EdgeInsets.all(small ? 6 : 8),
-          child: Icon(icon, size: small ? 15 : 18, color: Colors.white),
-        ),
-      ),
-    );
   }
 
   Widget _countStat(String value, String label) {
