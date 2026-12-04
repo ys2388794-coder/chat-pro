@@ -69,8 +69,6 @@ jobs:
           api-level: 34
           arch: x86_64
           profile: pixel_6
-          disable-animations: true
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           working-directory: ./flutter_app
           script: |
             ec=0
@@ -82,6 +80,18 @@ jobs:
               --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > itest.log 2>&1 || ec=$?
             tail -n 5 itest.log || true
             exit $ec
+
+      - name: Probe workspace (diagnostics)
+        if: always()
+        working-directory: ./flutter_app
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, urllib.parse
+          lines = ["PWD=" + os.getcwd()]
+          lines.append(subprocess.run(["ls", "-la"], capture_output=True, text=True).stdout)
+          lines.append(subprocess.run(["find", os.environ.get("GITHUB_WORKSPACE", ".."), "-maxdepth", "3", "-name", "itest.log"], capture_output=True, text=True).stdout)
+          print("::error::PROBE::" + urllib.parse.quote("\n".join(lines)[-4000:], safe=""))
+          PY
 
       - name: Dump integration test log (diagnostics)
         if: failure()
