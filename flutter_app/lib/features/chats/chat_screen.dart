@@ -179,10 +179,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           .setString('remote_conv_$_targetUid', convId);
 
       final history = await chat.fetchMessages(convId);
-      for (final row in history) {
-        await _storeRemoteRow(me, row, countUnread: false);
+      if (history.isNotEmpty) {
+        // One transaction for the whole history, and one conversation update
+        // at the end: a write per row made the message watch stream re-emit
+        // once per message, so the thread rebuilt N times while opening.
+        final db = ref.read(appDatabaseProvider);
+        await db.transaction(() async {
+          for (final row in history) {
+            await _storeRemoteRow(me, row, countUnread: false, updateConversation: false);
+          }
+        });
+        await _updateConversationFrom(me, _newestRow(history), countUnread: false);
       }
-      if (mounted) _scrollToBottom();
+      if (mounted) _scrollToBottom(force: true);
 
       _remoteChannel = chat.subscribeToMessages(convId, (row) {
         unawaited(() async {
@@ -197,7 +206,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  Future<void> _storeRemoteRow(LocalAccount me, Map<String, dynamic> row, {required bool countUnread}) async {
+  Future<void> _storeRemoteRow(
+    LocalAccount me,
+    Map<String, dynamic> row, {
+    required bool countUnread,
+    bool updateConversation = true,
+  }) async {
     final db = ref.read(appDatabaseProvider);
     final senderUid = row['sender_id'] as String? ?? '';
     final isMe = senderUid == me.uid;
@@ -233,24 +247,56 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           createdAt: Value(created),
         ),
       );
-      final existing = await db.chatsDao.getConversation(me.uid, _targetUid);
-      await db.chatsDao.upsertConversation(
-        ConversationsCompanion(
-          id: Value(_targetUid),
-          ownerUid: Value(me.uid),
-          kind: const Value('direct'),
-          title: Value(widget.title ?? _targetUid),
-          avatar: Value(widget.avatar ?? '💬'),
-          lastMessagePreview: Value(_previewFor(row)),
-          lastMessageAt: Value(created),
-          unreadCount: Value(countUnread && !isMe
-              ? (existing?.unreadCount ?? 0) + 1
-              : (existing?.unreadCount ?? 0)),
-          isPinned: Value(existing?.isPinned ?? false),
-          isLocked: Value(existing?.isLocked ?? false),
-        ),
-      );
+      if (updateConversation) {
+        await _updateConversationFrom(me, row, countUnread: countUnread);
+      }
     } catch (_) {}
+  }
+
+  /// Upserts the conversation row from one message. Split out of
+  /// [_storeRemoteRow] so the history import can pay for it once instead of
+  /// once per message.
+  Future<void> _updateConversationFrom(
+    LocalAccount me,
+    Map<String, dynamic> row, {
+    required bool countUnread,
+  }) async {
+    final db = ref.read(appDatabaseProvider);
+    final senderUid = row['sender_id'] as String? ?? '';
+    final isMe = senderUid == me.uid;
+    final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
+    final existing = await db.chatsDao.getConversation(me.uid, _targetUid);
+    await db.chatsDao.upsertConversation(
+      ConversationsCompanion(
+        id: Value(_targetUid),
+        ownerUid: Value(me.uid),
+        kind: const Value('direct'),
+        title: Value(widget.title ?? _targetUid),
+        avatar: Value(widget.avatar ?? '💬'),
+        lastMessagePreview: Value(_previewFor(row)),
+        lastMessageAt: Value(created),
+        unreadCount: Value(countUnread && !isMe
+            ? (existing?.unreadCount ?? 0) + 1
+            : (existing?.unreadCount ?? 0)),
+        isPinned: Value(existing?.isPinned ?? false),
+        isLocked: Value(existing?.isLocked ?? false),
+      ),
+    );
+  }
+
+  /// The row with the latest `created_at`, so the conversation preview matches
+  /// the newest message regardless of the order history came back in.
+  static Map<String, dynamic> _newestRow(List<Map<String, dynamic>> rows) {
+    var newest = rows.first;
+    var newestAt = DateTime.tryParse(newest['created_at'] as String? ?? '');
+    for (final row in rows.skip(1)) {
+      final at = DateTime.tryParse(row['created_at'] as String? ?? '');
+      if (at != null && (newestAt == null || at.isAfter(newestAt))) {
+        newest = row;
+        newestAt = at;
+      }
+    }
+    return newest;
   }
 
   String _previewFor(Map<String, dynamic> row) {
