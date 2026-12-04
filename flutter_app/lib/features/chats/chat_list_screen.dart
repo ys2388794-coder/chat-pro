@@ -821,8 +821,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                                                     ? 'لا توجد مجموعات بعد.'
                                                     : 'No groups yet.',
                                                 _ => isAr
-                                                    ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة مشفرة.'
-                                                    : 'Search a @username above to start an E2EE conversation.',
+                                                    ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة.'
+                                                    : 'Search a @username above to start a conversation.',
                                               },
                                   ),
                           );
@@ -835,7 +835,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                               id: conv.id,
                               name: contactMap[conv.id]?.privateNickname ?? conv.title,
                               preview: conv.lastMessagePreview.isEmpty
-                                  ? (isArabic ? 'محادثة مشفرة من الطرف إلى الطرف' : 'End-to-end encrypted chat')
+                                  ? (isArabic ? 'لا توجد رسائل بعد' : 'No messages yet')
                                   : conv.lastMessagePreview,
                               timestamp: conv.lastMessageAt,
                               unreadCount: conv.unreadCount,
@@ -929,23 +929,6 @@ class _FirstRunEmpty extends StatelessWidget {
               onTap: onStart,
               accent: t.accent,
               underlined: true,
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(
-            EditorialTokens.rowPaddingH,
-            0,
-            EditorialTokens.rowPaddingH,
-            0,
-          ),
-          child: Text(
-            ar ? 'مشفّرة من الطرف إلى الطرف' : 'END-TO-END ENCRYPTED',
-            style: TextStyle(
-              fontSize: 11,
-              letterSpacing: 1.6,
-              fontWeight: FontWeight.w700,
-              color: soft,
             ),
           ),
         ),

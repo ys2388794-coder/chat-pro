@@ -387,11 +387,9 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(_t(
-              'Messages and calls in this chat are end-to-end encrypted. '
-                  'Compare this code with $_name in person or on another '
+              'Compare this code with $_name in person or on another '
                   'channel to verify the connection.',
-              'الرسائل والمكالمات في هذه المحادثة مشفّرة من الطرف إلى الطرف. '
-                  'قارن هذا الرمز مع $_name شخصياً أو عبر قناة أخرى للتحقق.',
+              'قارن هذا الرمز مع $_name شخصياً أو عبر قناة أخرى للتحقق.',
             )),
             const SizedBox(height: 16),
             SelectableText(
@@ -801,7 +799,7 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
         theme,
         icon: Icons.info_outline_rounded,
         title: _t('Security', 'الأمان'),
-        subtitle: _t('End-to-end encrypted', 'مشفّرة من الطرف إلى الطرف'),
+        subtitle: _t('View the security code', 'اعرض رمز الأمان'),
         onTap: _showSecurityCode,
       ),
       Padding(
