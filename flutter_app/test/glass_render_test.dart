@@ -488,9 +488,14 @@ Future<void> _capture(
   // Record what this case actually exercised, so a flat/painted frame can never
   // be mistaken for a refraction proof.
   final scope = tester.state<GlassBackdropScopeState>(find.byType(GlassBackdropScope));
-  final data = GlassBackdropScope.maybeOf(
-    tester.element(find.byType(GlassInputBar)),
-  );
+  // The refraction card has neither the pill nor the input bar, so anchor the
+  // inherited lookup on whichever glass host exists.
+  final anchor = find.byType(GlassInputBar).evaluate().isNotEmpty
+      ? find.byType(GlassInputBar)
+      : find.byKey(const Key('refraction-surface'));
+  final data = anchor.evaluate().isEmpty
+      ? null
+      : GlassBackdropScope.maybeOf(tester.element(anchor));
   final diag = _lastShotDiagnostics;
   final pill = _globalRectOf(tester, GlassNavPill);
   final bar = _globalRectOf(tester, GlassInputBar);
