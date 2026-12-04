@@ -43,6 +43,28 @@ def render(mode: str) -> bytes:
     return bytes(pixels)
 
 
+def _card_frame(displaced: bool, tint_only: bool = False) -> bytes:
+    """Card frame: a wallpaper grid with a bright patch inside the glass rect."""
+    pixels = bytearray()
+    left, top, w, h = 50, 100, 300, 120
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            value = 40 + (200 if (x % 20) < 3 else 0) + (15 if (y % 30) < 2 else 0)
+            inside = left <= x < left + w and top <= y < top + h
+            if inside and tint_only:
+                value = 150  # flat fill: changes the pixels but moves nothing
+            elif inside and displaced:
+                # Convex lens: displacement grows toward the rim.
+                dx = x - (left + w / 2)
+                dy = y - (top + h / 2)
+                radial = ((dx / (w / 2)) ** 2 + (dy / (h / 2)) ** 2) ** 0.5
+                shift = int(5 * radial * radial)
+                value = (40 + (200 if ((x - shift) % 20) < 3 else 0)
+                         + (15 if ((y - shift) % 30) < 2 else 0))
+            pixels += bytes([min(255, int(value))] * 3)
+    return bytes(pixels)
+
+
 def main() -> int:
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "probe_glass_refraction.py")
@@ -73,7 +95,46 @@ def main() -> int:
         lens_ok = "GLASS-PROBE selftest_lens: REFRACTION" in output
         flat_ok = "GLASS-PROBE selftest_flat: NOT-REFRACTING" in output
         print(f"SELFTEST lens->{lens_ok} flat->{flat_ok}")
-        return 0 if (lens_ok and flat_ok) else 1
+        # The card path is the measurement that matters, so exercise it too:
+        # same pattern, one frame rendered as if glass displaced it, the other as
+        # the untouched reference.
+        glass = _card_frame(displaced=True)
+        reference = _card_frame(displaced=False)
+        for case_name, frame in (("selftest_card_glass", glass),
+                                 ("selftest_card_ref", reference)):
+            header = b"P6\n%d %d\n255\n" % (WIDTH, HEIGHT)
+            with open(os.path.join(shots, case_name + ".ppm"), "wb") as handle:
+                handle.write(header + frame)
+        card_report = [
+            {"case": "selftest_card_ref", "refractionCard": True, "reduceEffects": True,
+             "capturePixelRatio": 1, "glassRect": [50, 100, 300, 120], "tier": "full",
+             "renderPath": "flat-material3", "distinctColors": 40},
+            {"case": "selftest_card_glass", "refractionCard": True, "reduceEffects": False,
+             "capturePixelRatio": 1, "glassRect": [50, 100, 300, 120], "tier": "full",
+             "renderPath": "refraction", "distinctColors": 60},
+        ]
+        card_path = os.path.join(tmp, "card_report.json")
+        with open(card_path, "w", encoding="utf-8") as handle:
+            json.dump(card_report, handle)
+        card_result = subprocess.run([sys.executable, tool, card_path],
+                                     capture_output=True, text=True)
+        print(card_result.stdout)
+        card_ok = "selftest_card_glass: REFRACTION" in card_result.stdout
+
+        # Negative control: a surface that only tints the region must not be
+        # reported as refraction.
+        with open(os.path.join(shots, "selftest_card_tint.ppm"), "wb") as handle:
+            handle.write(b"P6\n%d %d\n255\n" % (WIDTH, HEIGHT)
+                         + _card_frame(displaced=False, tint_only=True))
+        tint_report = [card_report[0], dict(card_report[1], case="selftest_card_tint")]
+        tint_path = os.path.join(tmp, "tint_report.json")
+        with open(tint_path, "w", encoding="utf-8") as handle:
+            json.dump(tint_report, handle)
+        tint_result = subprocess.run([sys.executable, tool, tint_path],
+                                     capture_output=True, text=True)
+        tint_ok = "selftest_card_tint: NOT-REFRACTING" in tint_result.stdout
+        print(f"SELFTEST card_lens->{card_ok} card_tint_only->{tint_ok}")
+        return 0 if (lens_ok and flat_ok and card_ok and tint_ok) else 1
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -31,12 +31,14 @@ import 'support/glass_test_theme.dart';
 Map<String, Object?>? _lastShotDiagnostics;
 
 /// Global (logical px) rect of the first widget of [type].
-Rect _globalRect(WidgetTester tester, Type type) {
-  final finder = find.byType(type);
+Rect _globalRect(WidgetTester tester, Finder finder) {
   if (finder.evaluate().isEmpty) return Rect.zero;
   final box = tester.renderObject<RenderBox>(finder.first);
   return box.localToGlobal(Offset.zero) & box.size;
 }
+
+Rect _globalRectOf(WidgetTester tester, Type type) =>
+    _globalRect(tester, find.byType(type));
 
 List<double> _rect(Rect r) => [r.left, r.top, r.width, r.height];
 
@@ -118,6 +120,103 @@ int _distinctColors(Uint8List rgba) {
     if (seen.length > 5000) break;
   }
   return seen.length;
+}
+
+/// Bright backdrop for the refraction card: high-contrast grid over blobs, so a
+/// bent edge is measurable.
+class _RefractionBackdrop extends StatelessWidget {
+  const _RefractionBackdrop({required this.dark});
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+        painter: _WallpaperPainter(dark),
+        child: const SizedBox.expand(),
+      );
+}
+
+/// The glass under test on the card: a rounded surface whose [child] is the glow
+/// patch positioned *behind* it, so the glow is what gets refracted.
+class _Glow extends StatelessWidget {
+  const _Glow({super.key, required this.dark});
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) => Align(
+        alignment: Alignment.centerLeft,
+        child: Container(
+          width: 150,
+          height: 48,
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: dark
+                  ? const [Color(0xFFFF4D8D), Color(0xFF4FE1C8)]
+                  : const [Color(0xFFD81B60), Color(0xFF00897B)],
+            ),
+            borderRadius: BorderRadius.circular(24),
+          ),
+        ),
+      );
+}
+
+/// Controlled refraction card.
+///
+/// Both the reference (`reduceEffects: true`, no glass) and the glass variants
+/// render the identical backdrop + glow patch; only the glass surface differs.
+/// Differencing the two frames localises what the shader changed, and block
+/// matching between the frames measures *how far* the pattern moved — the
+/// numbers the refraction probe reports.
+Widget _refractionCard({required GlassController controller, required bool dark}) {
+  return MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: glassTestTheme(dark ? Brightness.dark : Brightness.light),
+    home: Directionality(
+      textDirection: TextDirection.ltr,
+      child: GlassBackdropScope(
+        controller: controller,
+        wallpaper: _RefractionBackdrop(dark: dark),
+        content: SafeArea(
+          child: Stack(
+            children: [
+              const Positioned(
+                left: 16,
+                top: 24,
+                child: _Glow(dark: dark),
+              ),
+              Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Refraction card — the glow patch sits behind the glass',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: dark ? Colors.white70 : Colors.black87,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Stack(
+                      alignment: AlignmentDirectional.center,
+                      children: [
+                        _Glow(dark: dark),
+                        LiquidGlassSurface(
+                          key: const Key('refraction-surface'),
+                          borderRadius: 28,
+                          width: 300,
+                          height: 120,
+                          child: const SizedBox.shrink(),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 Widget _app({required GlassController controller, required bool dark, required bool rtl}) {
@@ -359,6 +458,7 @@ Future<void> _capture(
   bool dark = false,
   bool rtl = false,
   bool reduce = false,
+  bool refractCard = false,
 }) async {
   tester.view.physicalSize = const Size(824, 1600);
   tester.view.devicePixelRatio = 2;
@@ -367,7 +467,12 @@ Future<void> _capture(
   final key = GlobalKey();
   final controller = GlassController(initialTier: tier, reduceEffects: reduce);
   await tester.pumpWidget(
-    RepaintBoundary(key: key, child: _app(controller: controller, dark: dark, rtl: rtl)),
+    RepaintBoundary(
+      key: key,
+      child: refractCard
+          ? _refractionCard(controller: controller, dark: dark)
+          : _app(controller: controller, dark: dark, rtl: rtl),
+    ),
   );
   await tester.pump(const Duration(milliseconds: 300));
 
@@ -387,8 +492,8 @@ Future<void> _capture(
     tester.element(find.byType(GlassInputBar)),
   );
   final diag = _lastShotDiagnostics;
-  final pill = _globalRect(tester, GlassNavPill);
-  final bar = _globalRect(tester, GlassInputBar);
+  final pill = _globalRectOf(tester, GlassNavPill);
+  final bar = _globalRectOf(tester, GlassInputBar);
   final shaderLoadable = scope.debugProgramLoaded;
   final String renderPath;
   if (reduce) {
@@ -410,6 +515,7 @@ Future<void> _capture(
     'imageWidth': diag?['width'],
     'imageHeight': diag?['height'],
     'capturePixelRatio': _capturePixelRatio,
+    'refractionCard': refractCard,
     'meanLuma': diag?['meanLuma'],
     'distinctColors': diag?['distinctColors'],
     'tier': tier.name,
@@ -425,6 +531,10 @@ Future<void> _capture(
     // knows exactly where to look (captures are 2x, so multiply by 2).
     'pillRect': _rect(pill),
     'barRect': _rect(bar),
+    'glowRect': _rect(_globalRectOf(tester, _Glow)),
+    'glassRect': refractCard
+        ? _rect(_globalRect(tester, find.byKey(const Key('refraction-surface'))))
+        : null,
   });
 
   // Unmount so the scope's idle-refresh timer is cancelled.
@@ -490,6 +600,32 @@ void main() {
     ('en_light_static', GlassTier.staticTexture, false, false, false),
     ('en_light_flat_m3', GlassTier.full, false, false, true),
   ];
+
+  const cardCases = <(String, GlassTier, bool)>[
+    ('card_full_light', GlassTier.full, false),
+    ('card_full_dark', GlassTier.full, true),
+    ('card_reduced_light', GlassTier.reduced, false),
+    ('card_static_light', GlassTier.staticTexture, false),
+    ('card_flat_reference', GlassTier.full, false), // empty variant = control
+  ];
+
+  for (final (name, tier, dark) in cardCases) {
+    testWidgets('renders $name', (tester) async {
+      await _capture(
+        tester,
+        name: name,
+        tier: tier,
+        dark: dark,
+        // The control frame renders the very same pattern with no glass in the
+        // tree, so the probe can difference the two and measure displacement.
+        reduce: name == 'card_flat_reference',
+        refractCard: true,
+      );
+      final file = File('/tmp/glass_shots/$name.png');
+      // ignore: avoid_print
+      print('GLASS_SHOT $name ${file.existsSync() ? file.lengthSync() : 0} bytes');
+    });
+  }
 
   for (final (name, tier, dark, rtl, reduce) in cases) {
     testWidgets('renders $name', (tester) async {

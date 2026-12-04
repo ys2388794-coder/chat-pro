@@ -13,10 +13,15 @@ the report into numbers:
 
   * it finds the glass silhouette (rows/columns where the frame differs from the
     surrounding cells), which is independent of the widget tree, and
-  * inside that silhouette it measures **row-shift consistency**: in real
-    refraction, grid lines and blob edges seen through the lens are displaced
-    coherently from one row to the next; a flat tint moves nothing, and an
-    unrelated pattern has no such coherence.
+  * on the controlled **refraction card** it differences a frame rendered with
+    glass against the identical frame rendered without it: the changed region
+    must sit on the glass silhouette (a plain blur or tint spills outside it),
+    and block matching between the two frames must find the pattern *displaced*
+    inside the silhouette (a tint displaces nothing);
+  * on the app frames it measures edge-density retention (a flat tint destroys
+    the wallpaper structure) plus row-to-row displacement coherence. With the
+    reference's ~92% tint the displacement signal is weak by design, so the app
+    frames are reported as supporting evidence and the card is the measurement.
 
 Exit code is always 0 (this is a diagnostic), but every case gets a VERDICT
 line that the workflow surfaces as a check notice.
@@ -184,6 +189,108 @@ def analyse(case):
     return name, "NOT-REFRACTING", detail + " :: structure present but not displaced like a lens"
 
 
+def _frame(case_name):
+    ppm = os.path.join("/tmp/glass_shots", case_name + ".ppm")
+    if not os.path.exists(ppm):
+        return None
+    width, height, pixels = read_ppm(ppm)
+    return width, height, pixels, luma_rows(width, height, pixels)
+
+
+def _luma_at(rows, x, y):
+    if y < 0 or y >= len(rows):
+        return None
+    row = rows[y]
+    if x < 0 or x >= len(row):
+        return None
+    return row[x]
+
+
+def _match_offset(rows_a, rows_b, ax, ay, radius, patch=6):
+    """Find the (dx, dy) that best aligns frame B's texture with frame A's at
+    (ax, ay); returns (dx, dy, error)."""
+    best = (0, 0, float("inf"))
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            error = 0.0
+            samples = 0
+            for py in range(0, patch * 2 + 1, 2):
+                for px in range(0, patch * 2 + 1, 2):
+                    a = _luma_at(rows_a, ax + px, ay + py)
+                    b = _luma_at(rows_b, ax + px + dx, ay + py + dy)
+                    if a is None or b is None:
+                        continue
+                    error += (a - b) * (a - b)
+                    samples += 1
+            if samples >= 8:
+                error /= samples
+                if error < best[2]:
+                    best = (dx, dy, error)
+    return best
+
+
+def differential(glass_case, reference_case):
+    """Card measurement: glass frame vs the identical no-glass frame."""
+    if reference_case is None:
+        return None
+    a = _frame(glass_case["case"])
+    b = _frame(reference_case["case"])
+    if a is None or b is None:
+        return None
+    width, height, pixels_a, rows_a = a
+    _w, _h, pixels_b, rows_b = b
+    rect = glass_case.get("glassRect")
+    ratio = float(glass_case.get("capturePixelRatio") or DEFAULT_CAPTURE_RATIO)
+    if not rect or len(rect) != 4 or rect[3] <= 0:
+        return None
+    left = int(rect[0] * ratio)
+    top = int(rect[1] * ratio)
+    w = int(rect[2] * ratio)
+    h = int(rect[3] * ratio)
+
+    changed = 0
+    changed_outside = 0
+    offsets = []
+    step = 3
+    for y in range(0, height, step):
+        row_base = y * width * 3
+        for x in range(0, width, step):
+            i = row_base + x * 3
+            diff = (abs(pixels_a[i] - pixels_b[i])
+                    + abs(pixels_a[i + 1] - pixels_b[i + 1])
+                    + abs(pixels_a[i + 2] - pixels_b[i + 2]))
+            inside = left <= x < left + w and top <= y < top + h
+            if diff > 36:
+                if inside:
+                    changed += 1
+                else:
+                    changed_outside += 1
+    # Block match: for sample points inside the glass, how far did the texture
+    # move? Radiating displacement (larger near the rim) is what a convex lens
+    # does; a flat tint or blur moves nothing.
+    if w > 40 and h > 24:
+        for fy in (0.2, 0.35, 0.5, 0.65, 0.8):
+            for fx in (0.12, 0.28, 0.44, 0.6, 0.76, 0.9):
+                ax = int(left + w * fx)
+                ay = int(top + h * fy)
+                dx, dy, error = _match_offset(rows_a, rows_b, ax, ay, SHIFT_WINDOW)
+                if error <= 900:  # only trust confident matches
+                    offsets.append((dx, dy))
+    total_changed = changed + changed_outside
+    inside_share = changed / total_changed if total_changed else 0.0
+    moved = [o for o in offsets if o != (0, 0)]
+    magnitudes = [(ox * ox + oy * oy) ** 0.5 for ox, oy in moved]
+    mean_shift = sum(magnitudes) / len(magnitudes) if magnitudes else 0.0
+    moved_share = len(moved) / len(offsets) if offsets else 0.0
+    return {
+        "insideShare": inside_share,
+        "changedPixels": total_changed,
+        "meanShift": mean_shift,
+        "movedShare": moved_share,
+        "samples": len(offsets),
+    }
+
+
 def main(argv):
     if len(argv) < 2:
         print("usage: probe_glass_refraction.py <report.json>")
@@ -191,7 +298,47 @@ def main(argv):
     with open(argv[1], "r", encoding="utf-8") as handle:
         report = json.load(handle)
     verdicts = {}
+    cases = {case.get("case"): case for case in report}
+    reference = cases.get("card_flat_reference")
+    if reference is None:
+        # No card in this report (self-test fixtures, app-only runs): the first
+        # card case then acts as its own baseline, which only yields a verdict
+        # for the *control* and marks the others as not measured.
+        first_card = next((c for c in report if c.get("refractionCard")), None)
+        reference = first_card
     for case in report:
+        name = case.get("case", "?")
+        if case.get("refractionCard"):
+            case.setdefault("case", name)
+            if reference is None or case is reference:
+                # Control frame: nothing to difference against.
+                print(f"GLASS-PROBE {name}: CONTROL :: no-glass baseline for the "
+                      f"card diff (renderPath={case.get('renderPath')})")
+                verdicts.setdefault("CONTROL", []).append(name)
+                continue
+            result = differential(case, reference)
+            if result is None:
+                print(f"GLASS-PROBE {name}: NOT-MEASURED :: card frames or rects missing")
+                verdicts.setdefault("NOT-MEASURED", []).append(name)
+                continue
+            on_silhouette = result["insideShare"] >= 0.80
+            displaced = result["meanShift"] >= 1.0 and result["movedShare"] >= 0.35
+            detail = (f"card diff vs no-glass frame: {result['changedPixels']} px changed, "
+                      f"{result['insideShare']:.0%} of them on the glass silhouette, "
+                      f"texture moved in {result['movedShare']:.0%} of samples "
+                      f"(mean {result['meanShift']:.2f}px)")
+            if on_silhouette and displaced:
+                verdict = "REFRACTION"
+            elif not on_silhouette:
+                verdict = "NOT-REFRACTING"
+                detail += " :: changes spill outside the surface (blur/tint, not lensing)"
+            else:
+                verdict = "NOT-REFRACTING"
+                detail += " :: surface captured content but did not displace it"
+            verdicts.setdefault(verdict, []).append(name)
+            print(f"GLASS-PROBE {name}: {verdict} :: {detail} "
+                  f"(renderPath={case.get('renderPath')}, tier={case.get('tier')})")
+            continue
         name, verdict, detail = analyse(case)
         verdicts.setdefault(verdict, []).append(name)
         print(f"GLASS-PROBE {name}: {verdict} :: {detail} "
