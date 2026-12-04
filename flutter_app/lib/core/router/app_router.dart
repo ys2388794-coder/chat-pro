@@ -15,6 +15,10 @@ import '../../features/profile/profile_screen.dart';
 import '../../features/social/instants_feed_screen.dart';
 import '../../features/social/stories_screen.dart';
 import '../db/app_database.dart';
+import '../glass/glass_backdrop.dart';
+import '../glass/glass_settings.dart';
+import '../glass/glass_widgets.dart';
+import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import '../push/one_signal_service.dart';
 import '../network/relay_repository.dart';
 import '../network/webrtc_p2p_service.dart';
@@ -326,8 +330,8 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final db = ref.watch(appDatabaseProvider);
+    final glass = ref.watch(glassSettingsProvider);
 
     return StreamBuilder<List<LocalAccount>>(
       stream: db.accountsDao.watchAllAccounts(),
@@ -335,81 +339,74 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         final accounts = accSnap.data ?? [];
         final me = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
 
-        return Scaffold(
-          extendBody: true,
-          body: IndexedStack(
-            index: _tabIndex,
-            children: const [
-              ChatListScreen(),
-              InstantsFeedScreen(),
-              CallsScreen(),
-              ProfileScreen(),
-            ],
+        // The whole shell sits inside one glass host: the scaffold (app bar +
+        // tab content) paints first and the dock paints above it in the same
+        // Stack, so `liquid_glass_renderer` samples exactly what is behind it.
+        // One LiquidGlassLayer wraps the bottom chrome, so the whole dock costs
+        // a single backdrop sample.
+        return GlassScaffoldHost(
+          controller: glass,
+          content: MediaQuery.removePadding(
+            context: context,
+            removeBottom: true,
+            child: Scaffold(
+              extendBody: true,
+              body: IndexedStack(
+                index: _tabIndex,
+                children: const [
+                  ChatListScreen(),
+                  InstantsFeedScreen(),
+                  CallsScreen(),
+                  ProfileScreen(),
+                ],
+              ),
+            ),
           ),
-          bottomNavigationBar: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
-              child: Container(
-                height: 66,
-                decoration: BoxDecoration(
-                  color: theme.brightness == Brightness.dark
-                      ? const Color(0xFF161E24)
-                      : theme.colorScheme.surfaceContainerLowest,
-                  borderRadius: BorderRadius.circular(34),
-                  border: Border.all(
-                    color: theme.brightness == Brightness.dark
-                        ? const Color(0xFF27343C)
-                        : const Color(0xFFE2E6EE),
-                  ),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.18),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: Row(
+          overlay: Align(
+            alignment: Alignment.bottomCenter,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    _capsuleItem(
-                      context,
-                      index: 0,
-                      icon: Icons.chat_bubble_outline_rounded,
-                      selectedIcon: Icons.chat_bubble_rounded,
-                      label: 'Chats',
-                      badge: me == null
-                          ? null
-                          : StreamBuilder<List<Conversation>>(
-                              stream: db.chatsDao.watchConversations(me.uid),
-                              builder: (context, snap) {
-                                final total = (snap.data ?? [])
-                                    .fold<int>(0, (sum, c) => sum + c.unreadCount);
-                                if (total <= 0) return const SizedBox.shrink();
-                                return _badge(context, total > 99 ? '99+' : '$total');
-                              },
+                    // A downgraded device says so instead of quietly painting
+                    // FakeGlass. The chip is flat, so it sits above the layer.
+                    GlassFallbackChip(controller: glass),
+                    GlassDockLayer(
+                      brightness: Theme.of(context).brightness,
+                      child: LiquidGlassBlendGroup(
+                        blend: 8,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          // The drop shadow lives under the glass, not inside
+                          // it, so the refraction stays clean.
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(28),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.18),
+                                  blurRadius: 18,
+                                  offset: const Offset(0, 6),
+                                ),
+                              ],
                             ),
-                    ),
-                    _capsuleItem(
-                      context,
-                      index: 1,
-                      icon: Icons.play_circle_outline_rounded,
-                      selectedIcon: Icons.play_circle_rounded,
-                      label: 'Instants',
-                    ),
-                    _capsuleItem(
-                      context,
-                      index: 2,
-                      icon: Icons.call_outlined,
-                      selectedIcon: Icons.call_rounded,
-                      label: 'Calls',
-                    ),
-                    _capsuleItem(
-                      context,
-                      index: 3,
-                      icon: Icons.person_outline_rounded,
-                      selectedIcon: Icons.person_rounded,
-                      label: 'Profile',
-                      avatarEmoji: me?.avatar,
+                            child: GlassNavPill(
+                              grouped: glass.glassActive,
+                              items: const [
+                                (icon: Icons.chat_bubble_outline_rounded, label: 'Chats'),
+                                (icon: Icons.play_circle_outline_rounded, label: 'Instants'),
+                                (icon: Icons.call_outlined, label: 'Calls'),
+                                (icon: Icons.person_outline_rounded, label: 'Profile'),
+                              ],
+                              selectedIndex: _tabIndex,
+                              onSelected: (i) => setState(() => _tabIndex = i),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -418,94 +415,6 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
           ),
         );
       },
-    );
-  }
-
-  Widget _badge(BuildContext context, String text) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: const BoxDecoration(
-        color: AppTheme.badgeCoral,
-        borderRadius: BorderRadius.all(Radius.circular(10)),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w800),
-      ),
-    );
-  }
-
-  Widget _capsuleItem(
-    BuildContext context, {
-    required int index,
-    required IconData icon,
-    required IconData selectedIcon,
-    required String label,
-    Widget? badge,
-    String? avatarEmoji,
-  }) {
-    final theme = Theme.of(context);
-    final selected = _tabIndex == index;
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(30),
-        onTap: () => setState(() => _tabIndex = index),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          margin: const EdgeInsets.all(6),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-          decoration: BoxDecoration(
-            color: selected
-                ? theme.colorScheme.primary.withValues(alpha: 0.16)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(26),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  if (avatarEmoji != null && index == 3)
-                    CircleAvatar(
-                      radius: 12,
-                      backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                      child: Text(avatarEmoji, style: const TextStyle(fontSize: 13)),
-                    )
-                  else
-                    Icon(
-                      selected ? selectedIcon : icon,
-                      size: 23,
-                      color: selected
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.onSurfaceVariant,
-                    ),
-                  if (badge != null)
-                    PositionedDirectional(
-                      top: -5,
-                      end: -12,
-                      child: badge,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 10.5,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  color: selected
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

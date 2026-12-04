@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../glass/glass_tokens.dart';
+import 'editorial_tokens.dart';
+
 /// Chat Pro bespoke design system — handcrafted dark-first theme blending
 /// WhatsApp (#0B141A canvas), Telegram (#3390EC accents, capsule nav) and
 /// Instagram/Facebook profile patterns. Zero blur/shader overhead.
@@ -136,6 +139,12 @@ class AppTheme {
       ),
       extensions: [
         ChatBubbleColors.forBrightness(brightness, scheme),
+        // Drives every liquid-glass surface (bottom nav pill + message input
+        // bar): refraction thickness, edge lensing and specular parameters for
+        // this brightness.
+        isDark ? GlassTokens.dark : GlassTokens.light,
+        // Editorial chat-list layout: paper, ink, accent and hairlines.
+        isDark ? EditorialTokens.dark : EditorialTokens.light,
       ],
     );
   }

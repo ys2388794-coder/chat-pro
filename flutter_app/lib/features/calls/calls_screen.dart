@@ -278,6 +278,8 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
         child: const Icon(Icons.add_call, color: Colors.white),
       ),
       body: ListView(
+        // Clears the floating glass navigation pill.
+        padding: const EdgeInsets.only(bottom: 116),
         children: [
           // Quick actions
           Padding(

@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'core/db/app_database.dart';
+import 'core/glass/glass_settings.dart';
+import 'core/glass/glass_tier.dart';
 import 'core/push/one_signal_service.dart';
 import 'core/router/app_router.dart';
 import 'core/supabase/supabase_service.dart';
@@ -19,6 +21,7 @@ import 'l10n/app_localizations.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   ErrorWidget.builder = (details) => const StartupFatalErrorWidget();
+  await precacheRealGlass();
 
   // Free push via OneSignal. Initialize through the single service
   // (memoized, awaited) BEFORE Clerk init and before runApp, so the
@@ -69,6 +72,12 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
       final container = ProviderContainer();
       _container = container;
       unawaited(_initializeServices(container));
+      // Probe Flutter GPU once the first frame is up, so the UI can say plainly
+      // when the package fell back to FakeGlass (no refraction) instead of
+      // leaving it to guesswork.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(probeRealGlass(container.read(glassSettingsProvider)));
+      });
     } catch (error, stackTrace) {
       debugPrint('Chat Pro bootstrap failed: $error\n$stackTrace');
       _containerError = error;
@@ -132,7 +141,18 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
       final values = await Future.wait<String?>([
         db.settingsDao.getString('theme_mode'),
         db.settingsDao.getString('locale_code'),
+        db.settingsDao.getString(reduceVisualEffectsKey),
+        db.settingsDao.getString(glassTierKey),
       ]).timeout(const Duration(seconds: 8));
+
+      // Restore the liquid-glass preferences before the navigation shell mounts
+      // so the first frame already uses the saved tier / flat Material 3 mode.
+      container.read(glassSettingsProvider).restoreState(
+            reduceEffects: values[2] == 'true',
+            tier: GlassTier.values
+                .where((t) => t.name == values[3])
+                .firstOrNull,
+          );
 
       if (values[0] == 'dark') {
         container.read(themeModeProvider.notifier).state = ThemeMode.dark;
