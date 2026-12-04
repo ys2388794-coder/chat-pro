@@ -36,6 +36,7 @@ import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/one_time_tip.dart';
 import '../calls/call_screen.dart';
 import '../social/contact_actions.dart';
+import '../stickers/sticker_studio_screen.dart';
 import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
 
@@ -121,6 +122,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
   String? _remoteConvId;
+
+  /// The Supabase conversation id behind a group thread. Groups are created in
+  /// `conversations` and listed as `grp_<uuid>` locally. Communities use
+  /// `com_...` ids that are not conversations rows, so they have none.
+  String? get _groupRemoteId {
+    if (widget.kind != 'group') return null;
+    final id = widget.conversationId;
+    return id.startsWith('grp_') && id.length > 4 ? id.substring(4) : null;
+  }
+
+  /// A group or community thread with no server conversation cannot deliver to
+  /// anyone. Say so, instead of storing the message as sent.
+  bool _blockedByNoServerPath() {
+    if (!_isGroup || _remoteConvId != null) return false;
+    _showNotice(_isArabic
+        ? 'رسائل هذه المحادثة غير متاحة بعد'
+        : 'Messages in this chat are not available yet');
+    return true;
+  }
   RealtimeChannel? _remoteChannel;
   final AudioRecorder _recorder = AudioRecorder();
   bool _recording = false;
@@ -163,6 +183,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
     unawaited(_loadPresence());
     unawaited(_flushDueScheduled());
+    _remoteConvId = _groupRemoteId;
     unawaited(_initRemoteSync());
   }
 
@@ -191,19 +212,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// Drift cache (single render source), and subscribes to Realtime so
   /// incoming messages appear instantly.
   Future<void> _initRemoteSync() async {
-    if (_isGroup || _targetUid.isEmpty) return;
+    if (_targetUid.isEmpty || (_isGroup && _groupRemoteId == null)) return;
     try {
       final me = await _me();
       if (me == null) return;
       final chat = ref.read(supabaseChatServiceProvider);
-      final convId = await chat.ensureDirectConversation(myUid: me.uid, peerUid: _targetUid);
+      final convId = _groupRemoteId ??
+          await chat.ensureDirectConversation(myUid: me.uid, peerUid: _targetUid);
       _remoteConvId = convId;
       // Remember the local↔remote mapping so chat-list archive/mute
       // actions can mirror into Supabase conversation_members.
-      await ref
-          .read(appDatabaseProvider)
-          .settingsDao
-          .setString('remote_conv_$_targetUid', convId);
+      if (!_isGroup) {
+        await ref
+            .read(appDatabaseProvider)
+            .settingsDao
+            .setString('remote_conv_$_targetUid', convId);
+      }
 
       final history = await chat.fetchMessages(convId);
       if (history.isNotEmpty) {
@@ -228,8 +252,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         }());
       });
     } catch (_) {
-      // Supabase unavailable: the encrypted relay fallback keeps working.
-      _remoteConvId = null;
+      // Supabase unavailable: the encrypted relay fallback keeps working for
+      // direct chats. A group has no fallback; its sends fail visibly.
+      if (!_isGroup) _remoteConvId = null;
     }
   }
 
@@ -242,6 +267,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final db = ref.read(appDatabaseProvider);
     final senderUid = row['sender_id'] as String? ?? '';
     final isMe = senderUid == me.uid;
+    // A blocked contact's messages are dropped, not stored.
+    if (!isMe && await _peerBlocked(me)) return;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
     final mediaUrl = row['media_key'] as String?;
     final rowMeta = row['metadata'];
@@ -261,7 +288,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ownerUid: Value(me.uid),
           conversationId: Value(_targetUid),
           senderUid: Value(senderUid),
-          senderName: Value(isMe ? me.displayName : (widget.title ?? '')),
+          senderName: Value(isMe
+              ? me.displayName
+              : _isGroup
+                  ? ((await db.contactsDao.getContact(me.uid, senderUid))
+                          ?.displayName ??
+                      'Member')
+                  : (widget.title ?? '')),
           type: Value(row['type'] as String? ?? 'text'),
           body: Value(row['body'] as String? ?? ''),
           fileName: Value(row['file_name'] as String?),
@@ -291,13 +324,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final db = ref.read(appDatabaseProvider);
     final senderUid = row['sender_id'] as String? ?? '';
     final isMe = senderUid == me.uid;
+    if (!isMe && await _peerBlocked(me)) return;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
     final existing = await db.chatsDao.getConversation(me.uid, _targetUid);
     await db.chatsDao.upsertConversation(
       ConversationsCompanion(
         id: Value(_targetUid),
         ownerUid: Value(me.uid),
-        kind: const Value('direct'),
+        kind: Value(_isGroup ? 'group' : 'direct'),
         title: Value(widget.title ?? _targetUid),
         avatar: Value(widget.avatar ?? '💬'),
         lastMessagePreview: Value(_previewFor(row)),
@@ -398,20 +432,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // Preferred path: Supabase public.messages (Realtime delivers it back
     // into the local cache; we also store the returned row immediately).
     final convId = _remoteConvId;
-    if (convId != null && !_isGroup) {
+    if (convId != null) {
       final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
             conversationId: convId,
             senderId: me.uid,
             type: 'text',
             body: text,
             replyToId: replyTo?.id,
-            notifyPeerUid: _targetUid,
+            notifyPeerUid: _isGroup ? null : _targetUid,
             senderName: me.displayName,
           );
       await _storeRemoteRow(me, sent, countUnread: false);
       _scrollToBottom();
       return;
     }
+    // No server path for a group: fail loudly so the thread shows NOT SENT.
+    if (_isGroup) throw StateError('Group messages need a server conversation.');
     final db = ref.read(appDatabaseProvider);
     final relay = ref.read(relayRepositoryProvider);
     final now = DateTime.now();
@@ -487,11 +523,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// True when this is a direct chat with a contact the user has blocked.
+  /// The Supabase transport has no server-side block, so the app enforces it
+  /// on both sides of the thread: nothing is sent to them and nothing from
+  /// them is stored.
+  Future<bool> _peerBlocked(LocalAccount me) async {
+    if (_isGroup || _targetUid.isEmpty) return false;
+    final contact = await ref
+        .read(appDatabaseProvider)
+        .contactsDao
+        .getContact(me.uid, _targetUid);
+    return contact?.isBlocked ?? false;
+  }
+
+  void _showBlockedNotice() => _showNotice(_isArabic
+      ? 'ألغِ الحظر لإرسال الرسائل'
+      : 'Unblock this contact to send messages');
+
   Future<void> _sendMessage() async {
     final text = _textController.text.trim();
     if (text.isEmpty || _sending) return;
     final me = await _me();
     if (me == null || _targetUid.isEmpty) return;
+    if (await _peerBlocked(me)) {
+      _showBlockedNotice();
+      return;
+    }
+    if (_blockedByNoServerPath()) return;
     setState(() => _sending = true);
     final reply = _replyTo;
     final msgId = _uuid.v4();
@@ -603,6 +661,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       {required String messageType, int viewLimit = 0}) async {
     final me = await _me();
     if (me == null) return;
+    if (await _peerBlocked(me)) {
+      _showBlockedNotice();
+      return;
+    }
+    if (_blockedByNoServerPath()) return;
     // View limits ride on messages.metadata, so they need the Supabase path.
     if (viewLimit > 0 && (_remoteConvId == null || _isGroup)) {
       _showNotice(_isArabic
@@ -617,7 +680,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } catch (_) {}
 
     final convId = _remoteConvId;
-    if (convId != null && !_isGroup) {
+    if (convId != null) {
       try {
         final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
               file: file,
@@ -626,7 +689,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
-              notifyPeerUid: _targetUid,
+              notifyPeerUid: _isGroup ? null : _targetUid,
               senderName: me.displayName,
               type: messageType,
               body: result.caption.isNotEmpty
@@ -683,6 +746,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  /// Opens the sticker and GIF studio in picker mode and sends the chosen file
+  /// as an image. Until now the studio had no way in from the app.
+  Future<void> _pickSticker() async {
+    final path = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => const StickerStudioScreen(pickerMode: true),
+      ),
+    );
+    if (path == null || !mounted) return;
+    await _sendMediaResult(
+      PreSendResult(path: path, caption: '', type: 'image'),
+      messageType: 'image',
+    );
+  }
+
   Future<void> _pickDocument() async {
     final picked = await FilePicker.pickFiles(withData: false);
     if (picked.isEmpty || !mounted) return;
@@ -731,17 +809,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final body = '${position.latitude.toStringAsFixed(6)},${position.longitude.toStringAsFixed(6)}';
 
       final convId = _remoteConvId;
-      if (convId != null && !_isGroup) {
+      if (convId != null) {
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
               type: 'location',
               body: body,
-              notifyPeerUid: _targetUid,
+              notifyPeerUid: _isGroup ? null : _targetUid,
               senderName: me.displayName,
             );
         await _storeRemoteRow(me, sent, countUnread: false);
       } else {
+        if (_isGroup) {
+          _blockedByNoServerPath();
+          return;
+        }
         final db = ref.read(appDatabaseProvider);
         await db.messagesDao.insertMessage(
           MessagesCompanion(
@@ -800,6 +882,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               onTap: () {
                 Navigator.of(ctx).pop();
                 _pickPhoto(ImageSource.gallery, viewLimit: 2);
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.emoji_emotions_outlined, color: et.ink),
+              title: Text(_isArabic ? 'ملصق أو GIF' : 'Sticker or GIF'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickSticker();
               },
             ),
             ListTile(
@@ -870,7 +960,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final duration =
         started == null ? Duration.zero : DateTime.now().difference(started);
     final convId = _remoteConvId;
-    if (convId != null && !_isGroup) {
+    if (convId != null) {
       try {
         final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
               file: File(path),
@@ -880,7 +970,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
-              notifyPeerUid: _targetUid,
+              notifyPeerUid: _isGroup ? null : _targetUid,
               senderName: me.displayName,
               type: 'voice',
               body: 'Voice message',

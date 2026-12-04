@@ -15,7 +15,6 @@ import '../../core/router/app_router.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
-import '../../core/widgets/ringtone_tile.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
 import 'settings_ui.dart';
@@ -483,9 +482,6 @@ class SettingsNotificationsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsNotificationsPageState extends ConsumerState<SettingsNotificationsPage> {
-  bool _messages = true;
-  bool _notes = true;
-  bool _streaks = true;
   bool _muteCalls = false;
 
   @override
@@ -496,15 +492,9 @@ class _SettingsNotificationsPageState extends ConsumerState<SettingsNotification
 
   Future<void> _load() async {
     final dao = ref.read(appDatabaseProvider).settingsDao;
-    final m = (await dao.getString('notify_messages')) != 'false';
-    final n = (await dao.getString('notify_notes')) != 'false';
-    final s = (await dao.getString('notify_streaks')) != 'false';
     final c = (await dao.getString('mute_calls')) == 'true';
     if (!mounted) return;
     setState(() {
-      _messages = m;
-      _notes = n;
-      _streaks = s;
       _muteCalls = c;
     });
   }
@@ -519,22 +509,6 @@ class _SettingsNotificationsPageState extends ConsumerState<SettingsNotification
     return SettingsPage(
       title: tr(context, ar: 'الإشعارات', en: 'Notifications'),
       children: [
-        SettingsSwitchRow(
-          title: tr(context, ar: 'تنبيهات الرسائل', en: 'Message alerts'),
-          subtitle: tr(context, ar: 'المحادثات الفردية والمجموعات', en: 'Direct chats and groups'),
-          value: _messages,
-          onChanged: (v) => _set('notify_messages', v, () => _messages = v),
-        ),
-        SettingsSwitchRow(
-          title: tr(context, ar: 'ملاحظات الأصدقاء وردودها', en: 'Friends notes and replies'),
-          value: _notes,
-          onChanged: (v) => _set('notify_notes', v, () => _notes = v),
-        ),
-        SettingsSwitchRow(
-          title: tr(context, ar: 'تذكير السلسلة اليومية', en: 'Daily streak reminders'),
-          value: _streaks,
-          onChanged: (v) => _set('notify_streaks', v, () => _streaks = v),
-        ),
         SettingsLabel(tr(context, ar: 'المكالمات', en: 'Calls')),
         SettingsSwitchRow(
           title: tr(context, ar: 'كتم كل المكالمات الواردة', en: 'Mute all incoming calls'),
@@ -542,8 +516,6 @@ class _SettingsNotificationsPageState extends ConsumerState<SettingsNotification
           value: _muteCalls,
           onChanged: (v) => _set('mute_calls', v, () => _muteCalls = v),
         ),
-        SettingsLabel(tr(context, ar: 'الأصوات', en: 'Sounds')),
-        const RingtoneTile(scope: 'global'),
       ],
     );
   }

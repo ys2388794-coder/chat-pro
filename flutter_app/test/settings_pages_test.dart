@@ -183,4 +183,22 @@ void main() {
     await tester.pump();
     expect(container.read(glassSettingsProvider).reduceEffects, !before);
   });
+
+  testWidgets('notifications page lists only controls that do something', (tester) async {
+    await pump(tester, const SettingsNotificationsPage());
+    // These rows wrote keys that nothing read, so they were removed.
+    expect(find.text('Message alerts'), findsNothing);
+    expect(find.text('Friends notes and replies'), findsNothing);
+    expect(find.text('Daily streak reminders'), findsNothing);
+    expect(find.text('Call ringtone'), findsNothing);
+  });
+
+  testWidgets('the mute-calls row writes the key the call router reads', (tester) async {
+    await pump(tester, const SettingsNotificationsPage());
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Mute all incoming calls'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(await db.settingsDao.getString('mute_calls'), 'true');
+    });
+  });
 }

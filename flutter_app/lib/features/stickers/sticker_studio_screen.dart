@@ -75,13 +75,33 @@ class _StickerStudioScreenState extends ConsumerState<StickerStudioScreen> {
         );
   }
 
+  /// Picker mode only: downloads the chosen GIF to a temp file and returns its
+  /// path to the chat. Outside picker mode a GIF has nowhere to go.
+  Future<void> _pickGif(String url) async {
+    if (!widget.pickerMode) return;
+    try {
+      final resp = await http.get(Uri.parse(url));
+      if (resp.statusCode != 200) return;
+      final dir = await getTemporaryDirectory();
+      final file = File(p.join(dir.path, 'gif_${DateTime.now().millisecondsSinceEpoch}.gif'));
+      await file.writeAsBytes(resp.bodyBytes);
+      if (mounted) Navigator.of(context).pop(file.path);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not load that GIF. Try another.')),
+        );
+      }
+    }
+  }
+
   Future<void> _searchGiphy(String query) async {
     final db = ref.read(appDatabaseProvider);
     final apiKey = await db.settingsDao.getString('byo_giphy_key');
     if (apiKey == null || apiKey.trim().isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Add your free GIPHY API key in Settings → Appearance & Media.')),
+          const SnackBar(content: Text('Add your free GIPHY API key in Settings → Account.')),
         );
       }
       return;
@@ -219,6 +239,7 @@ class _StickerStudioScreenState extends ConsumerState<StickerStudioScreen> {
                         itemCount: _gifUrls.length,
                         itemBuilder: (_, i) => FlatSurfaceCard(
                           padding: const EdgeInsets.all(4),
+                          onTap: () => _pickGif(_gifUrls[i]),
                           child: Image.network(_gifUrls[i], fit: BoxFit.cover),
                         ),
                       ),

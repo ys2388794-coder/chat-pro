@@ -62,7 +62,7 @@ class SettingsScreen extends ConsumerWidget {
             ),
             SettingsRow(
               title: tr(context, ar: 'الإشعارات', en: 'Notifications'),
-              subtitle: tr(context, ar: 'الرسائل، الملاحظات، المكالمات، النغمة', en: 'Messages, notes, calls, ringtone'),
+              subtitle: tr(context, ar: 'المكالمات', en: 'Calls'),
               onTap: () => _push(context, const SettingsNotificationsPage()),
             ),
             SettingsRow(
