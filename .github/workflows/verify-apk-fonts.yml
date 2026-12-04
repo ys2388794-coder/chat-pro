@@ -1,0 +1,66 @@
+name: Verify APK fonts
+
+# Downloads a published release APK and proves the six bundled fonts are inside
+# the artifact. Analyze and the Flutter build both pass when a font asset is
+# missing or misnamed, and the failure then only shows up at runtime as text
+# that silently reflows, so the artifact itself has to be checked.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag holding the APK
+        required: true
+        default: chat-pro-build-113
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download the release APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/apk
+          gh release download "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern 'app-arm64-v8a-release.apk' \
+            --dir /tmp/apk
+          ls -l /tmp/apk
+
+      - name: List and verify the fonts inside the APK
+        run: |
+          set -euo pipefail
+          APK=/tmp/apk/app-arm64-v8a-release.apk
+          echo "--- entries under assets/flutter_assets/assets/fonts ---"
+          unzip -l "$APK" | grep 'assets/flutter_assets/assets/fonts' || echo "(no font entries found)"
+          miss=0
+          for f in Inter-Light.ttf Inter-Regular.ttf Inter-Medium.ttf \
+                   NotoSansArabic-Light.ttf NotoSansArabic-Regular.ttf NotoSansArabic-Medium.ttf; do
+            if unzip -l "$APK" | grep -q "assets/flutter_assets/assets/fonts/$f"; then
+              echo "OK      $f"
+            else
+              echo "::error title=fonts::missing from the APK: $f"
+              miss=1
+            fi
+          done
+          {
+            echo "## Fonts inside the release APK"
+            echo ""
+            echo '```'
+            unzip -l "$APK" | grep 'assets/flutter_assets/assets/fonts' || echo "(no font entries found)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$miss" != "0" ]; then
+            echo "font check FAILED"
+            exit 1
+          fi
+          echo "font check ok: all six bundled fonts are present in the APK"
