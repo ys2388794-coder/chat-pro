@@ -17,11 +17,20 @@ class BackendUnavailableException implements Exception {
 /// Raised when Clerk asks for an extra verification step
 /// (`needs_first_factor` / `email_code`) during sign-in.
 class VerificationNeededException implements Exception {
-  const VerificationNeededException(this.flowId, {this.isSignIn = true});
+  const VerificationNeededException(
+    this.flowId, {
+    this.isSignIn = true,
+    this.secondFactor = false,
+  });
 
   /// Clerk sign-in (or sign-up) id to continue.
   final String flowId;
   final bool isSignIn;
+
+  /// True when Clerk wants a *second* factor (Device Trust /
+  /// `needs_second_factor` / `needs_client_trust`) rather than a first
+  /// factor — completion uses `attempt_second_factor`.
+  final bool secondFactor;
 
   @override
   String toString() => 'VerificationNeededException($flowId)';
@@ -63,26 +72,39 @@ class AuthFailure implements Exception {
 String friendlyErrorMessage(Object error, {required bool isArabic}) {
   if (error is UserFacingException) return error.messageFor(isArabic);
 
-  // Exact Clerk API errors are shown verbatim, with the HTTP status.
-  if (error is AuthFailure &&
-      error.clerkMessage != null &&
-      error.clerkMessage!.isNotEmpty) {
-    final status = error.httpStatus;
-    return status == null
-        ? error.clerkMessage!
-        : '${error.clerkMessage} (HTTP $status)';
-  }
-
-  // Backend failures carry their exact reason — no generic catch-all.
+  // Backend failures: offline/timeout gets a friendly message, anything
+  // else carries its exact reason — no generic catch-all.
   if (error is BackendUnavailableException) {
-    return error.reason.isNotEmpty
-        ? error.reason
+    final reason = error.reason;
+    final lower = reason.toLowerCase();
+    if (lower.contains('socket') ||
+        lower.contains('failed host lookup') ||
+        lower.contains('network') ||
+        lower.contains('connection')) {
+      return isArabic
+          ? 'أنت غير متصل بالإنترنت. تحقق من الاتصال وحاول مرة أخرى.'
+          : 'You appear to be offline. Check your connection and try again.';
+    }
+    if (lower.contains('timed out') || lower.contains('timeout')) {
+      return isArabic
+          ? 'انتهت مهلة الاتصال بالخادم. حاول مرة أخرى.'
+          : 'The connection to the server timed out. Please try again.';
+    }
+    return reason.isNotEmpty
+        ? reason
         : 'Backend is not configured for this build (missing CLERK_PUBLISHABLE_KEY / SUPABASE_URL / SUPABASE_ANON_KEY).';
   }
-  if (error is TimeoutException) return error.toString();
+  if (error is TimeoutException) {
+    return isArabic
+        ? 'انتهت مهلة الاتصال بالخادم. حاول مرة أخرى.'
+        : 'The connection to the server timed out. Please try again.';
+  }
 
   final code = error is AuthFailure ? error.code.toLowerCase() : '';
-  final text = '${error.toString()} ${error is AuthFailure ? error.detail : ''}'.toLowerCase();
+  final text = ('${error.toString()} '
+          '${error is AuthFailure ? error.detail : ''} '
+          '${error is AuthFailure ? (error.clerkMessage ?? '') : ''}')
+      .toLowerCase();
 
   bool has(String needle) => code.contains(needle) || text.contains(needle);
 
@@ -121,6 +143,40 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : "This email is already registered. Please tap 'Sign In' below.";
   }
 
+  // Clerk: password appeared in a data breach (compromised-password
+  // rejection is enabled) — must choose a different one.
+  if (has('form_password_pwned') ||
+      has('pwned') ||
+      has('breached') ||
+      has('compromised') ||
+      has('data breach')) {
+    return isArabic
+        ? 'كلمة المرور هذه ظهرت في تسريب بيانات سابق ولا يمكن استخدامها. اختر كلمة مرور مختلفة تماماً.'
+        : 'This password appeared in a known data breach and cannot be used. Please choose a completely different password.';
+  }
+
+  // Clerk: password below the minimum length (8 on this instance).
+  if (has('form_password_length_too_short')) {
+    return isArabic
+        ? 'كلمة المرور قصيرة جداً — يجب أن تكون 8 أحرف على الأقل.'
+        : 'Password is too short — it must be at least 8 characters.';
+  }
+
+  // Clerk: verification code expired.
+  if (has('form_code_expired') || has('code') && has('expired') || has('verification') && has('expired')) {
+    return isArabic
+        ? 'انتهت صلاحية رمز التحقق. اطلب رمزاً جديداً وحاول مرة أخرى.'
+        : 'That verification code has expired. Request a new code and try again.';
+  }
+
+  // Clerk: rate limited (HTTP 429 / too many attempts) — after one
+  // automatic retry still came back 429.
+  if (has('too_many') || has('rate_limit') || has('rate limit') || has('429')) {
+    return isArabic
+        ? 'محاولات كثيرة جداً. انتظر دقيقة ثم حاول مرة أخرى.'
+        : 'Too many attempts. Please wait a minute and try again.';
+  }
+
   if (has('form_param_format_invalid') ||
       has('form_email') ||
       has('invalid-email') ||
@@ -130,13 +186,10 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'Please enter a valid email address.';
   }
 
-  if (has('form_password_length_too_short') ||
-      has('form_password_pwned') ||
-      has('weak-password') ||
-      has('password') && has('short')) {
+  if (has('weak-password') || has('password') && has('short')) {
     return isArabic
-        ? 'كلمة المرور قصيرة أو ضعيفة، اختر كلمة أطول وآمنة.'
-        : 'This password is too short or too weak. Please choose a stronger one.';
+        ? 'كلمة المرور ضعيفة، اختر كلمة أطول وآمنة.'
+        : 'This password is too weak. Please choose a stronger one.';
   }
 
   if (has('form_username_invalid') || has('username') && has('invalid')) {
@@ -149,12 +202,6 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
     return isArabic
         ? 'رمز التحقق غير صحيح. تحقق من بريدك وحاول مجدداً.'
         : 'That verification code is incorrect. Check your email and try again.';
-  }
-
-  if (has('too_many') || has('rate_limit') || has('too-many-requests')) {
-    return isArabic
-        ? 'محاولات كثيرة جداً. انتظر قليلاً ثم حاول مرة أخرى.'
-        : 'Too many attempts. Please wait a moment and try again.';
   }
 
   if (has('session') && (has('expired') || has('invalid') || has('missing'))) {
@@ -176,6 +223,16 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
     return isArabic
         ? 'تعذّر الاتصال بالإنترنت. تأكد من اتصالك وحاول مرة أخرى.'
         : 'Connection problem. Please check your internet and try again.';
+  }
+
+  // Unmapped Clerk API errors are shown verbatim, with the HTTP status.
+  if (error is AuthFailure &&
+      error.clerkMessage != null &&
+      error.clerkMessage!.isNotEmpty) {
+    final status = error.httpStatus;
+    return status == null
+        ? error.clerkMessage!
+        : '${error.clerkMessage} (HTTP $status)';
   }
 
   // Anything else: surface the exact exception so the failure is clear.
