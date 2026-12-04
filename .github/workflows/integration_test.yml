@@ -70,10 +70,16 @@ jobs:
           arch: x86_64
           profile: pixel_6
           working-directory: ./flutter_app
-          script: >
-            flutter test integration_test/auth_flow_test.dart
-            --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-}
-            --dart-define=SUPABASE_URL=${SUPABASE_URL:-}
-            --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-}
-            --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-}
-            --dart-define=SENTRY_DSN=${SENTRY_DSN:-}
+          script: |
+            ec=0
+            flutter test integration_test/auth_flow_test.dart \
+              --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} \
+              --dart-define=SUPABASE_URL=${SUPABASE_URL:-} \
+              --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} \
+              --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} \
+              --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > itest.log 2>&1 || ec=$?
+            if [ "$ec" -ne 0 ]; then
+              python3 -c "import urllib.parse; d=open('itest.log').read()[-5500:]; print('::error::ITEST LOG TAIL::' + urllib.parse.quote(d, safe=''))"
+              exit $ec
+            fi
+            tail -n 5 itest.log
