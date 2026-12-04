@@ -10,7 +10,8 @@ void main() {
         const BackendUnavailableException('Clerk network error: SocketException: failed host lookup'),
         isArabic: false,
       );
-      expect(withReason, contains('SocketException'));
+      // Network failures map to the friendly offline message (EN/AR).
+      expect(withReason, contains('offline'));
       expect(withReason, isNot(contains('Cloud service is currently unavailable')));
 
       final bare = friendlyErrorMessage(
