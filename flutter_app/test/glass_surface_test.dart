@@ -162,6 +162,10 @@ void main() {
     expect(find.byType(LiquidGlassLayer), findsOneWidget);
 
     controller.reduceEffects = true;
+    // The dock subscribes to the host's controller, so a settings change needs
+    // a frame to reach the tree. (In the app, glassSettingsProvider rebuilds
+    // the shell for the same reason.)
+    await tester.pump();
     await tester.pump();
 
     // No glass at all, and no blur standing in for it.

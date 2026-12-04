@@ -101,6 +101,9 @@ jobs:
               echo "::error title=failing-test::$f"
               # Annotations are capped at 10 per step, so spend all ten on the
               # first traceback in the file, chunked, instead of one line each.
+              grep -nE '\[E\]' "/tmp/test-logs/${name}.log" | head -n 3 | while IFS= read -r line; do
+                echo "::error title=$f::which test -> ${line}"
+              done
               awk '/EXCEPTION CAUGHT|following assertion was thrown|overflowed by|TestFailure/ {p=1} p' "/tmp/test-logs/${name}.log" \
                 | head -n 26 \
                 | cut -c1-240 \
