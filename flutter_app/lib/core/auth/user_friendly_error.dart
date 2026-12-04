@@ -55,12 +55,16 @@ class UserFacingException implements Exception {
 /// `message`) and [httpStatus] the HTTP status — both are displayed to
 /// the user verbatim so failures are crystal clear.
 class AuthFailure implements Exception {
-  const AuthFailure(this.code, [this.detail = '', this.clerkMessage, this.httpStatus]);
+  const AuthFailure(this.code,
+      [this.detail = '', this.clerkMessage, this.httpStatus, this.paramName]);
 
   final String code;
   final String detail;
   final String? clerkMessage;
   final int? httpStatus;
+
+  /// Clerk `meta.param_name`: which form field the error is about.
+  final String? paramName;
 
   @override
   String toString() => 'AuthFailure($code)';
@@ -123,6 +127,31 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'Google Sign-In is currently being configured. Please sign in with Email and password.';
   }
 
+  // Errors about the username field are never email errors: decide them
+  // from Clerk's own code / param_name before any loose text matching.
+  final isUsernameField = error is AuthFailure &&
+      (error.paramName == 'username' || code.startsWith('form_username'));
+  if (isUsernameField) {
+    if (code == 'form_identifier_exists') {
+      return isArabic
+          ? 'اسم المستخدم هذا مستخدم بالفعل. اختر اسماً آخر.'
+          : 'That username is already taken. Please choose another one.';
+    }
+    final detail = (error as AuthFailure).clerkMessage ?? error.detail;
+    return detail.isNotEmpty
+        ? '$detail (username)'
+        : (isArabic
+            ? 'اسم المستخدم غير مقبول.'
+            : 'That username was not accepted.');
+  }
+
+  // A stale active session is not "email already registered".
+  if (code == 'session_exists') {
+    return isArabic
+        ? 'تعذّر إكمال الطلب بسبب جلسة سابقة. حاول مرة أخرى.'
+        : 'A previous sign-in was still open. Please try again.';
+  }
+
   // Clerk: wrong password / unknown account (kept vague on purpose).
   if (has('form_password_incorrect') ||
       has('form_identifier_not_found') ||
@@ -136,8 +165,7 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
   // Clerk: identifier already registered.
   if (has('form_identifier_exists') ||
       has('email-already-in-use') ||
-      has('already registered') ||
-      has('already exists')) {
+      has('already registered')) {
     return isArabic
         ? 'هذا البريد مسجل بالفعل، اضغط على تسجيل الدخول بالأسفل.'
         : "This email is already registered. Please tap 'Sign In' below.";
@@ -191,7 +219,7 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'This password is too weak. Please choose a stronger one.';
   }
 
-  if (has('form_username_invalid') || has('username') && has('invalid')) {
+  if (has('form_username_invalid')) {
     return isArabic
         ? 'اسم المستخدم غير صالح. استخدم حروفاً وأرقاماً فقط (3-24 حرفاً).'
         : 'That username is not valid. Use letters and numbers only (3–24 characters).';

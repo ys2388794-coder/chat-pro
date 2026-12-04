@@ -5,9 +5,11 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:app_links/app_links.dart';
+import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/user_friendly_error.dart';
+import '../../core/config/app_config.dart';
 import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/push/one_signal_service.dart';
@@ -52,6 +54,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
   bool get _isArabic => mounted && Localizations.localeOf(context).languageCode == 'ar';
 
   bool _googlePending = false;
+  final Set<String> _handledCallbacks = <String>{};
 
   StreamSubscription<Uri>? _deepLinkSub;
 
@@ -76,7 +79,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
   /// `public.profiles` (via [_completeSignIn]).
   Future<void> _handleDeepLink(Uri uri) async {
     if (uri.scheme != 'chatpro' || uri.host != 'oauth-callback') return;
-    if (_busy) return;
+    // Never drop the callback because another call is busy: the nonce
+    // is single-use, so dedupe on it instead.
+    final nonce = uri.queryParameters['rotating_token_nonce'] ?? uri.toString();
+    if (!_handledCallbacks.add(nonce)) return;
     _googlePending = false;
     setState(() {
       _busy = true;
@@ -458,25 +464,40 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
     });
     try {
       final clerk = ref.read(clerkAuthServiceProvider);
-      // Prefer the direct Google consent flow (Clerk OAuth strategy);
-      // fall back to Clerk's hosted sign-in page when unavailable.
-      Uri target = clerk.accountPortalSignInUri;
-      try {
-        target = await clerk.startGoogleOAuth() ?? target;
-      } catch (_) {}
-      final launched = await launchUrl(
-        target,
-        mode: LaunchMode.externalApplication,
+      final target = await clerk.startGoogleOAuth();
+      if (target == null) throw const BackendUnavailableException(
+          'Google sign-in could not be started. Please use email instead.');
+      // In-app Chrome Custom Tab that owns the chatpro:// callback and
+      // returns it here directly (no dependence on Chrome handing a
+      // custom-scheme redirect to the app, nor on AppLinks).
+      final result = await FlutterWebAuth2.authenticate(
+        url: target.toString(),
+        callbackUrlScheme: 'chatpro',
       );
-      if (!launched) throw const BackendUnavailableException();
-      _googlePending = true;
-      if (mounted) {
-        setState(() => _notice = _isArabic
-            ? 'أكمل تسجيل الدخول في المتصفح — ستعود إلى التطبيق تلقائياً عند الانتهاء.'
-            : 'Continue in your browser — you will return to the app automatically when done.');
+      final callback = Uri.parse(result);
+      final nonce =
+          callback.queryParameters['rotating_token_nonce'] ?? callback.toString();
+      _handledCallbacks.add(nonce);
+      final user = await clerk.completeGoogleOAuthFromUri(callback);
+      if (user == null) {
+        throw UserFacingException(
+          english: 'Google sign-in did not complete. Please try again, or sign in with your email.',
+          arabic: 'لم يكتمل تسجيل الدخول عبر جوجل. حاول مرة أخرى أو سجّل الدخول بالبريد الإلكتروني.',
+        );
       }
+      await _completeSignIn(user);
     } catch (e) {
-      if (mounted) setState(() => _error = _friendly(e));
+      final text = e.toString().toLowerCase();
+      if (mounted) {
+        setState(() {
+          if (text.contains('canceled') || text.contains('cancelled')) {
+            // User closed the tab: not an error.
+            _error = null;
+          } else {
+            _error = _friendly(e);
+          }
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -737,6 +758,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                                 : (_isArabic ? 'تسجيل الدخول' : 'Sign In')),
                       ),
                       const SizedBox(height: 10),
+                      if (AppConfig.googleSignInEnabled)
                       OutlinedButton.icon(
                         onPressed: _busy ? null : _signInWithGoogle,
                         icon: _busy && _busyAction == 'google'

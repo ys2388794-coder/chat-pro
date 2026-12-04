@@ -317,6 +317,44 @@ def configure_release_build():
     )
 
 
+def configure_web_auth_callback():
+    """Registers flutter_web_auth_2's CallbackActivity for
+    chatpro://oauth-callback. The Custom Tab hands the redirect straight to
+    this activity and the plugin returns it to Dart. It must run BEFORE
+    configure_deep_link(): that function skips when "chatpro" is already in
+    the manifest, so MainActivity does not get a second, competing filter
+    for the same URI (Android would otherwise pick MainActivity and the
+    plugin would never see the callback). Idempotent."""
+    manifest_path = "android/app/src/main/AndroidManifest.xml"
+    try:
+        with open(manifest_path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+    except FileNotFoundError:
+        print("AndroidManifest.xml not found; web auth callback not configured")
+        return
+    if "flutter_web_auth_2.CallbackActivity" in text:
+        print("Web auth callback activity already present")
+        return
+    block = """
+        <activity
+            android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
+            android:exported="true">
+            <intent-filter android:label="flutter_web_auth_2">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="chatpro" android:host="oauth-callback" />
+            </intent-filter>
+        </activity>
+"""
+    if "</application>" not in text:
+        raise RuntimeError("generated manifest has no </application>")
+    text = text.replace("</application>", block + "    </application>", 1)
+    with open(manifest_path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    print("Configured flutter_web_auth_2 CallbackActivity for chatpro://oauth-callback")
+
+
 def configure_deep_link():
     """Adds the chatpro://oauth-callback intent-filter used to return
     from browser-based Clerk Google sign-in. Idempotent."""
@@ -416,6 +454,7 @@ def configure_ios_flutter_gpu():
 
 
 def main():
+    configure_web_auth_callback()
     configure_deep_link()
     remove_google_services()
     configure_gradle_memory()

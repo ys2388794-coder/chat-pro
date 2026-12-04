@@ -18,6 +18,11 @@ class AppConfig {
   /// disabled gracefully when this is empty.
   static const oneSignalAppId = String.fromEnvironment('ONESIGNAL_APP_ID');
 
+  /// Kill switch for the Google button: build with
+  /// `--dart-define=GOOGLE_SIGNIN_ENABLED=false` to hide it.
+  static const googleSignInEnabled =
+      bool.fromEnvironment('GOOGLE_SIGNIN_ENABLED', defaultValue: true);
+
   static bool get isOneSignalConfigured => oneSignalAppId.isNotEmpty;
 
   static bool get isClerkConfigured => clerkPublishableKey.isNotEmpty;

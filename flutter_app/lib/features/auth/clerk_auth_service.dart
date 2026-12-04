@@ -115,6 +115,40 @@ class ClerkAuthService {
 
   String? _pendingGoogleSignInId;
 
+  /// POST that survives a stale active Clerk session. A client token that
+  /// still holds an active session (left by an earlier sign-in whose
+  /// app-side completion failed) makes every new sign-in/sign-up create
+  /// call fail with `session_exists`. We end that stale session, take a
+  /// fresh client and retry exactly once.
+  Future<Map<String, dynamic>> _postFreshClient(
+    String path,
+    Map<String, String> fields,
+  ) async {
+    try {
+      return await _post(path, fields);
+    } on AuthFailure catch (e) {
+      if (e.code != 'session_exists') rethrow;
+      // ignore: avoid_print
+      print('CLERK-DIAG session_exists on $path; discarding stale client');
+      await _discardStaleClient();
+      await _ensureClient();
+      return _post(path, fields);
+    }
+  }
+
+  Future<void> _discardStaleClient() async {
+    try {
+      await _delete('/client/sessions');
+    } catch (_) {}
+    _cachedClientToken = null;
+    _pendingSignUpId = null;
+    _pendingSignUpClientId = null;
+    _pendingGoogleSignInId = null;
+    await _storage.delete(key: _tokenKey);
+    await _storage.delete(key: _sessionKey);
+    await _storage.delete(key: _clientTokenKey);
+  }
+
   /// Starts a Google OAuth sign-in through Clerk's Frontend API and
   /// returns the Google consent URL to open in the browser. Clerk
   /// redirects back to `chatpro://oauth-callback` with a
@@ -123,7 +157,7 @@ class ClerkAuthService {
   /// [tryCompleteGoogleSignIn] can finish it when the user returns.
   Future<Uri?> startGoogleOAuth() async {
     await _ensureClient();
-    final data = await _post('/client/sign_ins', {
+    final data = await _postFreshClient('/client/sign_ins', {
       'strategy': 'oauth_google',
       'redirect_url': 'chatpro://oauth-callback',
       'action_complete_redirect_url': 'chatpro://oauth-callback',
@@ -141,24 +175,44 @@ class ClerkAuthService {
   Future<ClerkUser?> completeGoogleOAuthFromUri(Uri uri) async {
     final nonce = uri.queryParameters['rotating_token_nonce'];
     final signInId = _pendingGoogleSignInId;
-    if (nonce != null && nonce.isNotEmpty && signInId != null) {
-      try {
-        final data = await _post(
-          '/client/sign_ins/$signInId/attempt_external_verification',
-          {
-            'strategy': 'oauth_google',
-            'rotating_token_nonce': nonce,
-          },
+    if (nonce != null && nonce.isNotEmpty) {
+      if (signInId == null) {
+        throw const UserFacingException(
+          english: 'Google sign-in was interrupted. Please try again, or sign in with your email.',
+          arabic: 'انقطعت عملية تسجيل الدخول عبر جوجل. حاول مرة أخرى أو سجّل الدخول بالبريد الإلكتروني.',
         );
-        final signIn = _responseObject(data);
-        if (signIn['status'] == 'complete' ||
-            _findString(data, 'created_session_id') != null) {
-          _pendingGoogleSignInId = null;
-          return _completeFromResponse(data);
-        }
-      } catch (e, st) {
-        unawaited(Sentry.captureException(e, stackTrace: st));
-        // Fall through to the polling path.
+      }
+      final data = await _post(
+        '/client/sign_ins/$signInId/attempt_external_verification',
+        {
+          'strategy': 'oauth_google',
+          'rotating_token_nonce': nonce,
+        },
+      );
+      final signIn = _responseObject(data);
+      if (signIn['status'] == 'complete' ||
+          _findString(data, 'created_session_id') != null) {
+        _pendingGoogleSignInId = null;
+        return _completeFromResponse(data);
+      }
+      final first = signIn['first_factor_verification'];
+      final verification = first is Map<String, dynamic> ? first : const {};
+      if (verification['status'] == 'transferable') {
+        _pendingGoogleSignInId = null;
+        throw const UserFacingException(
+          english: 'No Chat Pro account exists for this Google account yet. Create one with your email first, then sign in.',
+          arabic: 'لا يوجد حساب Chat Pro لهذا الحساب في جوجل بعد. أنشئ حساباً بالبريد الإلكتروني أولاً ثم سجّل الدخول.',
+        );
+      }
+      final err = verification['error'];
+      if (err is Map<String, dynamic>) {
+        _pendingGoogleSignInId = null;
+        throw AuthFailure(
+          err['code'] as String? ?? 'oauth_failed',
+          err['message'] as String? ?? '',
+          err['long_message'] as String? ?? err['message'] as String?,
+          200,
+        );
       }
     }
     return tryCompleteGoogleSignIn();
@@ -185,7 +239,7 @@ class ClerkAuthService {
     required String password,
   }) async {
     await _ensureClient();
-    final data = await _post('/client/sign_ins', {
+    final data = await _postFreshClient('/client/sign_ins', {
       'strategy': 'password',
       // Emails/usernames are case-insensitive identifiers in Clerk;
       // normalize so any Gmail casing signs in to the same account.
@@ -237,7 +291,8 @@ class ClerkAuthService {
   /// for forgotten passwords). Throws [VerificationNeededException]
   /// once Clerk has emailed the code; finish with [verifySignInCode].
   Future<void> startEmailCodeSignIn({required String identifier}) async {
-    final data = await _post('/client/sign_ins', {
+    await _ensureClient();
+    final data = await _postFreshClient('/client/sign_ins', {
       'strategy': 'email_code',
       'identifier': identifier.trim().toLowerCase(),
     });
@@ -305,7 +360,7 @@ class ClerkAuthService {
     final parts = displayName.trim().split(RegExp(r'\s+'));
     // Username is REQUIRED on this Clerk instance — always send one;
     // a retry without it can only end in missing_requirements.
-    final data = await _post('/client/sign_ups', {
+    final data = await _postFreshClient('/client/sign_ups', {
         // Clerk treats email identity case-insensitively; normalize so
         // Gmail addresses with uppercase/dots/plus-tags behave the same.
         'email_address': email.trim().toLowerCase(),
@@ -740,7 +795,11 @@ class ClerkAuthService {
         final code = first['code'] as String? ?? 'unknown_error';
         final message = first['message'] as String? ?? '';
         final longMessage = first['long_message'] as String? ?? message;
-        final failure = AuthFailure(code, message, longMessage, response.statusCode);
+        final meta = first['meta'];
+        final paramName =
+            meta is Map<String, dynamic> ? meta['param_name'] as String? : null;
+        final failure = AuthFailure(code, message, longMessage,
+            response.statusCode, paramName);
         unawaited(Sentry.captureException(
           failure,
           withScope: (scope) {
