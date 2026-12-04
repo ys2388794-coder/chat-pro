@@ -5,8 +5,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/user_friendly_error.dart';
 import '../../../core/db/app_database.dart';
 import '../../../core/supabase/supabase_service.dart';
-import '../../../core/theme/app_theme.dart';
+import '../../../core/theme/editorial_tokens.dart';
+import '../../../core/widgets/editorial_states.dart';
 import '../../chats/chat_screen.dart';
+import '../../chats/find_friends_screen.dart';
+import '../../communities/communities_screen.dart';
 
 class _GroupEntry {
   _GroupEntry(this.row, this.members);
@@ -15,6 +18,200 @@ class _GroupEntry {
   String get id => row['id'] as String? ?? '';
   String get name => row['title'] as String? ?? 'Group';
   String get avatar => (row['avatar_url'] as String?)?.isNotEmpty == true ? row['avatar_url'] as String : '👥';
+}
+
+
+// Editorial rows: gutters, name, preview and meta sizes all come from
+// EditorialTokens. Only the 48dp touch target and field size are local.
+const double _kTouch = 48;
+const double _kFieldSize = 16;
+
+/// In-code bilingual strings, the app's pattern until ARB lands.
+String _t(BuildContext context, String en, String ar) =>
+    Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
+
+TextStyle _nameStyle(EditorialTokens t) =>
+    TextStyle(
+      fontSize: EditorialTokens.nameSize,
+      fontWeight: FontWeight.w500,
+      letterSpacing: EditorialTokens.nameTracking,
+      color: t.ink,
+    );
+
+TextStyle _metaStyle(EditorialTokens t) =>
+    TextStyle(fontSize: EditorialTokens.previewSize, fontWeight: FontWeight.w400, color: t.inkFaint);
+
+TextStyle _datelineStyle(EditorialTokens t) => TextStyle(
+      fontSize: EditorialTokens.datelineSize,
+      fontWeight: FontWeight.w500,
+      letterSpacing: EditorialTokens.datelineTracking,
+      color: t.inkFaint,
+    );
+
+Color _rule(EditorialTokens t) => t.ruleInk.withValues(alpha: EditorialTokens.dividerOpacity);
+
+ButtonStyle _textButton(EditorialTokens t) => TextButton.styleFrom(
+      foregroundColor: t.accent,
+      minimumSize: const Size(_kTouch, _kTouch),
+      textStyle: const TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w500),
+    );
+
+InputDecoration _field(EditorialTokens t, String label) {
+  final line = UnderlineInputBorder(
+    borderSide: BorderSide(color: _rule(t), width: EditorialTokens.dividerThickness),
+  );
+  return InputDecoration(
+    labelText: label,
+    labelStyle: TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w400, color: t.inkFaint),
+    filled: false,
+    border: line,
+    enabledBorder: line,
+    focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: t.accent, width: 1)),
+    contentPadding: const EdgeInsets.symmetric(vertical: 14),
+  );
+}
+
+/// One text-only row: name on the left, member count as small caps on the
+/// right, hairline underneath. No picture: avatars stay on the list and thread.
+class _GroupRow extends StatelessWidget {
+  const _GroupRow({
+    required this.group,
+    required this.onOpen,
+    required this.onSettings,
+  });
+  final _GroupEntry group;
+  final VoidCallback onOpen;
+  final VoidCallback onSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EditorialTokens.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: onOpen,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: _kTouch),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(
+                EditorialTokens.rowPaddingH,
+                EditorialTokens.rowPaddingV,
+                EditorialTokens.rowPaddingH / 2,
+                EditorialTokens.rowPaddingV,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      group.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: _nameStyle(t),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Text(
+                    _t(context, '${group.members.length} members', '${group.members.length} أعضاء').toUpperCase(),
+                    style: TextStyle(
+                      fontSize: EditorialTokens.timeSize,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: EditorialTokens.timeTracking,
+                      color: t.inkFaint,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: _t(context, 'Group Settings & Roles', 'إعدادات المجموعة والأدوار'),
+                    constraints: const BoxConstraints(minWidth: _kTouch, minHeight: _kTouch),
+                    icon: Icon(Icons.admin_panel_settings_outlined, color: t.ink),
+                    onPressed: onSettings,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Divider(
+          height: EditorialTokens.dividerThickness,
+          thickness: EditorialTokens.dividerThickness,
+          indent: EditorialTokens.dividerInset,
+          endIndent: EditorialTokens.dividerInset,
+          color: _rule(t),
+        ),
+      ],
+    );
+  }
+}
+
+/// Small-caps section label, same eyebrow style as the header.
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EditorialTokens.of(context);
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(
+        EditorialTokens.rowPaddingH, 26, EditorialTokens.rowPaddingH, 10),
+      child: Text(text, style: _datelineStyle(t)),
+    );
+  }
+}
+
+/// A navigation row (Communities, Find friends): name, one line of
+/// description, hairline underneath. Pushes a real screen via [onTap].
+class _EntryRow extends StatelessWidget {
+  const _EntryRow({required this.title, required this.subtitle, required this.onTap});
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = EditorialTokens.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: _kTouch),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(
+                EditorialTokens.rowPaddingH,
+                EditorialTokens.rowPaddingV,
+                EditorialTokens.rowPaddingH,
+                EditorialTokens.rowPaddingV,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: _nameStyle(t)),
+                        const SizedBox(height: 4),
+                        Text(subtitle, style: _metaStyle(t)),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: t.inkFaint),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Divider(
+          height: EditorialTokens.dividerThickness,
+          thickness: EditorialTokens.dividerThickness,
+          indent: EditorialTokens.dividerInset,
+          endIndent: EditorialTokens.dividerInset,
+          color: _rule(t),
+        ),
+      ],
+    );
+  }
 }
 
 /// Groups (up to 256 members) backed by Supabase `conversations` +
@@ -29,6 +226,7 @@ class GroupsScreen extends ConsumerStatefulWidget {
 class _GroupsScreenState extends ConsumerState<GroupsScreen> {
   List<_GroupEntry> _groups = [];
   bool _loading = true;
+  Object? _error;
 
   @override
   void initState() {
@@ -84,9 +282,23 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
           _loading = false;
         });
       }
-    } catch (_) {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e;
+          _loading = false;
+        });
+      }
     }
+  }
+
+  /// Retry from the failure state: clear the error, show the skeleton, reload.
+  Future<void> _retry() async {
+    setState(() {
+      _error = null;
+      _loading = true;
+    });
+    await _load();
   }
 
   Future<void> _createGroupDialog(LocalAccount me) async {
@@ -97,11 +309,18 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     final selectedMemberUids = <String>{me.uid};
 
     if (!mounted) return;
+    final t = EditorialTokens.of(context);
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
-          title: const Text('Create Group (Max 256)'),
+          backgroundColor: t.paper,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: _rule(t), width: EditorialTokens.dividerThickness),
+          ),
+          title: Text(_t(context, 'Create Group (Max 256)', 'إنشاء مجموعة (حتى 256)').toUpperCase(), style: _datelineStyle(t)),
           content: SizedBox(
             width: 360,
             child: SingleChildScrollView(
@@ -110,24 +329,29 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                 children: [
                   TextField(
                     controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: 'Group Name'),
+                    style: TextStyle(fontSize: _kFieldSize, color: t.ink),
+                    decoration: _field(t, _t(context, 'Group Name', 'اسم المجموعة')),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: descCtrl,
-                    decoration: const InputDecoration(labelText: 'Description'),
+                    style: TextStyle(fontSize: _kFieldSize, color: t.ink),
+                    decoration: _field(t, _t(context, 'Description', 'الوصف')),
                   ),
                   const SizedBox(height: 12),
-                  const Align(
+                  Align(
                     alignment: Alignment.centerLeft,
-                    child: Text('Select Members:', style: TextStyle(fontWeight: FontWeight.w700)),
+                    child: Text(_t(context, 'Select Members', 'اختر الأعضاء').toUpperCase(), style: _datelineStyle(t)),
                   ),
                   for (final c in contacts)
                     CheckboxListTile(
-                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      activeColor: t.accent,
+                      checkColor: t.paper,
+                      side: BorderSide(color: t.inkFaint),
                       value: selectedMemberUids.contains(c.peerUid),
-                      title: Text(c.privateNickname ?? c.displayName),
-                      subtitle: Text('@${c.username}'),
+                      title: Text(c.privateNickname ?? c.displayName, style: _nameStyle(t)),
+                      subtitle: Text('@${c.username}', style: _metaStyle(t)),
                       onChanged: (checked) {
                         setDialogState(() {
                           if (checked == true) {
@@ -143,8 +367,19 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
+            TextButton(
+              style: _textButton(t),
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: Text(_t(context, 'Cancel', 'إلغاء')),
+            ),
             FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: t.accent,
+                foregroundColor: t.paper,
+                minimumSize: const Size(_kTouch, _kTouch),
+                shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(4))),
+                textStyle: const TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w500),
+              ),
               onPressed: () async {
                 final title = nameCtrl.text.trim();
                 if (title.isEmpty) return;
@@ -190,7 +425,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   }
                 }
               },
-              child: const Text('Create'),
+              child: Text(_t(context, 'Create', 'إنشاء')),
             ),
           ],
         ),
@@ -204,20 +439,32 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     final members = group.members;
     final myRole = members.where((m) => m['user_id'] == me.uid).firstOrNull?['role'] as String?;
     final isAdmin = myRole == 'admin' || myRole == 'owner';
+    final t = EditorialTokens.of(context);
 
     await showModalBottomSheet<void>(
       context: context,
+      backgroundColor: t.paper,
+      shape: Border(top: BorderSide(color: _rule(t), width: EditorialTokens.dividerThickness)),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => SafeArea(
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 20, EditorialTokens.rowPaddingH, 16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text(_t(context, 'Settings & Roles', 'الإعدادات والأدوار').toUpperCase(), style: _datelineStyle(t)),
+                const SizedBox(height: 6),
                 Text(
-                  '${group.name} · Settings & Roles',
-                  style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                  group.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: EditorialTokens.nameSize,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: EditorialTokens.nameTracking,
+                    color: t.ink,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 // Tabs: Members / Media / Settings summary
@@ -226,11 +473,20 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const TabBar(
+                      TabBar(
+                        labelColor: t.ink,
+                        unselectedLabelColor: t.inkFaint,
+                        labelStyle: const TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w500),
+                        unselectedLabelStyle: const TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w400),
+                        indicatorColor: t.accent,
+                        indicatorSize: TabBarIndicatorSize.label,
+                        dividerColor: _rule(t),
+                        dividerHeight: EditorialTokens.dividerThickness,
+                        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
                         tabs: [
-                          Tab(text: 'Members'),
-                          Tab(text: 'Media'),
-                          Tab(text: 'Settings'),
+                          Tab(text: _t(context, 'Members', 'الأعضاء')),
+                          Tab(text: _t(context, 'Media', 'الوسائط')),
+                          Tab(text: _t(context, 'Settings', 'الإعدادات')),
                         ],
                       ),
                       SizedBox(
@@ -245,12 +501,13 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                                 final mRole = m['role'] as String? ?? 'member';
                                 final mIsAdmin = mRole == 'admin' || mRole == 'owner';
                                 return ListTile(
-                                  dense: true,
+                                  minTileHeight: _kTouch,
                                   contentPadding: EdgeInsets.zero,
-                                  title: Text(mUid == me.uid ? '${me.displayName} (You)' : mUid),
-                                  subtitle: Text(mIsAdmin ? 'Admin' : 'Member'),
+                                  title: Text(mUid == me.uid ? '${me.displayName} (You)' : mUid, style: _nameStyle(t)),
+                                  subtitle: Text(mIsAdmin ? _t(context, 'Admin', 'مشرف') : _t(context, 'Member', 'عضو'), style: _metaStyle(t)),
                                   trailing: isAdmin && mUid != me.uid
                                       ? TextButton(
+                                          style: _textButton(t),
                                           onPressed: () async {
                                             try {
                                               await supabaseService.client
@@ -262,21 +519,22 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                                               _load();
                                             } catch (_) {}
                                           },
-                                          child: Text(mIsAdmin ? 'Demote' : 'Make Admin'),
+                                          child: Text(mIsAdmin ? _t(context, 'Demote', 'إزالة الإشراف') : _t(context, 'Make Admin', 'جعله مشرفًا')),
                                         )
                                       : null,
                                 );
                               },
                             ),
-                            const Center(child: Text('Shared media appears in the group chat info.')),
+                            Center(child: Text(_t(context, 'Shared media appears in the group chat info.', 'تظهر الوسائط المشتركة في معلومات المجموعة.'), style: _metaStyle(t))),
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 ListTile(
+                                  minTileHeight: _kTouch,
                                   contentPadding: EdgeInsets.zero,
-                                  leading: const Icon(Icons.people_outline_rounded),
-                                  title: Text('${members.length} members'),
-                                  subtitle: const Text('Groups support up to 256 members'),
+                                  leading: Icon(Icons.people_outline_rounded, color: t.ink),
+                                  title: Text(_t(context, '${members.length} members', '${members.length} أعضاء'), style: _nameStyle(t)),
+                                  subtitle: Text(_t(context, 'Groups support up to 256 members', 'تدعم المجموعات حتى 256 عضوًا'), style: _metaStyle(t)),
                                 ),
                               ],
                             ),
@@ -297,7 +555,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
   @override
   Widget build(BuildContext context) {
     final db = ref.watch(appDatabaseProvider);
-    final theme = Theme.of(context);
+    final t = EditorialTokens.of(context);
 
     return FutureBuilder<LocalAccount?>(
       future: db.accountsDao.getActiveAccount(),
@@ -306,85 +564,129 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
         if (me == null) return const Center(child: CircularProgressIndicator());
 
         return Scaffold(
-          appBar: AppBar(
-            title: const Text('Groups'),
-            actions: [
-              IconButton(
-                tooltip: 'New Group',
-                icon: const Icon(Icons.group_add_rounded),
-                onPressed: () => _createGroupDialog(me),
-              ),
-            ],
-          ),
-          body: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _groups.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.groups_outlined, size: 54, color: theme.colorScheme.outline),
-                          const SizedBox(height: 10),
-                          const Text('No groups yet. Tap + above to create one.'),
-                        ],
-                      ),
-                    )
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: _groups.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (_, i) {
-                        final g = _groups[i];
-                        return FlatSurfaceCard(
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => ChatScreen(
-                                  conversationId: 'grp_${g.id}',
-                                  title: g.name,
-                                  avatar: g.avatar,
-                                  kind: 'group',
-                                ),
-                              ),
-                            );
-                          },
-                          child: Row(
+          backgroundColor: t.paper,
+          body: SafeArea(
+            bottom: false,
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 16, 20, 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              CircleAvatar(
-                                radius: 24,
-                                backgroundColor: theme.colorScheme.primaryContainer,
-                                child: Text(g.avatar, style: const TextStyle(fontSize: 22)),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      g.name,
-                                      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-                                    ),
-                                    Text(
-                                      '${g.members.length} members',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: theme.textTheme.bodySmall?.copyWith(
-                                        color: theme.colorScheme.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
+                              Text(_t(context, 'GROUPS', 'المجموعات'), style: _datelineStyle(t)),
+                              const SizedBox(height: 6),
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  _t(context, 'Groups', 'المجموعات'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: EditorialTokens.titleSize,
+                                    fontWeight: FontWeight.w300,
+                                    letterSpacing: EditorialTokens.titleTracking,
+                                    height: 1.1,
+                                    color: t.ink,
+                                  ),
                                 ),
-                              ),
-                              IconButton(
-                                tooltip: 'Group Settings & Roles',
-                                icon: const Icon(Icons.admin_panel_settings_outlined),
-                                onPressed: () => _openGroupAdminSettings(me, g),
                               ),
                             ],
                           ),
-                        );
-                      },
+                        ),
+                        IconButton(
+                          tooltip: _t(context, 'New Group', 'مجموعة جديدة'),
+                          constraints: const BoxConstraints(minWidth: _kTouch, minHeight: _kTouch),
+                          icon: Icon(Icons.group_add_outlined, color: t.ink),
+                          onPressed: () => _createGroupDialog(me),
+                        ),
+                      ],
                     ),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: Divider(
+                    height: EditorialTokens.dividerThickness,
+                    thickness: EditorialTokens.dividerThickness,
+                    indent: EditorialTokens.rowPaddingH,
+                    endIndent: EditorialTokens.rowPaddingH,
+                    color: _rule(t),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _SectionLabel(_t(context, 'DISCOVER', 'اكتشف')),
+                      _EntryRow(
+                        title: _t(context, 'Communities', 'المجتمعات'),
+                        subtitle: _t(context, 'Large communities with channels', 'مجتمعات كبيرة بقنوات فرعية'),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(builder: (_) => const CommunitiesScreen()),
+                        ),
+                      ),
+                      _EntryRow(
+                        title: _t(context, 'Find friends', 'إضافة أصدقاء'),
+                        subtitle: _t(context, 'By username, phone or contact', 'باسم المستخدم أو الهاتف أو جهات الاتصال'),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
+                        ),
+                      ),
+                      _SectionLabel(_t(context, 'YOUR GROUPS', 'مجموعاتك')),
+                    ],
+                  ),
+                ),
+                if (_loading || _error != null || _groups.isEmpty)
+                  SliverToBoxAdapter(
+                    child: EditorialStateView(
+                      phase: resolveEditorialPhase(
+                        loading: _loading,
+                        empty: _groups.isEmpty,
+                        error: _error,
+                      ),
+                      headline: _t(context, 'No groups yet', 'لا مجموعات بعد'),
+                      body: _t(context, 'Groups you join will appear here.', 'المجموعات التي تنضم إليها ستظهر هنا.'),
+                      failureHeadline: _t(context, "Couldn't load groups", 'تعذّر تحميل المجموعات'),
+                      failureBody: _t(context, 'Check your connection and try again.', 'تحقّق من الاتصال وحاول مرة أخرى.'),
+                      actionLabel: _t(context, 'Retry', 'إعادة المحاولة'),
+                      onAction: _retry,
+                      populated: const SizedBox.shrink(),
+                    ),
+                  )
+                else
+                  SliverList.builder(
+                    itemCount: _groups.length,
+                    itemBuilder: (_, i) {
+                      final g = _groups[i];
+                      return _GroupRow(
+                        group: g,
+                        onSettings: () => _openGroupAdminSettings(me, g),
+                        onOpen: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => ChatScreen(
+                                conversationId: 'grp_${g.id}',
+                                title: g.name,
+                                avatar: g.avatar,
+                                kind: 'group',
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                const SliverToBoxAdapter(
+                  child: SizedBox(height: EditorialTokens.listBottomPadding),
+                ),
+              ],
+            ),
+          ),
         );
       },
     );
