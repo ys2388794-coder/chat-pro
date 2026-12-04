@@ -303,9 +303,12 @@ jobs:
       - name: Publish Android APKs as GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: chat-pro-build-${{ github.run_number }}
-          name: Chat Pro Android build ${{ github.run_number }}
-          make_latest: true
+          # 4.1.2 is published as a PRE-RELEASE on its own tag so the
+          # 4.1.1 release (chat-pro-build-113) stays Latest and downloadable.
+          tag_name: chat-pro-build-4.1.2
+          name: Chat Pro 4.1.2 (pre-release)
+          prerelease: true
+          make_latest: false
           overwrite_files: true
           fail_on_unmatched_files: true
           files: |
