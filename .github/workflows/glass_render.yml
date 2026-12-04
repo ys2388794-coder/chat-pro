@@ -30,11 +30,15 @@ jobs:
         with:
           channel: stable
 
+      # The release build links the full desktop embedder, including the
+      # gstreamer plugins the video-note path pulls in, so install them here
+      # rather than discovering them at link time.
       - name: Install Linux desktop build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
-            liblzma-dev libstdc++-12-dev libglu1-mesa
+            liblzma-dev libstdc++-12-dev libglu1-mesa \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
 
       # The pinned liquid_glass_renderer carries a Dart SDK lower/upper bound and
       # a Flutter GPU build hook, so report both tool versions and prove the
