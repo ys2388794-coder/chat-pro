@@ -757,4 +757,77 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 25)),
   );
+
+  // Any Gmail-shaped address must be able to sign in through the real
+  // UI and reach the chat list: dots, plus-tags, uppercase. Users are
+  // created at the service level (sign-up + 424242 verify), then each
+  // signs in via the AuthScreen (Device Trust code dialog handled) and
+  // signs back out, mirroring real account switching. A per-run stamp
+  // keeps addresses unique across CI runs.
+  testWidgets(
+    'gmail-shaped addresses sign in via UI and reach the chat list',
+    (tester) async {
+      if (!AppConfig.isClerkConfigured || !AppConfig.isSupabaseConfigured) {
+        return;
+      }
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final password = _randomPassword();
+      final clerk = ClerkAuthService();
+      final supabase = SupabaseService();
+      final addresses = <String>[
+        'name.dots$stamp+clerk_test@gmail.com',
+        'UPPER$stamp+clerk_test@GMAIL.COM',
+        'plain$stamp+clerk_test@gmail.com',
+      ];
+      final users = <ClerkUser>[];
+      for (var i = 0; i < addresses.length; i++) {
+        users.add(await _createUser(
+          clerk,
+          email: addresses[i],
+          password: password,
+          username: 'gmailui$stamp$i',
+          displayName: 'Gmail UI $i',
+        ));
+      }
+      await supabase.ensureInitialized();
+      addTearDown(() async {
+        try {
+          await supabase.client
+              .from('profiles')
+              .delete()
+              .inFilter('id', users.map((u) => u.id).toList());
+        } catch (_) {}
+      });
+
+      await tester.pumpWidget(const ChatProBootstrap());
+      await _pumpFor(tester, const Duration(seconds: 3));
+      if (await _waitFor(tester, find.text('Skip'),
+          timeout: const Duration(seconds: 15))) {
+        await _tap(tester, find.text('Skip'), 'onboarding Skip (gmail)');
+      }
+      await _require(tester, find.text('Email Address'), 'auth screen (gmail)',
+          timeout: const Duration(seconds: 30));
+
+      for (var i = 0; i < addresses.length; i++) {
+        // The uppercase address is also typed all-lowercase once, to
+        // prove casing does not matter at sign-in.
+        final signInAs = i == 1 ? addresses[i].toLowerCase() : addresses[i];
+        await _uiSignIn(tester, email: signInAs, password: password);
+        await _require(
+          tester,
+          find.text('Chats'),
+          'chat list reached for gmail address #$i',
+          timeout: const Duration(seconds: 30),
+        );
+        // Sign out through the account switcher, back to the auth screen.
+        await _tap(tester, find.text('Chat Pro'), 'account header (gmail)');
+        await _tap(tester, find.text('Sign Out Active Account'),
+            'sign out (gmail)');
+        await _require(tester, find.text('Email Address'),
+            'auth screen again (gmail)',
+            timeout: const Duration(seconds: 30));
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 20)),
+  );
 }

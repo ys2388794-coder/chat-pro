@@ -198,4 +198,92 @@ void main() {
     },
     timeout: const Timeout(Duration(minutes: 5)),
   );
+
+  // Any Gmail-shaped address must work: dots, plus-tags and uppercase
+  // in the local part/domain, through sign-up -> email-code verify ->
+  // sign-out -> sign-in (completing a Device Trust code when asked).
+  // A per-run stamp keeps each address unique across CI runs while
+  // preserving the requested shapes.
+  testWidgets(
+    'gmail-shaped +clerk_test addresses: sign-up, verify, sign-in',
+    (tester) async {
+      if (!AppConfig.isClerkConfigured || !AppConfig.isSupabaseConfigured) {
+        return;
+      }
+      await tester.runAsync(() async {
+        final clerk = ClerkAuthService();
+        final supabase = SupabaseService();
+        await supabase.ensureInitialized();
+        final stamp = DateTime.now().millisecondsSinceEpoch;
+        final password = _randomPassword();
+        final addresses = <String>[
+          'name.dots$stamp+clerk_test@gmail.com',
+          'UPPER$stamp+clerk_test@GMAIL.COM',
+          'plain$stamp+clerk_test@gmail.com',
+        ];
+        final createdIds = <String>[];
+
+        Future<ClerkUser> signInCompletingCode(
+          String identifier,
+        ) async {
+          try {
+            return await clerk.signIn(
+              identifier: identifier,
+              password: password,
+            );
+          } on VerificationNeededException catch (v) {
+            return clerk.verifySignInCode(
+              signInId: v.flowId,
+              code: '424242',
+              secondFactor: v.secondFactor,
+            );
+          }
+        }
+
+        try {
+          for (var i = 0; i < addresses.length; i++) {
+            final address = addresses[i];
+            final signUp = await clerk.signUp(
+              email: address,
+              password: password,
+              username: 'gmail$stamp$i',
+              displayName: 'Gmail E2E $i',
+            );
+            final user = signUp.user ??
+                await clerk.verifySignUpCode(
+                  signUpId: signUp.signUpId!,
+                  code: '424242',
+                );
+            createdIds.add(user.id);
+            // Clerk stores the identity normalized; casing must not matter.
+            expect(user.email.toLowerCase(), address.toLowerCase());
+            await supabase.syncClerkProfile(
+              userId: user.id,
+              username: user.username,
+              displayName: user.displayName,
+              email: user.email,
+            );
+            await clerk.signOut();
+
+            // The uppercase address also signs in typed all-lowercase.
+            final signInAs = i == 1 ? address.toLowerCase() : address;
+            final signedIn = await signInCompletingCode(signInAs);
+            expect(signedIn.id, user.id);
+            await clerk.signOut();
+          }
+        } finally {
+          // Remove the Supabase profiles created for these test users.
+          try {
+            if (createdIds.isNotEmpty) {
+              await supabase.client
+                  .from('profiles')
+                  .delete()
+                  .inFilter('id', createdIds);
+            }
+          } catch (_) {}
+        }
+      });
+    },
+    timeout: const Timeout(Duration(minutes: 8)),
+  );
 }

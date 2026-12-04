@@ -105,6 +105,7 @@ class ClerkAuthService {
   /// Clerk client (persisted `__client` cookie) so
   /// [tryCompleteGoogleSignIn] can finish it when the user returns.
   Future<Uri?> startGoogleOAuth() async {
+    await _ensureClient();
     final data = await _post('/client/sign_ins', {
       'strategy': 'oauth_google',
       'redirect_url': 'chatpro://oauth-callback',
@@ -169,7 +170,9 @@ class ClerkAuthService {
     await _ensureClient();
     final data = await _post('/client/sign_ins', {
       'strategy': 'password',
-      'identifier': identifier.trim(),
+      // Emails/usernames are case-insensitive identifiers in Clerk;
+      // normalize so any Gmail casing signs in to the same account.
+      'identifier': identifier.trim().toLowerCase(),
       'password': password,
     });
     final signIn = _responseObject(data);
@@ -219,7 +222,7 @@ class ClerkAuthService {
   Future<void> startEmailCodeSignIn({required String identifier}) async {
     final data = await _post('/client/sign_ins', {
       'strategy': 'email_code',
-      'identifier': identifier.trim(),
+      'identifier': identifier.trim().toLowerCase(),
     });
     final signIn = _responseObject(data);
     if (signIn['status'] == 'complete') return;
@@ -281,7 +284,9 @@ class ClerkAuthService {
     Map<String, dynamic> data;
     try {
       data = await _post('/client/sign_ups', {
-        'email_address': email.trim(),
+        // Clerk treats email identity case-insensitively; normalize so
+        // Gmail addresses with uppercase/dots/plus-tags behave the same.
+        'email_address': email.trim().toLowerCase(),
         'password': password,
         'username': username.trim(),
         if (parts.isNotEmpty) 'first_name': parts.first,
