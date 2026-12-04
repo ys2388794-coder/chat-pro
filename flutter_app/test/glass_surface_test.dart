@@ -2,7 +2,7 @@ import 'package:chat_pro/core/glass/glass_backdrop.dart';
 import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/glass_widgets.dart';
 import 'package:chat_pro/core/glass/liquid_glass_surface.dart';
-import 'package:chat_pro/core/theme/app_theme.dart';
+import 'support/glass_test_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -21,7 +21,7 @@ Widget _host({
   TextDirection textDirection = TextDirection.ltr,
 }) {
   return MaterialApp(
-    theme: AppTheme.light(),
+    theme: glassTestTheme(),
     home: Directionality(
       textDirection: textDirection,
       child: GlassBackdropScope(
@@ -124,7 +124,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: AppTheme.light(),
+        theme: glassTestTheme(),
         home: const Scaffold(
           body: GlassNavPill(child: Text('nav')),
         ),

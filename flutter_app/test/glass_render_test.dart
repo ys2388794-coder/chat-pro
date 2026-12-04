@@ -5,7 +5,7 @@ import 'package:chat_pro/core/glass/glass_backdrop.dart';
 import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/liquid_glass_surface.dart';
 import 'package:chat_pro/core/glass/glass_widgets.dart';
-import 'package:chat_pro/core/theme/app_theme.dart';
+import 'support/glass_test_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -41,7 +41,7 @@ Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
 /// surface takes the flat Material 3 path, which still exercises layout, RTL
 /// and the settings wiring but cannot show refraction.
 Widget _app({required GlassController controller, required bool dark, required bool rtl}) {
-  final theme = dark ? AppTheme.dark() : AppTheme.light();
+  final theme = glassTestTheme(dark ? Brightness.dark : Brightness.light);
   return MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: theme,
