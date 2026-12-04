@@ -443,7 +443,7 @@ class CommunitiesHubScreen extends StatelessWidget {
         body: const TabBarView(
           children: [
             CommunitiesScreen(),
-            GroupsScreen(),
+            GroupsScreen(embedded: true),
             StoriesScreen(),
           ],
         ),

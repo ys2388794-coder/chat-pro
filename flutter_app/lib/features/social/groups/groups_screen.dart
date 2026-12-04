@@ -217,7 +217,12 @@ class _EntryRow extends StatelessWidget {
 /// Groups (up to 256 members) backed by Supabase `conversations` +
 /// `conversation_members`, with Admin roles and group settings.
 class GroupsScreen extends ConsumerStatefulWidget {
-  const GroupsScreen({super.key});
+  const GroupsScreen({super.key, this.embedded = false});
+
+  /// True when a parent screen already supplies the title and navigation (the
+  /// Communities hub tab). Drops the dateline and 56pt title and keeps only the
+  /// new-group action, so the header does not stack under the hub's app bar.
+  final bool embedded;
 
   @override
   ConsumerState<GroupsScreen> createState() => _GroupsScreenState();
@@ -569,46 +574,62 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
             bottom: false,
             child: CustomScrollView(
               slivers: [
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 16, 20, 8),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(_t(context, 'GROUPS', 'المجموعات'), style: _datelineStyle(t)),
-                              const SizedBox(height: 6),
-                              Semantics(
-                                header: true,
-                                child: Text(
-                                  _t(context, 'Groups', 'المجموعات'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: EditorialTokens.titleSize,
-                                    fontWeight: FontWeight.w300,
-                                    letterSpacing: EditorialTokens.titleTracking,
-                                    height: 1.1,
-                                    color: t.ink,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
+                if (widget.embedded)
+                  SliverToBoxAdapter(
+                    child: Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.only(end: 10, top: 4),
+                        child: IconButton(
                           tooltip: _t(context, 'New Group', 'مجموعة جديدة'),
                           constraints: const BoxConstraints(minWidth: _kTouch, minHeight: _kTouch),
                           icon: Icon(Icons.group_add_outlined, color: t.ink),
                           onPressed: () => _createGroupDialog(me),
                         ),
-                      ],
+                      ),
+                    ),
+                  )
+                else
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 16, 20, 8),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(_t(context, 'GROUPS', 'المجموعات'), style: _datelineStyle(t)),
+                                const SizedBox(height: 6),
+                                Semantics(
+                                  header: true,
+                                  child: Text(
+                                    _t(context, 'Groups', 'المجموعات'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: EditorialTokens.titleSize,
+                                      fontWeight: FontWeight.w300,
+                                      letterSpacing: EditorialTokens.titleTracking,
+                                      height: 1.1,
+                                      color: t.ink,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: _t(context, 'New Group', 'مجموعة جديدة'),
+                            constraints: const BoxConstraints(minWidth: _kTouch, minHeight: _kTouch),
+                            icon: Icon(Icons.group_add_outlined, color: t.ink),
+                            onPressed: () => _createGroupDialog(me),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
                 SliverToBoxAdapter(
                   child: Divider(
                     height: EditorialTokens.dividerThickness,
@@ -623,13 +644,15 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _SectionLabel(_t(context, 'DISCOVER', 'اكتشف')),
-                      _EntryRow(
-                        title: _t(context, 'Communities', 'المجتمعات'),
-                        subtitle: _t(context, 'Large communities with channels', 'مجتمعات كبيرة بقنوات فرعية'),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(builder: (_) => const CommunitiesScreen()),
+                      // The hub already has a Communities tab.
+                      if (!widget.embedded)
+                        _EntryRow(
+                          title: _t(context, 'Communities', 'المجتمعات'),
+                          subtitle: _t(context, 'Large communities with channels', 'مجتمعات كبيرة بقنوات فرعية'),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => const CommunitiesScreen()),
+                          ),
                         ),
-                      ),
                       _EntryRow(
                         title: _t(context, 'Find friends', 'إضافة أصدقاء'),
                         subtitle: _t(context, 'By username, phone or contact', 'باسم المستخدم أو الهاتف أو جهات الاتصال'),
