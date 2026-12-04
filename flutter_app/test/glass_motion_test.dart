@@ -206,7 +206,7 @@ void main() {
       state: EditorialDelivery.failed,
     );
 
-    testWidgets('a failed send shows NOT SENT with an inline RETRY',
+    testWidgets('a failed send shows Not sent with an inline Retry',
         (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -224,9 +224,10 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('NOT SENT'), findsOneWidget);
-      expect(find.text('RETRY'), findsOneWidget);
-      expect(find.text('SENT'), findsOneWidget);
+      expect(find.text('Not sent'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      // A sent message shows a tick, not a caps label.
+      expect(find.byIcon(Icons.done_rounded), findsOneWidget);
       // Never a SnackBar: the failure has to sit where the message is.
       expect(find.byType(SnackBar), findsNothing);
     });
@@ -246,7 +247,7 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(find.text('RETRY'));
+      await tester.tap(find.text('Retry'));
       await tester.pump();
       expect(retried, ['m1']);
     });
@@ -266,8 +267,8 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(find.text('SENT'), findsNothing);
-      expect(find.text('NOT SENT'), findsNothing);
+      expect(find.byIcon(Icons.done_rounded), findsNothing);
+      expect(find.text('Not sent'), findsNothing);
     });
 
     testWidgets('a group names the sender above the message', (tester) async {

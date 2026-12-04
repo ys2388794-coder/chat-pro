@@ -7,6 +7,8 @@ import 'package:image_cropper/image_cropper.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
+import '../../core/theme/editorial_tokens.dart';
+
 /// Result returned by [PreSendEditorScreen] when the user taps Send.
 class PreSendResult {
   const PreSendResult({required this.path, required this.caption, required this.type});
@@ -172,12 +174,18 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final et = EditorialTokens.of(context);
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: et.paper,
       appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: Text(_isArabic ? 'معاينة قبل الإرسال' : 'Preview before sending'),
+        backgroundColor: et.paper,
+        foregroundColor: et.ink,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        title: Text(
+          _isArabic ? 'معاينة قبل الإرسال' : 'Preview before sending',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w500, color: et.ink),
+        ),
         actions: [
           if (widget.type == 'image') ...[
             IconButton(tooltip: 'Crop', icon: const Icon(Icons.crop_rounded), onPressed: _crop),
@@ -198,8 +206,9 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
       body: Column(
         children: [
           Expanded(child: _preview(theme)),
+          Container(height: EditorialTokens.dividerThickness, color: et.ruleInk.withValues(alpha: EditorialTokens.dividerOpacity)),
           Container(
-            color: const Color(0xFF0F1418),
+            color: et.paper,
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
             child: SafeArea(
               top: false,
@@ -208,14 +217,15 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
                   Expanded(
                     child: TextField(
                       controller: _captionCtrl,
-                      style: const TextStyle(color: Colors.white),
+                      style: TextStyle(fontSize: 17, color: et.ink),
+                      cursorColor: et.accent,
                       maxLines: 3,
                       minLines: 1,
                       decoration: InputDecoration(
                         hintText: _isArabic ? 'أضف تعليقاً…' : 'Add a caption…',
-                        hintStyle: const TextStyle(color: Colors.white54),
+                        hintStyle: TextStyle(fontSize: 17, color: et.inkFaint),
                         filled: true,
-                        fillColor: Colors.white10,
+                        fillColor: et.ink.withValues(alpha: 0.06),
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(24),
                           borderSide: BorderSide.none,
@@ -227,15 +237,21 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
                   const SizedBox(width: 10),
                   FloatingActionButton(
                     heroTag: 'presend-send',
-                    backgroundColor: const Color(0xFF00C2A8),
+                    backgroundColor: et.accent,
+                    foregroundColor: et.paper,
+                    elevation: 0,
+                    focusElevation: 0,
+                    hoverElevation: 0,
+                    highlightElevation: 0,
+                    tooltip: _isArabic ? 'إرسال' : 'Send',
                     onPressed: _busy ? null : _send,
                     child: _busy
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 20,
                             height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(strokeWidth: 2, color: et.paper),
                           )
-                        : const Icon(Icons.send_rounded, color: Colors.white),
+                        : Icon(Icons.send_rounded, color: et.paper),
                   ),
                 ],
               ),
@@ -247,11 +263,12 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
   }
 
   Widget _preview(ThemeData theme) {
+    final et = EditorialTokens.of(context);
     switch (widget.type) {
       case 'video':
         final controller = _videoController;
         if (controller == null || !controller.value.isInitialized) {
-          return const Center(child: CircularProgressIndicator(color: Colors.white));
+          return Center(child: CircularProgressIndicator(color: et.accent));
         }
         return GestureDetector(
           onTap: () {
@@ -270,7 +287,7 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
                 children: [
                   VideoPlayer(controller),
                   if (!controller.value.isPlaying)
-                    const Icon(Icons.play_circle_fill_rounded, color: Colors.white70, size: 64),
+                    Icon(Icons.play_circle_fill_rounded, color: et.paper.withValues(alpha: 0.85), size: 64),
                 ],
               ),
             ),
@@ -282,25 +299,25 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
             margin: const EdgeInsets.all(24),
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
-              color: const Color(0xFF161E24),
+              color: et.ink.withValues(alpha: 0.06),
               borderRadius: BorderRadius.circular(18),
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.insert_drive_file_rounded, color: Colors.white, size: 56),
+                Icon(Icons.insert_drive_file_rounded, color: et.ink, size: 56),
                 const SizedBox(height: 14),
                 Text(
                   _displayName,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                  style: TextStyle(color: et.ink, fontWeight: FontWeight.w500),
                 ),
                 const SizedBox(height: 6),
                 FutureBuilder<int>(
                   future: _fileSize,
                   builder: (context, snap) {
                     final kb = ((snap.data ?? 0) / 1024).toStringAsFixed(1);
-                    return Text('$kb KB', style: const TextStyle(color: Colors.white60));
+                    return Text('$kb KB', style: TextStyle(color: et.inkFaint));
                   },
                 ),
               ],
@@ -334,7 +351,7 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
                           : null,
                       onPanEnd: _drawing ? (_) => _currentStroke = null : null,
                       child: CustomPaint(
-                        painter: _StrokePainter(_strokes),
+                        painter: _StrokePainter(_strokes, et.accent),
                         size: Size.infinite,
                       ),
                     ),
@@ -350,7 +367,7 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 22,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w500,
                           shadows: [Shadow(color: Colors.black87, blurRadius: 6)],
                         ),
                       ),
@@ -365,13 +382,14 @@ class _PreSendEditorScreenState extends State<PreSendEditorScreen> {
 }
 
 class _StrokePainter extends CustomPainter {
-  _StrokePainter(this.strokes);
+  _StrokePainter(this.strokes, this.color);
   final List<List<Offset>> strokes;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xFFFF6B5E)
+      ..color = color
       ..strokeWidth = 4
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;

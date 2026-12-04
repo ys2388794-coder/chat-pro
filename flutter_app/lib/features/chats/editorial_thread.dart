@@ -66,9 +66,9 @@ class EditorialMessage {
 
 /// Editorial conversation list.
 ///
-/// Bubbles stay flat: no cards, no tails, no coloured outgoing block. Delivery
-/// states are quiet small-caps text, and a failed send becomes a NOT SENT line
-/// with an inline RETRY on the message itself. Never a SnackBar: a failure is a
+/// Bubbles are flat soft surfaces: no tails, no solid accent block. Delivery is
+/// a tick beside the time, and a failed send becomes a Not sent line with an
+/// inline Retry on the message itself. Never a SnackBar: a failure is a
 /// negative peak and it has to sit where the message is.
 ///
 /// Presentation only. The caller owns the message stream, the retry action and
@@ -111,7 +111,7 @@ class EditorialThread extends StatelessWidget {
     }
     return ListView.builder(
       controller: controller,
-      padding: const EdgeInsets.fromLTRB(28, 18, 28, 200),
+      padding: const EdgeInsets.fromLTRB(16, 18, 16, 200),
       itemCount: messages.length,
       itemBuilder: (context, i) {
         final m = messages[i];
@@ -123,7 +123,7 @@ class EditorialThread extends StatelessWidget {
           onLongPress: onLongPress,
         );
         return Padding(
-          padding: const EdgeInsets.only(bottom: 20),
+          padding: const EdgeInsets.only(bottom: 10),
           child: onSwipeReply == null
               ? row
               : Dismissible(
@@ -160,101 +160,118 @@ class _MessageRow extends StatelessWidget {
   final void Function(EditorialMessage message)? onRetry;
   final void Function(EditorialMessage message)? onLongPress;
 
+  /// The tick for an outgoing message. Read is the accent, everything before
+  /// it is faint ink. Failed has its own line, so it shows no tick.
+  Widget? _tick() {
+    final (icon, color) = switch (message.state) {
+      EditorialDelivery.sending => (Icons.schedule_rounded, tokens.inkFaint),
+      EditorialDelivery.sent => (Icons.done_rounded, tokens.inkFaint),
+      EditorialDelivery.delivered => (Icons.done_all_rounded, tokens.inkFaint),
+      EditorialDelivery.deliveredRead => (Icons.done_all_rounded, tokens.accent),
+      EditorialDelivery.failed => (Icons.error_outline_rounded, tokens.accent),
+    };
+    return Icon(icon, size: 15, color: color);
+  }
+
   @override
   Widget build(BuildContext context) {
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     final failed = message.state.isFailed;
-    final label = switch (message.state) {
-      EditorialDelivery.sending => ar ? 'جارٍ الإرسال' : 'SENDING',
-      EditorialDelivery.sent => ar ? 'تم الإرسال' : 'SENT',
-      EditorialDelivery.delivered => ar ? 'تم التسليم' : 'DELIVERED',
-      EditorialDelivery.deliveredRead => ar ? 'تمت القراءة' : 'READ',
-      EditorialDelivery.failed => ar ? 'لم يُرسل' : 'NOT SENT',
-    };
-    // Only an outgoing message has a delivery state worth showing.
-    final showState = message.mine;
+    final mine = message.mine;
+    // Flat soft surfaces. The accent shows only at low alpha, never solid.
+    final fill = mine
+        ? tokens.accent.withValues(alpha: 0.14)
+        : tokens.ink.withValues(alpha: 0.06);
+    final tick = mine ? _tick() : null;
     return Align(
-      alignment: message.mine
-          ? AlignmentDirectional.centerEnd
-          : AlignmentDirectional.centerStart,
+      alignment:
+          mine ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 300),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.74,
+        ),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onLongPress:
               onLongPress == null ? null : () => onLongPress!(message),
           child: Column(
-            crossAxisAlignment: message.mine
-                ? CrossAxisAlignment.end
-                : CrossAxisAlignment.start,
+            crossAxisAlignment:
+                mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             children: [
-              if (isGroup && !message.mine && message.senderName != null)
+              if (isGroup && !mine && message.senderName != null)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
+                  padding: const EdgeInsets.only(bottom: 3, left: 4, right: 4),
                   child: Text(
                     message.senderName!.toUpperCase(),
                     style: TextStyle(
                       fontSize: 10.5,
                       letterSpacing: 1.3,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w500,
                       color: tokens.accent,
                     ),
                   ),
                 ),
-              Text(
-                message.body,
-                textAlign: message.mine ? TextAlign.end : TextAlign.start,
-                style: TextStyle(fontSize: 17, height: 1.35, color: tokens.ink),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: fill,
+                  borderRadius: BorderRadius.circular(22),
+                ),
+                child: Text(
+                  message.body,
+                  style:
+                      TextStyle(fontSize: 17, height: 1.3, color: tokens.ink),
+                ),
               ),
-              if (showState) ...[
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        letterSpacing: 1.3,
-                        fontWeight: FontWeight.w600,
-                        color: failed ? tokens.accent : tokens.inkFaint,
-                      ),
-                    ),
-                    if (failed && onRetry != null) ...[
-                      const SizedBox(width: 10),
-                      // Inline retry, on the message itself.
-                      InkWell(
-                        onTap: () => onRetry!(message),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 2, vertical: 2),
-                          child: Text(
-                            ar ? 'إعادة المحاولة' : 'RETRY',
-                            style: TextStyle(
-                              fontSize: 10.5,
-                              letterSpacing: 1.3,
-                              fontWeight: FontWeight.w800,
-                              decoration: TextDecoration.underline,
-                              decorationColor: tokens.accent,
-                              color: tokens.accent,
-                            ),
+              if (message.createdAt != null || mine || failed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, left: 4, right: 4),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (message.createdAt != null)
+                        Text(
+                          DateFormat('HH:mm').format(message.createdAt!),
+                          style: TextStyle(fontSize: 11, color: tokens.inkFaint),
+                        ),
+                      if (tick != null) ...[
+                        const SizedBox(width: 4),
+                        tick,
+                      ],
+                      if (failed) ...[
+                        const SizedBox(width: 6),
+                        Text(
+                          ar ? 'لم يُرسل' : 'Not sent',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.accent,
                           ),
                         ),
-                      ),
+                        if (onRetry != null)
+                          // Inline retry on the message itself, 48dp target.
+                          InkWell(
+                            onTap: () => onRetry!(message),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                  minWidth: 48, minHeight: 48),
+                              child: Center(
+                                child: Text(
+                                  ar ? 'إعادة المحاولة' : 'Retry',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    decoration: TextDecoration.underline,
+                                    decorationColor: tokens.accent,
+                                    color: tokens.accent,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ],
-                  ],
-                ),
-              ],
-              if (message.createdAt != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 3),
-                  child: Text(
-                    DateFormat('HH:mm').format(message.createdAt!),
-                    style: TextStyle(
-                      fontSize: 10,
-                      letterSpacing: 0.6,
-                      color: tokens.inkFaint,
-                    ),
                   ),
                 ),
             ],

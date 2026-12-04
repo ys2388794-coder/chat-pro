@@ -31,7 +31,7 @@ import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_chat_service.dart';
 import '../../core/supabase/supabase_service.dart';
-import '../../core/theme/app_theme.dart';
+import '../../core/widgets/editorial_states.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/one_time_tip.dart';
 import '../calls/call_screen.dart';
@@ -104,6 +104,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   bool _sending = false;
   bool _hasText = false;
+
+  /// Bumped by the failure state's retry so the message stream re-subscribes.
+  int _threadReload = 0;
 
   /// One inline notice slot on the thread, in place of a SnackBar.
   String? _notice;
@@ -527,7 +530,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             children: [
               Text(
                 _isArabic ? 'جدولة الرسالة' : 'Schedule Message',
-                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 4),
               Text(
@@ -761,13 +764,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _showAttachSheet() {
+    final et = EditorialTokens.of(context);
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
         child: Wrap(
           children: [
             ListTile(
-              leading: const Icon(Icons.photo_library_rounded, color: AppTheme.accentBlue),
+              leading: Icon(Icons.photo_library_rounded, color: et.ink),
               title: Text(_isArabic ? 'صورة من المعرض' : 'Gallery photo'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -775,7 +779,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.camera_alt_rounded, color: AppTheme.accentGreen),
+              leading: Icon(Icons.camera_alt_rounded, color: et.ink),
               title: Text(_isArabic ? 'التقاط صورة' : 'Take a photo'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -783,7 +787,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.filter_1_rounded),
+              leading: Icon(Icons.filter_1_rounded, color: et.ink),
               title: Text(_isArabic ? 'صورة تُعرض مرة واحدة' : 'Photo, view once'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -791,7 +795,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.filter_2_rounded),
+              leading: Icon(Icons.filter_2_rounded, color: et.ink),
               title: Text(_isArabic ? 'صورة تُعرض مرتين' : 'Photo, view twice'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -799,7 +803,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.description_rounded, color: Colors.orange),
+              leading: Icon(Icons.description_rounded, color: et.ink),
               title: Text(_isArabic ? 'مستند / ملف' : 'Document / file'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -807,7 +811,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.place_rounded, color: AppTheme.badgeCoral),
+              leading: Icon(Icons.place_rounded, color: et.ink),
               title: Text(_isArabic ? 'مشاركة الموقع' : 'Share location'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -996,11 +1000,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Widget _locationPreview(Message msg) {
+    final et = EditorialTokens.of(context);
     final parts = msg.body.split(',');
     if (parts.length != 2) {
       return Container(
         height: 110,
-        color: AppTheme.elevatedCard,
+        color: et.ink.withValues(alpha: 0.06),
         child: const Center(child: Icon(Icons.place_rounded, size: 34)),
       );
     }
@@ -1019,7 +1024,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           errorBuilder: (_, __, ___) => Container(
             height: 110,
             width: 240,
-            color: AppTheme.elevatedCard,
+            color: et.ink.withValues(alpha: 0.06),
             child: const Center(child: Icon(Icons.place_rounded, size: 34)),
           ),
         ),
@@ -1029,7 +1034,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           color: Colors.black.withValues(alpha: 0.15),
           child: Text(
             _isArabic ? 'الموقع الحالي · اضغط للفتح' : 'Current location · tap to open',
-            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500),
           ),
         ),
       ],
@@ -1196,6 +1201,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final et = EditorialTokens.of(context);
     final title = (widget.title != null && widget.title!.isNotEmpty) ? widget.title! : _targetUid;
 
     // Liquid glass host for the composer: the scaffold is captured as the
@@ -1204,14 +1210,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // stay flat.
     return GlassScaffoldHost(
       controller: ref.watch(glassSettingsProvider),
-      wallpaper: Container(
-        color: theme.brightness == Brightness.dark
-            ? AppTheme.whatsappBg
-            : const Color(0xFFEFEDFA),
-        child: CustomPaint(
-          painter: _DoodlePainter(theme.brightness == Brightness.dark),
-        ),
-      ),
+      wallpaper: ColoredBox(color: et.paper),
       content: Scaffold(
         appBar: AppBar(
           titleSpacing: 0,
@@ -1231,7 +1230,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               children: [
                 CircleAvatar(
                   radius: 19,
-                  backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                  backgroundColor: et.ink.withValues(alpha: 0.06),
                   child: Text(widget.avatar ?? '💬', style: const TextStyle(fontSize: 18)),
                 ),
                 const SizedBox(width: 10),
@@ -1240,14 +1239,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                          style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w500)),
                       if (_presenceLabel != null)
                         Text(_presenceLabel!,
                             maxLines: 1,
                             style: theme.textTheme.bodySmall?.copyWith(
                               color: _presenceLabel == 'online' || _presenceLabel == 'متصل الآن'
-                                  ? AppTheme.accentGreen
-                                  : theme.colorScheme.onSurfaceVariant,
+                                  ? et.accent
+                                  : et.inkFaint,
                             )),
                     ],
                   ),
@@ -1289,24 +1288,47 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
             if (_searchOpen) _searchLine(),
             Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: theme.brightness == Brightness.dark
-                      ? AppTheme.whatsappBg
-                      : const Color(0xFFEFEDFA),
-                ),
-                child: CustomPaint(
-                  painter: _DoodlePainter(theme.brightness == Brightness.dark),
-                  child: StreamBuilder<LocalAccount?>(
+              child: ColoredBox(
+                color: et.paper,
+                child: StreamBuilder<LocalAccount?>(
                     stream: _accountStream,
                     builder: (context, accSnap) {
                       final me = accSnap.data;
                       if (me == null) return const SizedBox.shrink();
                       return StreamBuilder<List<Message>>(
+                        key: ValueKey('thread-$_threadReload'),
                         stream: _messageStream(me.uid),
                         builder: (context, snap) {
                           final allMessages = snap.data ?? [];
                           final messages = _filterBySearch(allMessages);
+                          if (snap.hasError) {
+                            return EditorialStateView(
+                              phase: EditorialPhase.failure,
+                              headline: _isArabic
+                                  ? 'تعذّر تحميل المحادثة'
+                                  : "Couldn't load this conversation",
+                              body: _isArabic
+                                  ? 'تحقّق من الاتصال وحاول مرة أخرى.'
+                                  : 'Check your connection and try again.',
+                              actionLabel: _isArabic ? 'إعادة المحاولة' : 'Retry',
+                              // The perf change caches the message stream in a field, so a retry
+                              // must drop it as well as bump the key, or it would re-listen to
+                              // the same failed stream.
+                              onAction: () => setState(() {
+                                _messagesStream = null;
+                                _threadReload++;
+                              }),
+                              populated: const SizedBox.shrink(),
+                            );
+                          }
+                          if (snap.connectionState == ConnectionState.waiting &&
+                              allMessages.isEmpty) {
+                            return const EditorialStateView(
+                              phase: EditorialPhase.loading,
+                              loadingIsThread: true,
+                              populated: SizedBox.shrink(),
+                            );
+                          }
                           if (allMessages.isNotEmpty && messages.isEmpty) {
                             return _noMatches();
                           }
@@ -1356,7 +1378,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         },
                       );
                     },
-                  ),
                 ),
               ),
             ),
@@ -1551,6 +1572,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Widget _composer(ThemeData theme) {
+    final et = EditorialTokens.of(context);
     final glassActive = ref.watch(glassSettingsProvider).glassActive;
     return SafeArea(
       top: false,
@@ -1570,9 +1592,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 margin: const EdgeInsets.only(bottom: 6),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerLow,
+                  color: et.ink.withValues(alpha: 0.06),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border(left: BorderSide(color: AppTheme.accentGreen, width: 3)),
+                  border: Border(left: BorderSide(color: et.accent, width: 3)),
                 ),
                 child: Row(
                   children: [
@@ -1592,14 +1614,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 margin: const EdgeInsets.only(bottom: 6),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerLow,
+                  color: et.ink.withValues(alpha: 0.06),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.fiber_manual_record_rounded, color: AppTheme.badgeCoral, size: 14),
+                    Icon(Icons.fiber_manual_record_rounded, color: et.accent, size: 14),
                     const SizedBox(width: 8),
-                    _WaveformBars(color: AppTheme.badgeCoral),
+                    _WaveformBars(color: et.accent),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -1700,7 +1722,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           width: 36,
                           height: 36,
                           decoration: BoxDecoration(
-                            color: _recording ? AppTheme.badgeCoral : AppTheme.accentGreen,
+                            color: et.accent,
                             shape: BoxShape.circle,
                           ),
                           child: Icon(
@@ -1709,7 +1731,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 : _videoNoteMode
                                     ? Icons.videocam_rounded
                                     : Icons.mic_rounded,
-                            color: Colors.white,
+                            color: et.paper,
                             size: 20,
                           ),
                         ),
@@ -1788,32 +1810,6 @@ class _EmptyThread extends StatelessWidget {
       ],
     );
   }
-}
-
-/// Subtle WhatsApp-style doodle wallpaper (cheap vector pattern, no images).
-class _DoodlePainter extends CustomPainter {
-  _DoodlePainter(this.isDark);
-  final bool isDark;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = (isDark ? Colors.white : Colors.black).withValues(alpha: 0.045)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    const step = 56.0;
-    for (var y = 0.0; y < size.height + step; y += step) {
-      for (var x = 0.0; x < size.width + step; x += step) {
-        final cx = x + ((y / step).floor().isEven ? 0 : step / 2);
-        canvas.drawCircle(Offset(cx, y), 7, paint);
-        canvas.drawLine(Offset(cx + 12, y + 10), Offset(cx + 24, y + 10), paint);
-        canvas.drawRect(Rect.fromLTWH(cx - 16, y + 16, 9, 9), paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DoodlePainter oldDelegate) => oldDelegate.isDark != isDark;
 }
 
 /// Animated pseudo-waveform bars shown while recording / on voice bubbles.
@@ -1953,8 +1949,8 @@ class _VideoNoteBubbleState extends State<_VideoNoteBubble> {
                   ],
                 )
               : Container(
-                  color: AppTheme.elevatedCard,
-                  child: const Icon(Icons.videocam_rounded, color: Colors.white54, size: 40),
+                  color: EditorialTokens.of(context).ink.withValues(alpha: 0.06),
+                  child: Icon(Icons.videocam_rounded, color: EditorialTokens.of(context).inkFaint, size: 40),
                 ),
         ),
       ),
