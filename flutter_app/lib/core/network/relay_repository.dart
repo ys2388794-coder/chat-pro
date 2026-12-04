@@ -184,7 +184,9 @@ class RelayRepository {
     await _supabase.ensureInitialized();
     final data = await _client
         .from('profiles')
-        .select('id, username, display_name, avatar_url, identity_key, bio, last_seen')
+        .select(
+          'id, username, display_name, avatar_url, identity_key, bio, details, last_seen',
+        )
         .eq('id', peerUid)
         .maybeSingle();
     await _recordOp('read');
@@ -197,6 +199,9 @@ class RelayRepository {
       'avatar': data['avatar_url'] ?? '🦊',
       'identityKey': data['identity_key'] ?? '',
       'bio': data['bio'] ?? '',
+      // Phone, work, education, location, social links and the peer's own
+      // privacy switches. The contact info screen shows these rows.
+      'details': data['details'] ?? const <String, dynamic>{},
       'lastSeen': data['last_seen'],
     };
     unawaited(_cacheProfile(myUid, profile));

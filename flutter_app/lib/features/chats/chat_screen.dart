@@ -1223,6 +1223,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   title: title,
                   avatar: widget.avatar ?? '💬',
                   kind: widget.kind,
+                  onSearchRequested: _toggleSearch,
                 ),
               ),
             ),
@@ -1272,6 +1273,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               icon: const Icon(Icons.search_rounded),
               onPressed: _toggleSearch,
             ),
+            _overflowMenuButton(),
           ],
         ),
         body: Column(
@@ -1398,6 +1400,320 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
     });
     if (_searchOpen) _searchFocus.requestFocus();
+  }
+
+  /// The thread's overflow menu. It lists only the entries whose behaviour
+  /// exists in this tree: View contact, Search, Report, Block, Mute
+  /// notifications, then Media links and docs, Clear chat and Export chat.
+  Widget _overflowMenuButton() {
+    return PopupMenuButton<_ChatMenuAction>(
+      tooltip: _isArabic ? 'خيارات' : 'More options',
+      icon: const Icon(Icons.more_vert_rounded),
+      color: Theme.of(context).colorScheme.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      onSelected: _onMenuAction,
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: _ChatMenuAction.viewContact,
+          child: Text(_isArabic ? 'عرض جهة الاتصال' : 'View contact'),
+        ),
+        PopupMenuItem(
+          value: _ChatMenuAction.search,
+          child: Text(_isArabic ? 'بحث' : 'Search'),
+        ),
+        if (!_isGroup) ...[
+          PopupMenuItem(
+            value: _ChatMenuAction.report,
+            child: Text(_isArabic ? 'إبلاغ' : 'Report'),
+          ),
+          PopupMenuItem(
+            value: _ChatMenuAction.block,
+            child: Text(_isArabic ? 'حظر' : 'Block'),
+          ),
+        ],
+        PopupMenuItem(
+          value: _ChatMenuAction.mute,
+          child: Text(_isArabic ? 'كتم الإشعارات' : 'Mute notifications'),
+        ),
+        const PopupMenuDivider(),
+        PopupMenuItem(
+          value: _ChatMenuAction.media,
+          child: Text(_isArabic
+              ? 'الوسائط والروابط والمستندات'
+              : 'Media, links and docs'),
+        ),
+        PopupMenuItem(
+          value: _ChatMenuAction.clearChat,
+          child: Text(_isArabic ? 'مسح المحادثة' : 'Clear chat'),
+        ),
+        PopupMenuItem(
+          value: _ChatMenuAction.exportChat,
+          child: Text(_isArabic ? 'تصدير المحادثة' : 'Export chat'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _onMenuAction(_ChatMenuAction action) async {
+    switch (action) {
+      case _ChatMenuAction.viewContact:
+        _openContactInfo();
+      case _ChatMenuAction.search:
+        _toggleSearch();
+      case _ChatMenuAction.report:
+        await _reportPeer();
+      case _ChatMenuAction.block:
+        await _toggleBlockPeer();
+      case _ChatMenuAction.mute:
+        await _showMuteSheet();
+      case _ChatMenuAction.media:
+        _openMediaGallery();
+      case _ChatMenuAction.clearChat:
+        await _clearChat();
+      case _ChatMenuAction.exportChat:
+        await _exportChat();
+    }
+  }
+
+  void _openContactInfo() {
+    final title =
+        (widget.title != null && widget.title!.isNotEmpty) ? widget.title! : _targetUid;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ContactInfoScreen(
+          conversationId: _targetUid,
+          peerUid: _isGroup ? null : _targetUid,
+          title: title,
+          avatar: widget.avatar ?? '💬',
+          kind: widget.kind,
+          onSearchRequested: _toggleSearch,
+        ),
+      ),
+    );
+  }
+
+  void _openMediaGallery() {
+    final title =
+        (widget.title != null && widget.title!.isNotEmpty) ? widget.title! : _targetUid;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => MediaGalleryScreen(
+          conversationId: _targetUid,
+          title: title,
+        ),
+      ),
+    );
+  }
+
+  Future<bool> _confirmAction({
+    required String title,
+    required String message,
+    required String confirmLabel,
+  }) async {
+    final answer = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(_isArabic ? 'إلغاء' : 'Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return answer ?? false;
+  }
+
+  Future<void> _showMuteSheet() async {
+    final settings = ref.read(appDatabaseProvider).settingsDao;
+    final raw = await settings.getString('mute_until_$_targetUid');
+    final until = DateTime.tryParse(raw ?? '');
+    final muted = until != null && until.isAfter(DateTime.now());
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              title: Text(_isArabic ? 'كتم لمدة 8 ساعات' : 'Mute for 8 hours'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _setChatMuted(DateTime.now().add(const Duration(hours: 8)));
+              },
+            ),
+            ListTile(
+              title: Text(_isArabic ? 'كتم لمدة أسبوع' : 'Mute for 1 week'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _setChatMuted(DateTime.now().add(const Duration(days: 7)));
+              },
+            ),
+            ListTile(
+              title: Text(_isArabic ? 'كتم دائم' : 'Mute always'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _setChatMuted(DateTime(2100));
+              },
+            ),
+            if (muted)
+              ListTile(
+                title: Text(_isArabic ? 'إلغاء الكتم' : 'Unmute'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _setChatMuted(null);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Same setting the chat list reads, so the muted state shows up there.
+  Future<void> _setChatMuted(DateTime? until) async {
+    final settings = ref.read(appDatabaseProvider).settingsDao;
+    if (until == null) {
+      await settings.remove('mute_until_$_targetUid');
+    } else {
+      await settings.setString(
+        'mute_until_$_targetUid',
+        until.toIso8601String(),
+      );
+    }
+    _showNotice(until == null
+        ? (_isArabic ? 'تم إلغاء كتم الإشعارات' : 'Notifications unmuted')
+        : (_isArabic
+            ? 'تم كتم إشعارات هذه المحادثة'
+            : 'Notifications muted for this chat'));
+  }
+
+  Future<void> _clearChat() async {
+    final me = await _me();
+    if (me == null) return;
+    final confirmed = await _confirmAction(
+      title: _isArabic ? 'مسح المحادثة؟' : 'Clear chat?',
+      message: _isArabic
+          ? 'سيتم حذف كل رسائل هذه المحادثة من هذا الجهاز.'
+          : 'All messages in this chat will be deleted from this device.',
+      confirmLabel: _isArabic ? 'مسح' : 'Clear',
+    );
+    if (!confirmed) return;
+    await ref
+        .read(appDatabaseProvider)
+        .messagesDao
+        .clearChatHistory(me.uid, _targetUid);
+    _showNotice(_isArabic ? 'تم مسح المحادثة' : 'Chat cleared');
+  }
+
+  Future<void> _exportChat() async {
+    final me = await _me();
+    if (me == null) return;
+    final title =
+        (widget.title != null && widget.title!.isNotEmpty) ? widget.title! : _targetUid;
+    try {
+      await exportChatTranscript(
+        db: ref.read(appDatabaseProvider),
+        myUid: me.uid,
+        conversationId: _targetUid,
+        title: title,
+        isArabic: _isArabic,
+      );
+    } catch (error) {
+      _showNotice(friendlyErrorMessage(error, isArabic: _isArabic));
+    }
+  }
+
+  Future<void> _toggleBlockPeer() async {
+    final me = await _me();
+    if (me == null || _isGroup) return;
+    final db = ref.read(appDatabaseProvider);
+    final contact = await db.contactsDao.getContact(me.uid, _targetUid);
+    final blocked = contact?.isBlocked ?? false;
+    final name = (widget.title != null && widget.title!.isNotEmpty)
+        ? widget.title!
+        : _targetUid;
+    final confirmed = await _confirmAction(
+      title: blocked
+          ? (_isArabic ? 'إلغاء حظر $name؟' : 'Unblock $name?')
+          : (_isArabic ? 'حظر $name؟' : 'Block $name?'),
+      message: blocked
+          ? (_isArabic
+              ? 'سيتمكن من مراسلتك والاتصال بك مرة أخرى.'
+              : 'They will be able to message and call you again.')
+          : (_isArabic
+              ? 'جهات الاتصال المحظورة لا تستطيع مراسلتك أو الاتصال بك.'
+              : 'Blocked contacts cannot message or call you.'),
+      confirmLabel: blocked
+          ? (_isArabic ? 'إلغاء الحظر' : 'Unblock')
+          : (_isArabic ? 'حظر' : 'Block'),
+    );
+    if (!confirmed) return;
+    // The local row is what the senders check; the server row keeps the block
+    // in place across devices when the backend is reachable.
+    await db.contactsDao.setBlocked(me.uid, _targetUid, !blocked);
+    try {
+      await ContactActions.setBlocked(me.uid, _targetUid, !blocked);
+    } catch (_) {
+      // Offline: the local block above still holds on this device.
+    }
+    _showNotice(blocked
+        ? (_isArabic ? 'تم إلغاء حظر $name' : '$name unblocked')
+        : (_isArabic ? 'تم حظر $name' : '$name blocked'));
+  }
+
+  Future<void> _reportPeer() async {
+    final me = await _me();
+    if (me == null || _isGroup) return;
+    if (!supabaseService.isReady) {
+      _showNotice(_isArabic
+          ? 'الإبلاغ يحتاج إلى اتصال.'
+          : 'Reporting needs a connection.');
+      return;
+    }
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Wrap(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+              child: Text(
+                _isArabic ? 'سبب الإبلاغ' : 'Report reason',
+                style: Theme.of(ctx).textTheme.titleMedium,
+              ),
+            ),
+            for (final option in ContactActions.reportReasons)
+              ListTile(
+                title: Text(option),
+                onTap: () => Navigator.of(ctx).pop(option),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (reason == null) return;
+    try {
+      await ContactActions.reportUser(
+        myUid: me.uid,
+        peerUid: _targetUid,
+        reason: reason,
+      );
+      _showNotice(_isArabic
+          ? 'تم إرسال البلاغ. شكراً لمساعدتنا في الحفاظ على أمان Chat Pro.'
+          : 'Report submitted. Thanks for keeping Chat Pro safe.');
+    } catch (error) {
+      _showNotice(friendlyErrorMessage(error, isArabic: _isArabic));
+    }
   }
 
   /// Keeps the messages whose text or file name contains the query. An empty
@@ -1956,4 +2272,15 @@ class _VideoNoteBubbleState extends State<_VideoNoteBubble> {
       ),
     );
   }
+}
+
+enum _ChatMenuAction {
+  viewContact,
+  search,
+  report,
+  block,
+  mute,
+  media,
+  clearChat,
+  exportChat,
 }
