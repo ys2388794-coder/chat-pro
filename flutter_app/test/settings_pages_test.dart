@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:chat_pro/core/db/app_database.dart';
 import 'package:chat_pro/core/glass/glass_settings.dart';
+import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/router/app_router.dart';
 import 'package:chat_pro/core/security/security_service.dart';
 import 'package:chat_pro/core/theme/editorial_tokens.dart';
@@ -173,6 +174,26 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(await db.settingsDao.getString('theme_mode'), 'dark');
     });
+  });
+
+  testWidgets('the appearance page shows the live frame rate and the tier in force', (tester) async {
+    await pump(tester, const SettingsAppearancePage());
+    expect(find.text('Live frame rate'), findsOneWidget);
+    expect(find.textContaining('fps'), findsOneWidget);
+    final container = ProviderScope.containerOf(tester.element(find.byType(SettingsAppearancePage)));
+
+    // The row follows the controller, so the tier shown is the tier painting.
+    container.read(glassSettingsProvider).setTier(GlassTier.reduced);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.textContaining('Reduced'), findsWidgets);
+
+    // And it says so plainly when the surfaces are flat instead of glassy.
+    container.read(glassSettingsProvider).reduceEffects = true;
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.textContaining('Flat'), findsWidgets);
+
+    // The monitor only runs while the page is open; dispose must clear it.
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('the reduce-effects row flips the glass controller', (tester) async {

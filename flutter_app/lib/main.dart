@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'core/db/app_database.dart';
+import 'core/glass/glass_host.dart';
 import 'core/glass/glass_settings.dart';
 import 'core/glass/glass_tier.dart';
 import 'core/push/one_signal_service.dart';
@@ -233,6 +234,11 @@ class ChatProApp extends ConsumerWidget {
         ...GlobalMaterialLocalizations.delegates,
       ],
       home: const AppRootGate(),
+      // One host for the whole app: every LiquidGlassSurface below it reads the
+      // shared controller, so the tier and the reduce-effects switch reach the
+      // pixels instead of leaving the surfaces flat with no controller.
+      builder: (context, child) =>
+          GlassHost(child: child ?? const SizedBox.shrink()),
     );
   }
 }

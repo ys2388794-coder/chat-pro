@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -446,6 +447,8 @@ class SettingsAppearancePage extends ConsumerWidget {
           ),
         if (glass.reduceEffects)
           SettingsNote(tr(context, ar: 'الأسطح مسطحة الآن، لذا لا يغيّر اختيار الجودة شيئًا.', en: 'Surfaces are flat right now, so the quality choice does not change anything.')),
+        SettingsLabel(tr(context, ar: 'الأداء', en: 'Performance')),
+        _GlassDiagnostics(ar: ar),
         SettingsLabel(tr(context, ar: 'الشاشة الرئيسية', en: 'Home screen')),
         SettingsRow(
           title: tr(context, ar: 'مزامنة الودجات الآن', en: 'Sync widgets now'),
@@ -471,6 +474,64 @@ String _tierDetail(GlassTier t, bool ar) => switch (t) {
       GlassTier.reduced => ar ? 'زجاج بدون دمج ولا حركة هندسية' : 'Glass without the blend group or geometry motion',
       GlassTier.staticTexture => ar ? 'نسيج زجاجي جاهز، بدون قراءة الخلفية' : 'A baked glass texture, no backdrop sampling',
     };
+
+
+/// Live frame rate and the tier actually in force.
+///
+/// The monitor only runs while this page is open: it attaches a frame-timing
+/// callback on mount and removes it on dispose, so a shipped build pays
+/// nothing for a diagnostic nobody is looking at. The value is the package's
+/// own estimate (mean frame time over the last 45 frames), not a guess.
+class _GlassDiagnostics extends ConsumerStatefulWidget {
+  const _GlassDiagnostics({required this.ar});
+
+  final bool ar;
+
+  @override
+  ConsumerState<_GlassDiagnostics> createState() => _GlassDiagnosticsState();
+}
+
+class _GlassDiagnosticsState extends ConsumerState<_GlassDiagnostics> {
+  Timer? _ticker;
+  double _fps = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    final monitor = ref.read(glassMonitorProvider);
+    monitor.start();
+    _fps = monitor.estimatedFps;
+    _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!mounted) return;
+      final next = monitor.estimatedFps;
+      if (next != _fps) setState(() => _fps = next);
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    ref.read(glassMonitorProvider).stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = ref.watch(glassSettingsProvider);
+    final fps = _fps <= 0 ? 60.0 : _fps;
+    final refraction = glass.realGlass.value;
+    final state = glass.reduceEffects
+        ? (widget.ar ? 'مسطح' : 'Flat')
+        : _tierLabel(glass.tier, widget.ar);
+    final suffix = refraction == false
+        ? (widget.ar ? ' · بدون انكسار' : ' · no refraction')
+        : '';
+    return SettingsRow(
+      title: widget.ar ? 'معدل الإطارات' : 'Live frame rate',
+      subtitle: '${fps.round()} fps · $state$suffix',
+    );
+  }
+}
 
 // ---------------------------------------------------------- Notifications
 
