@@ -572,14 +572,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               ),
             ],
           ),
-          floatingActionButton: Padding(
-            // The shell's glass dock paints above this Scaffold, so the button
-            // has to sit clear of it instead of behind it. The inset is read
-            // from the view because the shell removes bottom padding from this
-            // subtree so the dock has a page to sample.
-            padding: EdgeInsets.only(
-              bottom: kGlassDockClearance + _viewBottomInset(context),
-            ),
+          floatingActionButton: DockClearFab(
             child: FloatingActionButton(
               backgroundColor: AppTheme.accentGreen,
               tooltip: 'New Chat / Find Friends',
@@ -1022,11 +1015,4 @@ class _EmptyNote extends StatelessWidget {
       ),
     );
   }
-}
-/// Bottom safe-area inset in logical pixels, read from the view rather than
-/// MediaQuery: the shell strips bottom padding from the tab content so the dock
-/// can sample the page behind it, and the button still has to clear the inset.
-double _viewBottomInset(BuildContext context) {
-  final view = View.of(context);
-  return view.padding.bottom / view.devicePixelRatio;
 }

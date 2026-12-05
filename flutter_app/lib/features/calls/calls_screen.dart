@@ -9,6 +9,7 @@ import '../../core/db/app_database.dart';
 import '../../core/glass/liquid_glass_surface.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
+import '../../core/router/app_router.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/editorial_states.dart';
@@ -356,11 +357,13 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: AppTheme.accentGreen,
-        tooltip: ar ? 'مكالمة جديدة' : 'New call',
-        onPressed: () => _pickContactAndCall(),
-        child: const Icon(Icons.add_call, color: Colors.white),
+      floatingActionButton: DockClearFab(
+        child: FloatingActionButton(
+          backgroundColor: AppTheme.accentGreen,
+          tooltip: ar ? 'مكالمة جديدة' : 'New call',
+          onPressed: () => _pickContactAndCall(),
+          child: const Icon(Icons.add_call, color: Colors.white),
+        ),
       ),
       body: ListView(
         // Clears the floating glass navigation pill.

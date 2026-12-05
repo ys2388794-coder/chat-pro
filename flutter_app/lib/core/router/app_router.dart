@@ -458,3 +458,33 @@ class CommunitiesHubScreen extends StatelessWidget {
     );
   }
 }
+/// Bottom safe-area inset in logical pixels, read from the view rather than
+/// MediaQuery: the shell strips bottom padding from the tab content so the dock
+/// can sample the page behind it, and a floating control still has to clear it.
+double viewBottomInset(BuildContext context) {
+  final view = View.of(context);
+  return view.padding.bottom / view.devicePixelRatio;
+}
+
+/// Wraps a floating action button so it sits clear of the shell's glass dock.
+///
+/// The dock is the shell's overlay and paints above the tab content, so a
+/// button anchored to the bottom of a tab ends up behind it: invisible and
+/// untappable. [kGlassDockClearance] is the dock's own footprint, and the
+/// device inset is added on top because the content subtree has its bottom
+/// padding removed.
+class DockClearFab extends StatelessWidget {
+  const DockClearFab({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: kGlassDockClearance + viewBottomInset(context),
+      ),
+      child: child,
+    );
+  }
+}
