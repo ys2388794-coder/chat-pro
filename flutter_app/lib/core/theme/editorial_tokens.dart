@@ -61,18 +61,18 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
 
   /// The light theme: warm paper, burnt-orange accent.
   static const EditorialTokens light = EditorialTokens(
-    paper: Color(0xFFFAF8F4),
-    ink: Color(0xFF1A1714),
-    accent: Color(0xFF9A3412),
-    ruleInk: Color(0xFF1A1714),
+    paper: Color(0xFF0B1220),
+    ink: Color(0xFFE6EAF2),
+    accent: Color(0xFF00D1A9),
+    ruleInk: Color(0x1FE6EAF2),
   );
 
   /// The dark theme: near-black paper, sand accent.
   static const EditorialTokens dark = EditorialTokens(
-    paper: Color(0xFF121212),
-    ink: Color(0xFFF5F2EC),
-    accent: Color(0xFFE8C07A),
-    ruleInk: Color(0xFFF5F2EC),
+    paper: Color(0xFF0B1220),
+    ink: Color(0xFFE6EAF2),
+    accent: Color(0xFF00D1A9),
+    ruleInk: Color(0x1FE6EAF2),
   );
 
   static EditorialTokens of(BuildContext context) =>
