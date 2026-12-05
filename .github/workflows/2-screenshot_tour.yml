@@ -12,6 +12,10 @@ on:
         description: "App source ref under test (branch or tag)"
         required: false
         default: "147f39ed3b4d579b5b9a064dd3bcef031b76776f"
+      build_label:
+        description: "Build label prefixed to every frame filename"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -68,12 +72,6 @@ jobs:
         with:
           channel: stable
 
-      - name: Fetch the build-113 release APK (optional launch proof)
-        run: |
-          curl -sSL -o "$GITHUB_WORKSPACE/app-arm64-v8a-release.apk" \
-            https://github.com/ys2388794-coder/chat-pro/releases/download/chat-pro-build-113/app-arm64-v8a-release.apk || true
-          ls -la "$GITHUB_WORKSPACE/app-arm64-v8a-release.apk" || true
-
       - name: Generate Android platform if missing
         working-directory: ./flutter_app
         run: |
@@ -123,6 +121,7 @@ jobs:
       - name: Run screenshot tour on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
+          BUILD_LABEL: ${{ inputs.build_label || '' }}
           CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
