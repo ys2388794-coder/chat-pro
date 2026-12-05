@@ -207,6 +207,9 @@ jobs:
         working-directory: ./flutter_app
         shell: bash
         env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
@@ -251,6 +254,19 @@ jobs:
             while IFS= read -r line; do
               echo "::error::$line"
             done < /tmp/flutter-build-errors.log
+            {
+              echo "### Release build diagnostics (last 150 lines)"
+              echo ''''
+              tail -n 150 /tmp/flutter-build-release.log
+              echo ''''
+              echo "### Signing inputs at build time"
+              echo ''''
+              ls -la "${KEYSTORE_FILE:-/nonexistent}" 2>&1 || true
+              for v in KEYSTORE_FILE KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+                if [ -n "${!v:-}" ]; then echo "$v: SET"; else echo "$v: MISSING"; fi
+              done
+              echo ''''
+            } >> "$GITHUB_STEP_SUMMARY"
             exit "$build_status"
           fi
 
