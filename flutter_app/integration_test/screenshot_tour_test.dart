@@ -866,11 +866,20 @@ void main() {
           // ── Media viewer: tap the seeded photo message ───────
           final photoBubble = find.textContaining('tour_photo_');
           if (photoBubble.evaluate().isNotEmpty) {
-            await tester.tap(photoBubble.last, warnIfMissed: false);
+            // The app's own hint text says "HOLD TO VIEW" for photos, so hold
+            // rather than tap, and never leave the thread unless something
+            // actually opened.
+            await tester.longPress(photoBubble.last);
             await _settle(tester, ms: 3000);
             await _shot(tester, '12b_media_viewer');
-            await _backOne(tester);
-            await _settle(tester, ms: 1500);
+            if (find.byType(InteractiveViewer).evaluate().isNotEmpty) {
+              await tester.tapAt(const Offset(540, 2280));
+              await _settle(tester, ms: 1500);
+            } else {
+              await _dismissOverlay(tester);
+            }
+            await _require(tester, find.byType(ChatScreen),
+                'thread still open after the photo', timeout: const Duration(seconds: 10));
           } else {
             // ignore: avoid_print
             print('TOUR-NOTE no photo bubble on screen for the media viewer');
