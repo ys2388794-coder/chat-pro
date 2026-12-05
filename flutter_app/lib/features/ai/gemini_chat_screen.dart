@@ -104,10 +104,8 @@ class _GeminiChatScreenState extends ConsumerState<GeminiChatScreen> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_isArabic ? 'مساعد Gemini' : 'Gemini Assistant',
+                Text(_isArabic ? 'المساعد' : 'Assistant',
                     style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                Text(_isArabic ? 'مدعوم من Google Gemini' : 'Powered by Google Gemini',
-                    style: theme.textTheme.bodySmall?.copyWith(color: AppTheme.accentGreen)),
               ],
             ),
           ],
@@ -127,8 +125,8 @@ class _GeminiChatScreenState extends ConsumerState<GeminiChatScreen> {
                           const SizedBox(height: 14),
                           Text(
                             _isArabic
-                                ? 'اسأل Gemini أي شيء: صياغة رسائل، ترجمة، أفكار، تلخيص…'
-                                : 'Ask Gemini anything: draft messages, translate, brainstorm, summarize…',
+                                ? 'اسأل أي شيء: صياغة رسائل، ترجمة، أفكار، تلخيص…'
+                                : 'Ask anything: draft messages, translate, brainstorm, summarize…',
                             textAlign: TextAlign.center,
                             style: theme.textTheme.bodyMedium,
                           ),
@@ -198,7 +196,7 @@ class _GeminiChatScreenState extends ConsumerState<GeminiChatScreen> {
                       textInputAction: TextInputAction.send,
                       onSubmitted: (_) => _send(),
                       decoration: InputDecoration(
-                        hintText: _isArabic ? 'اسأل Gemini…' : 'Ask Gemini…',
+                        hintText: _isArabic ? 'اسأل…' : 'Ask anything…',
                         prefixIcon: const Icon(Icons.auto_awesome_outlined),
                       ),
                     ),

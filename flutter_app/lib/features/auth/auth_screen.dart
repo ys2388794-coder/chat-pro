@@ -48,7 +48,6 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
   String? _error;
   String? _notice;
 
-  static const _avatars = ['🦊', '🐼', '🐯', '🦄', '🦉', '🐧', '🦁', '🤖', '🧑‍🚀', '🥷'];
   String _selectedAvatar = '🦊';
 
   bool get _isArabic => mounted && Localizations.localeOf(context).languageCode == 'ar';
@@ -526,67 +525,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Center(
-                        child: Container(
-                          width: 72,
-                          height: 72,
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [AppTheme.primaryIndigo, AppTheme.accentGreen],
-                            ),
-                          ),
-                          child: const Icon(Icons.lock_person_rounded, size: 36, color: Colors.white),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
                       Text(
                         'Chat Pro',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _isArabic
-                            ? 'تسجيل آمن عبر Clerk'
-                            : 'Secure sign-in by Clerk',
-                        textAlign: TextAlign.center,
-                        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                      ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 20),
                       if (_isRegister) ...[
-                        SizedBox(
-                          height: 48,
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: _avatars.length,
-                            separatorBuilder: (_, __) => const SizedBox(width: 8),
-                            itemBuilder: (_, i) {
-                              final av = _avatars[i];
-                              final selected = av == _selectedAvatar;
-                              return GestureDetector(
-                                onTap: () => setState(() => _selectedAvatar = av),
-                                child: Container(
-                                  width: 46,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: selected
-                                        ? theme.colorScheme.primaryContainer
-                                        : theme.colorScheme.surfaceContainerLow,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: selected
-                                        ? Border.all(color: theme.colorScheme.primary, width: 2)
-                                        : null,
-                                  ),
-                                  child: Text(av, style: const TextStyle(fontSize: 22)),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                        const SizedBox(height: 14),
                         TextFormField(
                           controller: _usernameCtrl,
                           autocorrect: false,
@@ -750,6 +695,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                       ],
                       const SizedBox(height: 18),
                       FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: theme.colorScheme.onSurface,
+                          foregroundColor: theme.colorScheme.surface,
+                        ),
                         onPressed: _busy ? null : _submitEmailAuth,
                         child: _busy && _busyAction == 'email'
                             ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))

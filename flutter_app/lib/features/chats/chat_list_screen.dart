@@ -55,7 +55,6 @@ class ChatListHeaderTitle extends StatelessWidget {
           UserAvatar(
             avatar: avatar,
             radius: 17,
-            backgroundColor: theme.colorScheme.primaryContainer,
             emojiSize: 18,
           ),
           const SizedBox(width: 10),
@@ -542,19 +541,19 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               ),
               IconButton(
                 tooltip: 'Camera',
-                icon: const Icon(Icons.camera_alt_outlined),
+                icon: const Icon(Icons.photo_camera_outlined),
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
                 ),
               ),
               IconButton(
                 tooltip: 'Starred Messages',
-                icon: const Icon(Icons.star_outline_rounded),
+                icon: const Icon(Icons.star_outlined),
                 onPressed: () => _openStarredMessages(me),
               ),
               IconButton(
                 tooltip: _showLockedVault ? 'Hide Locked Chats' : 'Locked Chats Vault',
-                icon: Icon(_showLockedVault ? Icons.lock_open_rounded : Icons.lock_outline_rounded),
+                icon: Icon(_showLockedVault ? Icons.lock_open_outlined : Icons.lock_outlined),
                 onPressed: () async {
                   if (!_showLockedVault) {
                     final ok = await _promptUnlockChat('__vault__');
@@ -601,7 +600,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                     }
                   },
                   decoration: InputDecoration(
-                    hintText: 'Search or ask Gemini...',
+                    hintText: 'Search or ask anything',
                     prefixIcon: const Icon(Icons.search_rounded),
                     suffixIcon: _searchCtrl.text.isNotEmpty
                         ? IconButton(
@@ -615,41 +614,6 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                   ),
                 ),
               ),
-
-              // Pinned Gemini assistant entry (single built-in AI).
-              if (!_searchingUsers) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(builder: (_) => const GeminiChatScreen()),
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF3390EC), Color(0xFF9B72F2)],
-                        ),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 20),
-                          SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Ask Gemini — search or ask anything',
-                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          Icon(Icons.arrow_outward_rounded, color: Colors.white70, size: 18),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
 
               // Prominent Instagram-Style 24h Notes Tray ("Your note" + Friends' active notes)
               if (!_searchingUsers) ...[
@@ -841,7 +805,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                                             ? Icons.archive_outlined
                                             : switch (_filter) {
                                                 'unread' => Icons.mark_chat_read_rounded,
-                                                'favorites' => Icons.star_outline_rounded,
+                                                'favorites' => Icons.star_outlined,
                                                 'groups' => Icons.groups_outlined,
                                                 _ => Icons.forum_outlined,
                                               },

@@ -403,10 +403,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                             child: GlassNavPill(
                               grouped: glass.glassActive,
                               items: const [
-                                (icon: Icons.chat_bubble_outline_rounded, label: 'Chats'),
-                                (icon: Icons.play_circle_outline_rounded, label: 'Instants'),
+                                (icon: Icons.chat_bubble_outlined, label: 'Chats'),
+                                (icon: Icons.play_circle_outlined, label: 'Instants'),
                                 (icon: Icons.call_outlined, label: 'Calls'),
-                                (icon: Icons.person_outline_rounded, label: 'Profile'),
+                                (icon: Icons.person_outlined, label: 'Profile'),
                               ],
                               selectedIndex: _tabIndex,
                               onSelected: (i) => setState(() => _tabIndex = i),

@@ -290,26 +290,10 @@ class NoteThoughtBubble extends StatelessWidget {
                 alignment: Alignment.bottomCenter,
                 clipBehavior: Clip.none,
                 children: [
-                  // Circular Avatar with Instagram-style gradient ring when
-                  // the contact has an active (unexpired) note/story.
+                  // The ring is the close-friend accent border below. The
+                  // Instagram-style gradient that used to wrap every note with
+                  // content read as decoration, not information.
                   Container(
-                    padding: EdgeInsets.all(hasContent ? 2.6 : 0),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: hasContent
-                          ? const LinearGradient(
-                              colors: [
-                                Color(0xFFFEDA75),
-                                Color(0xFFFA7E1E),
-                                Color(0xFFD62976),
-                                Color(0xFF962FBF),
-                                Color(0xFF4F5BD5),
-                              ],
-                              begin: Alignment.bottomLeft,
-                              end: Alignment.topRight,
-                            )
-                          : null,
-                    ),
                     child: Container(
                       width: avatarRadius * 2,
                       height: avatarRadius * 2,

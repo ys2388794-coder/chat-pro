@@ -171,80 +171,34 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // The heading, the dateline, the count line and the hairline rule are gone:
+    // the list starts at its first row. What is left is the two entries that
+    // have nowhere else to live on this screen.
+    if (onRequests == null && onNewChat == null) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(
         EditorialTokens.rowPaddingH,
-        8,
+        6,
         EditorialTokens.rowPaddingH,
-        0,
+        2,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
         children: [
-          Text(
-            dateline.toUpperCase(),
-            style: TextStyle(
-              color: tokens.accent,
-              fontSize: EditorialTokens.datelineSize,
-              letterSpacing: EditorialTokens.datelineTracking,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    color: tokens.ink,
-                    fontSize: EditorialTokens.titleSize,
-                    fontWeight: FontWeight.w300,
-                    letterSpacing: EditorialTokens.titleTracking,
-                    height: 1.0,
-                  ),
+          if (onRequests != null)
+            GestureDetector(
+              onTap: onRequests,
+              child: Text(
+                Localizations.localeOf(context).languageCode == 'ar' ? 'الطلبات' : 'Requests',
+                style: TextStyle(
+                  color: tokens.accent,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              // Requests sits on the title baseline, left of compose.
-              if (onRequests != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12, right: 14),
-                  child: GestureDetector(
-                    onTap: onRequests,
-                    child: Text(
-                      Localizations.localeOf(context).languageCode == 'ar' ? 'الطلبات' : 'Requests',
-                      style: TextStyle(
-                        color: tokens.accent,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-              // Findable in the header, not behind a floating button.
-              if (onNewChat != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: NewChatAction(
-                    onTap: onNewChat!,
-                    accent: tokens.accent,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            countLine,
-            style: TextStyle(
-              color: tokens.inkAt(EditorialTokens.previewOpacity),
-              fontSize: 13,
-              letterSpacing: 0.1,
             ),
-          ),
-          const SizedBox(height: 14),
-          // The one hairline that spans the full width, under the header.
-          Container(height: 1, color: tokens.ruleInk),
+          if (onRequests != null && onNewChat != null) const SizedBox(width: 18),
+          if (onNewChat != null) NewChatAction(onTap: onNewChat!, accent: tokens.accent),
         ],
       ),
     );
