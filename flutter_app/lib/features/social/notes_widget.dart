@@ -274,6 +274,8 @@ class NoteThoughtBubble extends StatelessWidget {
     final borderColor = isDark ? const Color(0xFF333D52) : const Color(0xFFE0E4EB);
 
     final hasContent = note != null && !note!.isExpired;
+    final isCloseFriendNote = hasContent && note!.audience == 'close';
+    final ringWidth = isCloseFriendNote ? 2.5 : 1.5;
 
     return GestureDetector(
       onTap: onTap,
@@ -315,16 +317,20 @@ class NoteThoughtBubble extends StatelessWidget {
                         shape: BoxShape.circle,
                         color: theme.colorScheme.surfaceContainerHigh,
                         border: Border.all(
-                          color: hasContent && note!.audience == 'close'
-                              ? AppTheme.secondaryAccent
-                              : borderColor,
-                          width: hasContent && note!.audience == 'close' ? 2.5 : 1.5,
+                          color: isCloseFriendNote ? AppTheme.secondaryAccent : borderColor,
+                          width: ringWidth,
                         ),
                       ),
                       alignment: Alignment.center,
-                      child: Text(
-                        avatar,
-                        style: TextStyle(fontSize: avatarRadius * 0.95),
+                      // The shared avatar widget: a photo URL renders as a
+                      // clipped image, an emoji as text, an empty value as the
+                      // silhouette. The radius is inset by the ring width so
+                      // the avatar still fills the circle exactly.
+                      child: UserAvatar(
+                        avatar: avatar,
+                        radius: avatarRadius - ringWidth,
+                        backgroundColor: Colors.transparent,
+                        emojiSize: avatarRadius * 0.95,
                       ),
                     ),
                   ),
@@ -1284,7 +1290,7 @@ class OwnNoteSheet extends ConsumerWidget {
                     return ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: CircleAvatar(child: Text(c?.avatar ?? '🦊')),
+                      leading: UserAvatar(avatar: c?.avatar ?? '🦊', radius: 20),
                       title: Text(c?.privateNickname ?? c?.displayName ?? uid),
                       subtitle: Text(liked ? '❤️ Liked your note' : '👁 Viewed'),
                       trailing: IconButton(

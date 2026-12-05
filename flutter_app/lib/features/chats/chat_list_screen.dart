@@ -11,6 +11,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/glass/starter_prompts.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
+import '../../core/widgets/user_avatar.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
 import '../../core/router/app_router.dart';
@@ -51,10 +52,11 @@ class ChatListHeaderTitle extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          CircleAvatar(
+          UserAvatar(
+            avatar: avatar,
             radius: 17,
             backgroundColor: theme.colorScheme.primaryContainer,
-            child: Text(avatar, style: const TextStyle(fontSize: 18)),
+            emojiSize: 18,
           ),
           const SizedBox(width: 10),
           Flexible(
