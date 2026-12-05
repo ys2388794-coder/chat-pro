@@ -45,13 +45,6 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.conversations
                  where id = c and created_by = public.me())
 $$;
-create or replace function public.can_self_join_conv(c uuid) returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (
-    select 1 from public.conversations v
-    join public.community_members m on m.community_id = v.community_id
-    where v.id = c and v.kind = 'community' and m.user_id = public.me())
-$$;
 create or replace function public.is_community_member(c uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.community_members
@@ -62,11 +55,14 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.communities
                  where id = c and owner_id = public.me())
 $$;
--- Friends = I hold a 'friends' row for the other user.
-create or replace function public.are_friends(other text) returns boolean
+-- Either side has blocked the other. Blocking wins over friendship: it stops
+-- messages, calls, requests and audience visibility without deleting the
+-- friend rows, so unblocking restores the friendship.
+create or replace function public.is_blocked_either(other text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.contacts
-                 where owner_id = public.me() and peer_id = other and status = 'friends')
+  select exists (select 1 from public.blocks
+                 where (owner_id = public.me() and target_id = other)
+                    or (owner_id = other and target_id = public.me()))
 $$;
 -- True when `requester` sent me a request I have not answered yet.
 create or replace function public.has_incoming_request_from(requester text) returns boolean
@@ -79,7 +75,8 @@ $$;
 -- the pair as requested_out / requested_in, which never counts.
 create or replace function public.mutual_friends(other text) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.contacts
+  select not public.is_blocked_either(other)
+     and exists (select 1 from public.contacts
                  where owner_id = public.me() and peer_id = other and status = 'friends')
      and exists (select 1 from public.contacts
                  where owner_id = other and peer_id = public.me() and status = 'friends')
@@ -104,19 +101,22 @@ language sql stable security definer set search_path = public as $$
   end
 $$;
 
+-- Audiences are permissions, using the MUTUAL friendship and honouring blocks.
 create or replace function public.story_visible(author text, aud text, uids text[]) returns boolean
 language sql stable security definer set search_path = public as $$
   select author = public.me()
-      or aud = 'all'
-      or (aud = 'contacts' and public.are_friends(author))
-      or (aud = 'except'   and public.are_friends(author) and not (public.me() = any(uids)))
-      or (aud = 'only'     and public.me() = any(uids))
+      or (not public.is_blocked_either(author) and (
+            aud = 'all'
+         or (aud = 'contacts' and public.mutual_friends(author))
+         or (aud = 'except'   and public.mutual_friends(author) and not (public.me() = any(uids)))
+         or (aud = 'only'     and public.me() = any(uids))))
 $$;
 create or replace function public.note_visible(author text, aud text, close_uids text[]) returns boolean
 language sql stable security definer set search_path = public as $$
   select author = public.me()
-      or (aud = 'mutual' and public.are_friends(author))
-      or (aud = 'close'  and public.me() = any(close_uids))
+      or (not public.is_blocked_either(author) and (
+            (aud = 'mutual' and public.mutual_friends(author))
+         or (aud = 'close'  and public.me() = any(close_uids))))
 $$;
 
 -- ── drop the open policies ─────────────────────────────────────────────────
@@ -147,8 +147,9 @@ create policy profiles_update_own on public.profiles for update to authenticated
 create policy contacts_select on public.contacts for select to authenticated
   using (owner_id = public.me() or peer_id = public.me());
 create policy contacts_insert on public.contacts for insert to authenticated
-  with check ((owner_id = public.me() and peer_id <> public.me() and status = 'requested_out')
-           or (peer_id  = public.me() and owner_id <> public.me() and status = 'requested_in'));
+  with check (((owner_id = public.me() and peer_id <> public.me() and status = 'requested_out')
+            or (peer_id  = public.me() and owner_id <> public.me() and status = 'requested_in'))
+           and not public.is_blocked_either(case when owner_id = public.me() then peer_id else owner_id end));
 -- Own row: yes, but it can become 'friends' only after the other side has
 -- sent a request (nobody can make themselves someone's friend). The other
 -- side's row: only to accept a request I received.
@@ -181,11 +182,9 @@ create policy conv_members_select on public.conversation_members for select to a
 create policy conv_members_insert on public.conversation_members for insert to authenticated
   with check ((public.is_conv_creator(conversation_id) or public.is_conv_admin(conversation_id))
               and (user_id = public.me() or public.mutual_friends(user_id)));
--- Community channels are public rooms, not person-to-person chat. This policy
--- lets a community member join that community's channels without being friends
--- with the others. DROP THIS POLICY to forbid it (community chat then stops).
-create policy conv_members_join_community on public.conversation_members for insert to authenticated
-  with check (user_id = public.me() and public.can_self_join_conv(conversation_id));
+-- No community clause: community channel chat is not server-backed today
+-- (the app's channel conversation ids are not uuids), so nothing needs to
+-- join community conversations without being a friend.
 create policy conv_members_update on public.conversation_members for update to authenticated
   using (user_id = public.me() or public.is_conv_admin(conversation_id))
   with check (user_id = public.me() or public.is_conv_admin(conversation_id));
@@ -315,8 +314,10 @@ create policy typing_write on public.typing_indicators for all to authenticated
   with check (user_id = public.me() and public.is_conv_member(conversation_id));
 
 -- ── blocks and reports
+-- Owner only: a blocked user must not be able to see that they are blocked.
+-- The block checks above run as definer, so they still see both directions.
 create policy blocks_select on public.blocks for select to authenticated
-  using (owner_id = public.me() or target_id = public.me());
+  using (owner_id = public.me());
 create policy blocks_write on public.blocks for all to authenticated
   using (owner_id = public.me()) with check (owner_id = public.me());
 create policy reports_insert on public.reports for insert to authenticated

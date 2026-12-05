@@ -6,7 +6,7 @@
 -- Media binaries live in Cloudflare R2; only object keys are stored here.
 -- ═══════════════════════════════════════════════════════════════════════════
 
-create extension if not exists "pgcrypto";
+create extension if not exists "pgcrypto";  -- gen_random_uuid() is built in on PG13+; kept for older projects
 
 -- ── Profiles (synced from Clerk on every sign-in) ─────────────────────────
 create table if not exists public.profiles (
@@ -30,6 +30,7 @@ create table if not exists public.contacts (
   owner_id        text not null references public.profiles(id) on delete cascade,
   peer_id         text not null references public.profiles(id) on delete cascade,
   nickname        text,
+  status          text not null default 'friends',  -- requested_out | requested_in | friends
   is_close_friend boolean not null default false,
   is_blocked      boolean not null default false,
   created_at      timestamptz not null default now(),
@@ -51,6 +52,7 @@ create table if not exists public.conversation_members (
   conversation_id uuid not null references public.conversations(id) on delete cascade,
   user_id         text not null references public.profiles(id) on delete cascade,
   role            text not null default 'member',  -- owner | admin | member
+  request_state   text not null default 'accepted', -- pending | accepted | declined (message requests)
   joined_at       timestamptz not null default now(),
   primary key (conversation_id, user_id)
 );
@@ -164,18 +166,7 @@ create table if not exists public.community_channels (
 -- 'friends' on accept). Additive column for existing databases:
 alter table public.contacts add column if not exists status text not null default 'friends';
 
--- Story audience targeting (WhatsApp Status privacy model):
--- audience in ('contacts', 'except', 'only'); audience_uids carries the
--- exception/inclusion list depending on the mode.
-alter table public.stories add column if not exists audience_uids text[] not null default '{}';
-alter table public.stories add column if not exists font_style text not null default 'default';
 
-create table if not exists public.story_views (
-  story_id   uuid not null references public.stories(id) on delete cascade,
-  user_id    text not null references public.profiles(id) on delete cascade,
-  viewed_at  timestamptz not null default now(),
-  primary key (story_id, user_id)
-);
 
 -- ── Stories / statuses, notes, instants ────────────────────────────────────
 create table if not exists public.stories (
@@ -190,6 +181,19 @@ create table if not exists public.stories (
   expires_at  timestamptz not null default (now() + interval '24 hours')
 );
 create index if not exists idx_stories_active on public.stories (expires_at desc);
+
+-- Story audience targeting (WhatsApp Status privacy model):
+-- audience in ('contacts', 'except', 'only'); audience_uids carries the
+-- exception/inclusion list depending on the mode.
+alter table public.stories add column if not exists audience_uids text[] not null default '{}';
+alter table public.stories add column if not exists font_style text not null default 'default';
+
+create table if not exists public.story_views (
+  story_id   uuid not null references public.stories(id) on delete cascade,
+  user_id    text not null references public.profiles(id) on delete cascade,
+  viewed_at  timestamptz not null default now(),
+  primary key (story_id, user_id)
+);
 
 create table if not exists public.notes (
   author_id  text primary key references public.profiles(id) on delete cascade,
@@ -309,17 +313,6 @@ create policy "app client access" on public.instants_posts for all using (true) 
 create policy "app client access" on public.typing_indicators for all using (true) with check (true);
 create policy "app client access" on public.blocks for all using (true) with check (true);
 create policy "app client access" on public.reports for all using (true) with check (true);
-
--- Storage: public read + app-client write on the media buckets.
-create policy "chat media public read" on storage.objects for select
-  using (bucket_id in ('chat-pro-media', 'chat-pro'));
-create policy "chat media app insert" on storage.objects for insert
-  with check (bucket_id in ('chat-pro-media', 'chat-pro'));
-create policy "chat media app update" on storage.objects for update
-  using (bucket_id in ('chat-pro-media', 'chat-pro'))
-  with check (bucket_id in ('chat-pro-media', 'chat-pro'));
-create policy "chat media app delete" on storage.objects for delete
-  using (bucket_id in ('chat-pro-media', 'chat-pro'));
 
 -- ══ Realtime ═══════════════════════════════════════════════════════════════
 alter publication supabase_realtime add table public.messages;
