@@ -1,0 +1,347 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' show PlatformDispatcher;
+
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
+
+import '../../../core/db/app_database.dart';
+
+// ── On-device lists: GIF recents/favourites, saved songs ────────────────────
+// Kept in the local settings table, not on the server: they are personal
+// shortcuts, not note content, and nobody else needs to read them.
+
+class NoteLocalLists {
+  NoteLocalLists(this._db);
+  final AppDatabase _db;
+
+  static const gifRecents = 'note_gif_recents';
+  static const gifFavs = 'note_gif_favs';
+  static const songsSaved = 'note_songs_saved';
+  static const songsRecent = 'note_songs_recent';
+  static const spotifyCardDismissed = 'note_spotify_card_dismissed';
+
+  Future<List<Map<String, dynamic>>> read(String key) async {
+    try {
+      final raw = await _db.settingsDao.getString(key);
+      if (raw == null || raw.isEmpty) return [];
+      return (jsonDecode(raw) as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> write(String key, List<Map<String, dynamic>> items) =>
+      _db.settingsDao.setString(key, jsonEncode(items));
+
+  /// Puts [item] first, drops an earlier copy with the same [idKey], keeps [max].
+  Future<void> pushFront(String key, Map<String, dynamic> item,
+      {String idKey = 'id', int max = 30}) async {
+    final list = await read(key);
+    list.removeWhere((e) => e[idKey] == item[idKey]);
+    list.insert(0, item);
+    await write(key, list.take(max).toList());
+  }
+
+  Future<bool> toggle(String key, Map<String, dynamic> item,
+      {String idKey = 'id'}) async {
+    final list = await read(key);
+    final had = list.any((e) => e[idKey] == item[idKey]);
+    if (had) {
+      list.removeWhere((e) => e[idKey] == item[idKey]);
+    } else {
+      list.insert(0, item);
+    }
+    await write(key, list);
+    return !had;
+  }
+
+  Future<bool> contains(String key, String id, {String idKey = 'id'}) async =>
+      (await read(key)).any((e) => e[idKey] == id);
+}
+
+// ── GIFs (GIPHY, bring-your-own key) ────────────────────────────────────────
+
+class NoteGif {
+  const NoteGif({required this.id, required this.url, required this.width, required this.height});
+  final String id;
+  final String url;
+  final int width;
+  final int height;
+
+  Map<String, dynamic> toJson() => {'id': id, 'url': url, 'w': width, 'h': height};
+  factory NoteGif.fromJson(Map<String, dynamic> j) => NoteGif(
+        id: j['id'] as String? ?? '',
+        url: j['url'] as String? ?? '',
+        width: (j['w'] as num?)?.toInt() ?? 1,
+        height: (j['h'] as num?)?.toInt() ?? 1,
+      );
+}
+
+class NoGiphyKey implements Exception {
+  const NoGiphyKey();
+}
+
+/// Reads the same on-device key the sticker studio uses (Settings > Account >
+/// "GIPHY free API key", settings key byo_giphy_key). With no key it throws
+/// [NoGiphyKey] and the sheet shows its empty state.
+class NoteGifService {
+  NoteGifService(this._db, {http.Client? client}) : _http = client ?? http.Client();
+  final AppDatabase _db;
+  final http.Client _http;
+
+  Future<String> _key() async {
+    final k = (await _db.settingsDao.getString('byo_giphy_key'))?.trim() ?? '';
+    if (k.isEmpty) throw const NoGiphyKey();
+    return k;
+  }
+
+  Future<bool> hasKey() async {
+    try {
+      await _key();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<NoteGif>> trending() => _get('trending', {});
+  Future<List<NoteGif>> emoji() => _get('emoji', {}, path: 'v1/emoji');
+  Future<List<NoteGif>> search(String q) => _get('search', {'q': q});
+
+  Future<List<NoteGif>> _get(String endpoint, Map<String, String> extra,
+      {String? path}) async {
+    final key = await _key();
+    final uri = Uri.https('api.giphy.com', path ?? 'v1/gifs/$endpoint', {
+      'api_key': key,
+      'limit': '30',
+      'rating': 'pg-13',
+      ...extra,
+    });
+    final res = await _http.get(uri).timeout(const Duration(seconds: 12));
+    if (res.statusCode != 200) {
+      throw http.ClientException('GIPHY ${res.statusCode}', uri);
+    }
+    final data = (jsonDecode(res.body) as Map<String, dynamic>)['data'] as List? ?? [];
+    final out = <NoteGif>[];
+    for (final item in data) {
+      final m = item as Map;
+      final img = (m['images'] as Map?)?['fixed_width'] as Map?;
+      final url = img?['url'] as String?;
+      if (url == null || url.isEmpty) continue;
+      out.add(NoteGif(
+        id: m['id'] as String? ?? url,
+        url: url,
+        width: int.tryParse('${img?['width']}') ?? 200,
+        height: int.tryParse('${img?['height']}') ?? 200,
+      ));
+    }
+    return out;
+  }
+}
+
+// ── Songs (iTunes + Apple's public most-played feed, no key) ────────────────
+
+class NoteSong {
+  const NoteSong({
+    required this.id,
+    required this.title,
+    required this.artist,
+    this.durationS,
+    this.artworkUrl = '',
+    this.previewUrl = '',
+    this.linkUrl = '',
+  });
+  final String id;
+  final String title;
+  final String artist;
+  final int? durationS;
+  final String artworkUrl;
+  final String previewUrl;
+  final String linkUrl;
+
+  String get durationLabel {
+    final d = durationS;
+    if (d == null || d <= 0) return '';
+    return '${d ~/ 60}:${(d % 60).toString().padLeft(2, '0')}';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'artist': artist,
+        'dur': durationS,
+        'art': artworkUrl,
+        'prev': previewUrl,
+        'link': linkUrl,
+      };
+  factory NoteSong.fromJson(Map<String, dynamic> j) => NoteSong(
+        id: '${j['id']}',
+        title: j['title'] as String? ?? '',
+        artist: j['artist'] as String? ?? '',
+        durationS: (j['dur'] as num?)?.toInt(),
+        artworkUrl: j['art'] as String? ?? '',
+        previewUrl: j['prev'] as String? ?? '',
+        linkUrl: j['link'] as String? ?? '',
+      );
+
+  static NoteSong? fromItunes(Map m) {
+    final title = m['trackName'] as String?;
+    if (title == null || title.isEmpty) return null;
+    final ms = (m['trackTimeMillis'] as num?)?.toInt();
+    final art = (m['artworkUrl100'] as String? ?? '').replaceAll('100x100', '200x200');
+    final name = m['artistName'] as String? ?? '';
+    return NoteSong(
+      id: '${m['trackId']}',
+      title: title,
+      artist: name,
+      durationS: ms == null ? null : (ms / 1000).round(),
+      artworkUrl: art,
+      previewUrl: m['previewUrl'] as String? ?? '',
+      linkUrl: 'https://music.youtube.com/search?q=${Uri.encodeComponent('$title $name')}',
+    );
+  }
+}
+
+class NoteMusicService {
+  NoteMusicService({http.Client? client}) : _http = client ?? http.Client();
+  final http.Client _http;
+
+  Future<List<NoteSong>> search(String q) async {
+    final uri = Uri.https('itunes.apple.com', 'search', {
+      'term': q.trim(),
+      'media': 'music',
+      'entity': 'song',
+      'limit': '25',
+    });
+    final res = await _http.get(uri).timeout(const Duration(seconds: 12));
+    if (res.statusCode != 200) throw http.ClientException('iTunes ${res.statusCode}', uri);
+    final results = (jsonDecode(res.body) as Map<String, dynamic>)['results'] as List? ?? [];
+    return results.map((e) => NoteSong.fromItunes(e as Map)).whereType<NoteSong>().toList();
+  }
+
+  /// Apple's public most-played chart for the device's country, falling back to
+  /// the US chart. Chart entries have no preview or length, so the ids are
+  /// looked up in one batch.
+  Future<List<NoteSong>> trending() async {
+    final cc = (PlatformDispatcher.instance.locale.countryCode ?? 'us').toLowerCase();
+    for (final country in {cc, 'us'}) {
+      try {
+        final uri = Uri.https(
+            'rss.applemarketingtools.com', 'api/v2/$country/music/most-played/25/songs.json');
+        final res = await _http.get(uri).timeout(const Duration(seconds: 12));
+        if (res.statusCode != 200) continue;
+        final feed = (jsonDecode(res.body) as Map<String, dynamic>)['feed'] as Map;
+        final ids = (feed['results'] as List).map((e) => (e as Map)['id']).join(',');
+        if (ids.isEmpty) continue;
+        final look = await _http
+            .get(Uri.https('itunes.apple.com', 'lookup', {'id': ids, 'country': country}))
+            .timeout(const Duration(seconds: 12));
+        if (look.statusCode != 200) continue;
+        final results = (jsonDecode(look.body) as Map<String, dynamic>)['results'] as List? ?? [];
+        final songs =
+            results.map((e) => NoteSong.fromItunes(e as Map)).whereType<NoteSong>().toList();
+        if (songs.isNotEmpty) return songs;
+      } catch (e) {
+        debugPrint('notes music: trending $country failed: $e');
+      }
+    }
+    return [];
+  }
+
+  /// "For you" is built from songs the user saved or used before: a search for
+  /// each of their first few artists. With no history there is nothing to base
+  /// it on, so the caller shows trending and says so.
+  Future<List<NoteSong>> forYou(List<NoteSong> history) async {
+    final artists = <String>[];
+    for (final s in history) {
+      final a = s.artist.split(',').first.trim();
+      if (a.isNotEmpty && !artists.contains(a)) artists.add(a);
+      if (artists.length == 3) break;
+    }
+    if (artists.isEmpty) return [];
+    final out = <NoteSong>[];
+    final seen = history.map((s) => s.id).toSet();
+    for (final a in artists) {
+      try {
+        for (final s in (await search(a)).take(8)) {
+          if (seen.add(s.id)) out.add(s);
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+}
+
+// ── Place name ──────────────────────────────────────────────────────────────
+
+enum NotePlaceFailure { denied, deniedForever, serviceOff, lookupFailed }
+
+class NotePlaceException implements Exception {
+  const NotePlaceException(this.reason);
+  final NotePlaceFailure reason;
+}
+
+/// Finds the town name for the note's location chip. Only the name is kept on
+/// the note: the coordinates are used for one lookup and thrown away. The lookup
+/// goes to OpenStreetMap's public Nominatim service at town-level zoom, so it
+/// carries a rounded position, not an exact one.
+class NotePlaceService {
+  NotePlaceService({http.Client? client}) : _http = client ?? http.Client();
+  final http.Client _http;
+
+  Future<String> currentPlaceName() async {
+    if (!await Geolocator.isLocationServiceEnabled()) {
+      throw const NotePlaceException(NotePlaceFailure.serviceOff);
+    }
+    var perm = await Geolocator.checkPermission();
+    if (perm == LocationPermission.denied) perm = await Geolocator.requestPermission();
+    if (perm == LocationPermission.denied) {
+      throw const NotePlaceException(NotePlaceFailure.denied);
+    }
+    if (perm == LocationPermission.deniedForever) {
+      throw const NotePlaceException(NotePlaceFailure.deniedForever);
+    }
+    final pos = await Geolocator.getCurrentPosition(
+      locationSettings: const LocationSettings(accuracy: LocationAccuracy.low),
+    ).timeout(const Duration(seconds: 15));
+    // Round to ~1 km before it leaves the device.
+    final lat = (pos.latitude * 100).round() / 100;
+    final lon = (pos.longitude * 100).round() / 100;
+    try {
+      final uri = Uri.https('nominatim.openstreetmap.org', 'reverse', {
+        'format': 'jsonv2',
+        'lat': '$lat',
+        'lon': '$lon',
+        'zoom': '12',
+        'accept-language': PlatformDispatcher.instance.locale.languageCode,
+      });
+      final res = await _http
+          .get(uri, headers: {'User-Agent': 'ChatPro/1.0 (notes place chip)'})
+          .timeout(const Duration(seconds: 12));
+      if (res.statusCode != 200) throw const NotePlaceException(NotePlaceFailure.lookupFailed);
+      final addr = ((jsonDecode(res.body) as Map)['address'] as Map?) ?? {};
+      String pick(List<String> keys) {
+        for (final k in keys) {
+          final v = addr[k];
+          if (v is String && v.isNotEmpty) return v;
+        }
+        return '';
+      }
+      final parts = [
+        pick(['city', 'town', 'village', 'suburb', 'county']),
+        pick(['state']),
+        pick(['country']),
+      ].where((e) => e.isNotEmpty).toList();
+      if (parts.isEmpty) throw const NotePlaceException(NotePlaceFailure.lookupFailed);
+      return parts.join(', ');
+    } on NotePlaceException {
+      rethrow;
+    } catch (_) {
+      throw const NotePlaceException(NotePlaceFailure.lookupFailed);
+    }
+  }
+}

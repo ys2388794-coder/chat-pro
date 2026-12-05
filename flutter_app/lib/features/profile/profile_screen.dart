@@ -394,6 +394,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 ),
                               );
 
+                              var remoteSaved = true;
                               try {
                                 await supabaseService.ensureInitialized();
                                 await supabaseService.client.from('profiles').update({
@@ -410,7 +411,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                   },
                                 }).eq('id', me.uid);
                               } catch (_) {
-                                // Cached locally above; will sync next sign-in.
+                                // The device copy above is saved. The online copy
+                                // is what friends, their notes and the tray read,
+                                // so a failure here must not look like success.
+                                remoteSaved = false;
                               }
 
                               setState(() {
@@ -419,6 +423,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 _profile = updatedProfile;
                                 _saving = false;
                               });
+                              if (!remoteSaved) {
+                                if (ctx.mounted) {
+                                  setSheetState(() => avatarError = _isArabic
+                                      ? 'اتحفظ على جهازك بس، ومتحدّثش أونلاين. أصحابك لسه شايفين صورتك القديمة. دوس حفظ تاني.'
+                                      : 'Saved on this device only, not online. Friends still see your old photo. Tap Save again to retry.');
+                                }
+                                return;
+                              }
                               if (ctx.mounted) Navigator.of(ctx).pop();
                             },
                       style: FilledButton.styleFrom(backgroundColor: AppTheme.accentGreen),
