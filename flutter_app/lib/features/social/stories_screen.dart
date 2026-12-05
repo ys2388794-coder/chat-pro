@@ -20,7 +20,12 @@ import '../chats/chat_service.dart';
 
 /// 24-hour Status / Stories with Close Friends audience filter, Likes, Replies, and Save to Gallery.
 class StoriesScreen extends ConsumerStatefulWidget {
-  const StoriesScreen({super.key});
+  const StoriesScreen({super.key, this.embedded = false});
+
+  /// True when a parent screen already supplies the title and navigation (the
+  /// Communities hub tab). Drops this screen's app bar and keeps only the
+  /// three create actions, so the header does not stack under the hub's app bar.
+  final bool embedded;
 
   @override
   ConsumerState<StoriesScreen> createState() => _StoriesScreenState();
@@ -494,104 +499,118 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
         final me = accSnap.data;
         if (me == null) return const Center(child: CircularProgressIndicator());
 
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Status & Stories'),
-            actions: [
-              IconButton(
-                tooltip: 'Photo Story',
-                icon: const Icon(Icons.add_a_photo_outlined),
-                onPressed: () => _createPhotoStory(me),
-              ),
-              IconButton(
-                tooltip: 'Video Story',
-                icon: const Icon(Icons.videocam_outlined),
-                onPressed: () => _createVideoStory(me),
-              ),
-              IconButton(
-                tooltip: 'Text Status',
-                icon: const Icon(Icons.edit_note_rounded),
-                onPressed: () => _createTextStory(me),
-              ),
-            ],
+        final storyActions = <Widget>[
+          IconButton(
+            tooltip: 'Photo Story',
+            icon: const Icon(Icons.add_a_photo_outlined),
+            onPressed: () => _createPhotoStory(me),
           ),
-          body: StreamBuilder<List<LocalStory>>(
-            stream: db.socialDao.watchActiveStories(),
-            builder: (context, snap) {
-              final stories = snap.data ?? [];
-              if (stories.isEmpty) {
-                return Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.auto_awesome_motion_outlined, size: 52, color: theme.colorScheme.outline),
-                      const SizedBox(height: 10),
-                      const Text('No active 24h stories. Tap + above to post one!'),
-                    ],
+          IconButton(
+            tooltip: 'Video Story',
+            icon: const Icon(Icons.videocam_outlined),
+            onPressed: () => _createVideoStory(me),
+          ),
+          IconButton(
+            tooltip: 'Text Status',
+            icon: const Icon(Icons.edit_note_rounded),
+            onPressed: () => _createTextStory(me),
+          ),
+        ];
+        return Scaffold(
+          appBar: widget.embedded
+              ? null
+              : AppBar(title: const Text('Status & Stories'), actions: storyActions),
+          body: Column(
+            children: [
+              if (widget.embedded)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 10, top: 4),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: storyActions),
                   ),
-                );
-              }
-
-              return GridView.builder(
-                padding: const EdgeInsets.all(16),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-                  childAspectRatio: 0.78,
                 ),
-                itemCount: stories.length,
-                itemBuilder: (_, i) {
-                  final s = stories[i];
-                  return FlatSurfaceCard(
-                    padding: const EdgeInsets.all(12),
-                    onTap: () => _openStoryViewer(me, s),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
+              Expanded(
+                child: StreamBuilder<List<LocalStory>>(
+                  stream: db.socialDao.watchActiveStories(),
+                  builder: (context, snap) {
+                    final stories = snap.data ?? [];
+                    if (stories.isEmpty) {
+                      return Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(s.authorAvatar, style: const TextStyle(fontSize: 20)),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                s.authorName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                              ),
-                            ),
-                            if (s.audience == 'close')
-                              const Icon(Icons.stars_rounded, size: 16, color: AppTheme.secondaryAccent),
+                            Icon(Icons.auto_awesome_motion_outlined, size: 52, color: theme.colorScheme.outline),
+                            const SizedBox(height: 10),
+                            const Text('No active 24h stories. Tap + above to post one!'),
                           ],
                         ),
-                        const Spacer(),
-                        if (s.mediaType == 'image' && s.localMediaPath != null && File(s.localMediaPath!).existsSync())
-                          Expanded(
-                            flex: 4,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: Image.file(File(s.localMediaPath!), width: double.infinity, fit: BoxFit.cover),
-                            ),
-                          )
-                        else
-                          Text(
-                            s.textContent,
-                            maxLines: 4,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                      );
+                    }
+
+                    return GridView.builder(
+                      padding: const EdgeInsets.all(16),
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 12,
+                        childAspectRatio: 0.78,
+                      ),
+                      itemCount: stories.length,
+                      itemBuilder: (_, i) {
+                        final s = stories[i];
+                        return FlatSurfaceCard(
+                          padding: const EdgeInsets.all(12),
+                          onTap: () => _openStoryViewer(me, s),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(s.authorAvatar, style: const TextStyle(fontSize: 20)),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      s.authorName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                    ),
+                                  ),
+                                  if (s.audience == 'close')
+                                    const Icon(Icons.stars_rounded, size: 16, color: AppTheme.secondaryAccent),
+                                ],
+                              ),
+                              const Spacer(),
+                              if (s.mediaType == 'image' && s.localMediaPath != null && File(s.localMediaPath!).existsSync())
+                                Expanded(
+                                  flex: 4,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Image.file(File(s.localMediaPath!), width: double.infinity, fit: BoxFit.cover),
+                                  ),
+                                )
+                              else
+                                Text(
+                                  s.textContent,
+                                  maxLines: 4,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                                ),
+                              const Spacer(),
+                              Text(
+                                'Expires in ${s.expiresAt.difference(DateTime.now()).inHours}h',
+                                style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                              ),
+                            ],
                           ),
-                        const Spacer(),
-                        Text(
-                          'Expires in ${s.expiresAt.difference(DateTime.now()).inHours}h',
-                          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         );
       },
