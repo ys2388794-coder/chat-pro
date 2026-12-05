@@ -1,5 +1,4 @@
 import '../../core/widgets/user_avatar.dart';
-import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
@@ -11,7 +10,6 @@ import '../../core/db/app_database.dart';
 import '../../core/storage/avatar_service.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/supabase/supabase_service.dart';
-import '../../core/theme/app_theme.dart';
 import '../chats/chat_screen.dart';
 import '../settings/settings_screen.dart';
 import '../social/friend_service.dart';
@@ -54,8 +52,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   String _username = '';
   String _avatar = '🦊';
   RichProfileModel _profile = const RichProfileModel();
-  String _sectionFilter = 'all'; // all | media | about
-  String _gridTab = 'posts'; // posts | stories
+  String _sectionFilter = 'all'; // all | about
   FriendStatus? _friendStatus;
   int _mutualFriends = 0;
   String _coverHex = '#3390EC';
@@ -421,7 +418,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               });
                               if (ctx.mounted) Navigator.of(ctx).pop();
                             },
-                      style: FilledButton.styleFrom(backgroundColor: AppTheme.accentGreen),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Theme.of(ctx).colorScheme.onSurface,
+                        foregroundColor: Theme.of(ctx).colorScheme.surface,
+                        shape: const RoundedRectangleBorder(),
+                      ),
                       child: const Text('Save Profile'),
                     ),
                   ],
@@ -767,13 +768,26 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       child: SizedBox(
                         width: 132,
                         child: _isOwnProfile && _me != null
-                            ? ProfileNoteAvatar(me: _me!)
+                            ? Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  ProfileNoteAvatar(me: _me!),
+                                  // Story ring, the way a story works: a small
+                                  // round button on the avatar's edge. It
+                                  // replaces the full-width "Add to story" bar.
+                                  Positioned(
+                                    right: 20,
+                                    bottom: 14,
+                                    child: _storyRingButton(context),
+                                  ),
+                                ],
+                              )
                             : Padding(
                                 padding: const EdgeInsets.only(top: 57),
                                 child: UserAvatar(
                                   avatar: _avatar,
                                   radius: 46,
-                                  backgroundColor: theme.colorScheme.primaryContainer,
+                                  backgroundColor: theme.colorScheme.surfaceContainerHigh,
                                   emojiSize: 42,
                                 ),
                               ),
@@ -804,9 +818,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
                           ),
                           const SizedBox(height: 10),
-                          // The three counters with a real source: posts from
-                          // the active local stories, friends from the contacts
-                          // list, streak from the best streakCount on them.
+                          // Two counters, both with a real source: friends from
+                          // the contacts list, streak from the best streakCount
+                          // on them. There is no Posts counter because the app
+                          // has no posts feature.
                           if (_me != null)
                             StreamBuilder<List<Contact>>(
                               stream: db.contactsDao.watchContacts(_me!.uid),
@@ -816,35 +831,21 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                   0,
                                   (best, c) => c.streakCount > best ? c.streakCount : best,
                                 );
-                                return StreamBuilder<List<LocalStory>>(
-                                  stream: db.socialDao.watchActiveStories(),
-                                  builder: (context, storySnap) {
-                                    final myStories = (storySnap.data ?? [])
-                                        .where((s) => s.authorUid == _me!.uid)
-                                        .length;
-                                    return Row(
-                                      children: [
-                                        Expanded(
-                                          child: Align(
-                                            alignment: AlignmentDirectional.centerStart,
-                                            child: _countStat(myStories.toString(), 'Posts'),
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: Align(
-                                            alignment: AlignmentDirectional.centerStart,
-                                            child: _countStat(contacts.length.toString(), 'Friends'),
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: Align(
-                                            alignment: AlignmentDirectional.centerStart,
-                                            child: _countStat('🔥 $bestStreak', 'Streak'),
-                                          ),
-                                        ),
-                                      ],
-                                    );
-                                  },
+                                return Row(
+                                  children: [
+                                    Expanded(
+                                      child: Align(
+                                        alignment: AlignmentDirectional.centerStart,
+                                        child: _countStat(contacts.length.toString(), 'Friends'),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: Align(
+                                        alignment: AlignmentDirectional.centerStart,
+                                        child: _countStat('🔥 $bestStreak', 'Streak'),
+                                      ),
+                                    ),
+                                  ],
                                 );
                               },
                             ),
@@ -863,32 +864,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                 ),
               const SizedBox(height: 14),
-              if (_isOwnProfile)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: AppTheme.accentGreen),
-                          onPressed: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
-                          ),
-                          icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                          label: const Text('Add to story'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _openEditProfileSheet,
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          label: const Text('Edit profile'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               if (!_isOwnProfile && _me != null) ...[
                 const SizedBox(height: 14),
                 // Facebook-style friend actions
@@ -982,7 +957,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Row(
                   children: [
-                    for (final pill in const [('all', 'All'), ('media', 'Media'), ('about', 'About')])
+                    for (final pill in const [('all', 'All'), ('about', 'About')])
                       Padding(
                         padding: const EdgeInsets.only(right: 8),
                         child: ChoiceChip(
@@ -997,39 +972,29 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               ],
             ),
 
-          if (_isOwnProfile && _me != null && _sectionFilter != 'about') ...[
-            _ownMediaSection(db, _me!),
-          ],
-
           // ── Icon-led details (About) ──
-          if (_sectionFilter != 'media') ...[
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: FlatSurfaceCard(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Column(
-                  children: [
-                    if (_work.isNotEmpty)
-                      _detailRow(Icons.work_outline_rounded, 'Works at', _work),
-                    if (_education.isNotEmpty)
-                      _detailRow(Icons.school_outlined, 'Studied at', _education),
-                    if (_location.isNotEmpty)
-                      _detailRow(Icons.place_outlined, 'Lives in', _location),
-                    if (_phone.isNotEmpty)
-                      _detailRow(Icons.phone_outlined, 'Phone', _phone),
-                    if (_me != null && _isOwnProfile)
-                      _detailRow(Icons.email_outlined, 'Email', _me!.email),
-                    _detailRow(Icons.alternate_email_rounded, 'Username', '@$_username'),
-                    _detailRow(Icons.lock_outline_rounded, 'Account', 'Clerk-secured account'),
-                  ],
-                ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: FlatSurfaceCard(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Column(
+                children: [
+                  if (_work.isNotEmpty)
+                    _detailRow(Icons.work_outline_rounded, 'Works at', _work),
+                  if (_education.isNotEmpty)
+                    _detailRow(Icons.school_outlined, 'Studied at', _education),
+                  if (_location.isNotEmpty)
+                    _detailRow(Icons.place_outlined, 'Lives in', _location),
+                  if (_phone.isNotEmpty)
+                    _detailRow(Icons.phone_outlined, 'Phone', _phone),
+                ],
               ),
             ),
-            const SizedBox(height: 16),
-          ],
+          ),
+          const SizedBox(height: 16),
 
           // 9-Platform Social & Media Links Hub
-          if (activeLinks.isNotEmpty && _sectionFilter != 'media') ...[
+          if (activeLinks.isNotEmpty && _sectionFilter != 'about') ...[
             const SizedBox(height: 16),
             Text('Social & Media Links Hub', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
@@ -1155,7 +1120,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     return switch (status) {
       FriendStatus.none => FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: AppTheme.accentBlue),
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(context).colorScheme.onSurface,
+            foregroundColor: Theme.of(context).colorScheme.surface,
+            shape: const RoundedRectangleBorder(),
+          ),
           onPressed: act,
           icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
           label: const Text('Add Friend'),
@@ -1166,7 +1135,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           label: const Text('Cancel Request'),
         ),
       FriendStatus.requestedIn => FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: AppTheme.accentGreen),
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(context).colorScheme.onSurface,
+            foregroundColor: Theme.of(context).colorScheme.surface,
+            shape: const RoundedRectangleBorder(),
+          ),
           onPressed: act,
           icon: const Icon(Icons.check_rounded, size: 18),
           label: const Text('Accept Request'),
@@ -1179,137 +1152,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     };
   }
 
-  /// Instagram-style highlights (own stories) + posts/stories media grid.
-  Widget _ownMediaSection(AppDatabase db, LocalAccount me) {
-    return StreamBuilder<List<LocalStory>>(
-      stream: db.socialDao.watchActiveStories(),
-      builder: (context, snap) {
-        final mine = (snap.data ?? []).where((s) => s.authorUid == me.uid).toList();
-        final imageStories = mine.where((s) => s.localMediaPath != null).toList();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (mine.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Text('Highlights',
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-              ),
-              SizedBox(
-                height: 84,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: mine.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 12),
-                  itemBuilder: (_, i) {
-                    final s = mine[i];
-                    return Column(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(2.4),
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            gradient: LinearGradient(
-                              colors: [Color(0xFFFEDA75), Color(0xFFD62976), Color(0xFF4F5BD5)],
-                              begin: Alignment.bottomLeft,
-                              end: Alignment.topRight,
-                            ),
-                          ),
-                          child: UserAvatar(avatar: s.authorAvatar, radius: 27, backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh, emojiSize: 24),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(s.mediaType == 'text' ? 'Status' : 'Story',
-                            style: Theme.of(context).textTheme.labelSmall),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                children: [
-                  for (final tab in const [('posts', Icons.grid_view_rounded), ('stories', Icons.auto_awesome_motion_rounded)])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        avatar: Icon(tab.$2, size: 16),
-                        label: Text(tab.$1 == 'posts' ? 'Posts' : 'Stories'),
-                        selected: _gridTab == tab.$1,
-                        onSelected: (_) => setState(() => _gridTab = tab.$1),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 8),
-            if (_gridTab == 'stories' && mine.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: Text('No active stories. Add one from the Stories tab!')),
-              )
-            else if (_gridTab == 'posts' && imageStories.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: Text('Your photo posts will appear here.')),
-              )
-            else
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  crossAxisSpacing: 6,
-                  mainAxisSpacing: 6,
-                ),
-                itemCount: (_gridTab == 'stories' ? mine : imageStories).length,
-                itemBuilder: (_, i) {
-                  final s = (_gridTab == 'stories' ? mine : imageStories)[i];
-                  if (s.localMediaPath != null) {
-                    return ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: Image.file(
-                        File(s.localMediaPath!),
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(color: const Color(0xFF161E24)),
-                      ),
-                    );
-                  }
-                  return Container(
-                    decoration: BoxDecoration(
-                      color: _hexToColor(s.bgColorHex),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    padding: const EdgeInsets.all(8),
-                    child: Center(
-                      child: Text(
-                        s.textContent,
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            const SizedBox(height: 16),
-          ],
-        );
-      },
+  /// The story ring: a small round button on the avatar's edge, so adding to
+  /// your story is where a story lives instead of a full-width bar.
+  Widget _storyRingButton(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: _isArabic ? 'إضافة إلى القصة' : 'Add to story',
+      child: Material(
+        color: scheme.surface,
+        shape: CircleBorder(side: BorderSide(color: scheme.onSurface, width: 1.5)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
+          ),
+          child: SizedBox(
+            width: 32,
+            height: 32,
+            child: Icon(Icons.add, size: 18, color: scheme.onSurface),
+          ),
+        ),
+      ),
     );
-  }
-
-  Color _hexToColor(String hex) {
-    final clean = hex.replaceAll('#', '').trim();
-    if (clean.length == 6) {
-      final val = int.tryParse('FF$clean', radix: 16);
-      if (val != null) return Color(val);
-    }
-    return AppTheme.accentBlue;
   }
 
   Widget _countStat(String value, String label) {
