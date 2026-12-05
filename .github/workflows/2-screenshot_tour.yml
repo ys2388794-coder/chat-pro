@@ -12,7 +12,7 @@
      "name": "Checkout the app source under test",
      "uses": "actions/checkout@v5",
      "with": {
-      "ref": "2239a108e29faee4d0a5c36194e08cbc796ab963",
+      "ref": "2aac8ae30bbba64368f87ff531a850c1891cebfc",
       "fetch-depth": 1
      }
     },
@@ -46,7 +46,7 @@
     {
      "name": "Generate Android platform if missing",
      "working-directory": "./flutter_app",
-     "run": "if [ ! -d android ]; then\n  flutter create --platforms=android --org com.example --no-pub .\nfi\npython3 tool/configure_android_release.py\n"
+     "run": "if [ ! -d android ]; then\n  flutter create --platforms=android --org com.example --no-pub .\nfi\npython3 tool/configure_android_release.py || echo '::warning::release signing secrets absent; continuing with a debug tour build'\n"
     },
     {
      "name": "Enable Impeller and Flutter GPU in the Android manifest",
@@ -68,7 +68,7 @@
      "name": "Run screenshot tour on Android emulator",
      "uses": "reactivecircus/android-emulator-runner@v2",
      "env": {
-      "BUILD_LABEL": "142",
+      "BUILD_LABEL": "143",
       "CLERK_PUBLISHABLE_KEY": "${{ secrets.CLERK_PUBLISHABLE_KEY }}",
       "SUPABASE_URL": "${{ secrets.SUPABASE_URL }}",
       "SUPABASE_ANON_KEY": "${{ secrets.SUPABASE_ANON_KEY }}",
@@ -97,7 +97,10 @@
     {
      "name": "Publish screenshots to a scratch branch",
      "if": "always()",
-     "run": "set -x\nBR=\"tour-shots-${BUILD_LABEL}\"\ngit config user.name \"screenshot-bot\"\ngit config user.email \"screenshot-bot@users.noreply.github.com\"\ngit checkout -B \"$BR\"\nls -l \"$GITHUB_WORKSPACE/shots\" || true\ngit add -f shots tour.log logcat.txt || true\ngit commit -m \"screenshots for build ${BUILD_LABEL}\" || echo \"nothing to commit\"\ngit push -f origin \"$BR\"\n"
+     "run": "set -x\nBR=\"tour-shots-${BUILD_LABEL}\"\ngit config user.name \"screenshot-bot\"\ngit config user.email \"screenshot-bot@users.noreply.github.com\"\ngit checkout -B \"$BR\"\nls -l \"$GITHUB_WORKSPACE/shots\" || true\ngit add -f shots tour.log logcat.txt || true\ngit commit -m \"screenshots for build ${BUILD_LABEL}\" || echo \"nothing to commit\"\ngit push -f origin \"$BR\"\n",
+     "env": {
+      "BUILD_LABEL": "143"
+     }
     }
    ]
   }
@@ -113,12 +116,12 @@
     "app_ref": {
      "description": "App source ref under test (branch or tag)",
      "required": false,
-     "default": "2239a108e29faee4d0a5c36194e08cbc796ab963"
+     "default": "2aac8ae30bbba64368f87ff531a850c1891cebfc"
     },
     "build_label": {
      "description": "Build label prefixed to every frame filename",
      "required": false,
-     "default": "142"
+     "default": "143"
     }
    }
   }
