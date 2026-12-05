@@ -431,13 +431,6 @@ class NoteThoughtBubble extends StatelessWidget {
 /// Horizontal scrollable Notes Tray placed at the top of `ChatListScreen`.
 class NotesTray extends ConsumerWidget {
   const NotesTray({super.key, required this.me});
-
-  /// Height of one tray slot. A bubble needs its fixed avatar block (2r + 38),
-  /// a 4pt gap and one labelSmall line (about 16pt at the default text scale);
-  /// the tray adds 4pt of padding above and below. At 126 the label line had no
-  /// room and the column overflowed by 4pt at the bottom.
-  static const double itemHeight = 132;
-
   final LocalAccount me;
 
   @override
@@ -482,7 +475,7 @@ class NotesTray extends ConsumerWidget {
             }).toList();
 
             return SizedBox(
-              height: itemHeight,
+              height: 126,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),

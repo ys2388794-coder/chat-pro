@@ -10,10 +10,10 @@ Build 4.1.4 is 4.1.2 plus two visible fixes from the glass pass.
   five action buttons. Locked by test/chat_list_header_test.dart, which pumps
   the title at a 320pt surface.
 - Nav pill highlight stays inside the pill. The travelling highlight is
-  wrapped in a ClipRRect at the pill's 28pt radius and clamped on both axes:
-  top keeps the arc inside the pill, left keeps the travelling rect inside the
-  width, while the clip handles the corners. Locked by
-  test/glass_nav_clip_test.dart at rest, mid-arc and at the last item.
+  wrapped in a ClipRRect at the pill's 28pt radius, and its top is clamped to
+  (8 - lift).clamp(0, 16), so it can no longer paint over the rounded end caps
+  or rise past the top edge mid-arc. Locked by test/glass_nav_clip_test.dart at
+  rest, mid-arc and at the last item.
 
 ## Deliberately not in this build
 
