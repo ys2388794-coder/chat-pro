@@ -7,17 +7,31 @@ import 'package:test/test.dart';
 /// End-to-end check of the auth + friends-only backend, against a real
 /// Supabase project.
 ///
-/// It signs up two throwaway users, makes them friends, opens a direct
-/// conversation, sends a message and then proves a stranger cannot read or
-/// write it and that a block stops both. Every assertion goes through the
-/// real API with the anon key, so it exercises the policies, not a mock.
+/// THREE ACCOUNTS PER RUN, DISPOSABLE PROJECT ONLY. This file creates three
+/// auth users (alice, bob, carol) at fixed addresses and writes rows under
+/// them. Point it at a project you can throw away, never at a project with
+/// real users: the accounts it creates cannot be deleted with the anon key, so
+/// they stay behind. Every row it writes it also tries to delete, and every
+/// delete names a row this run created - nothing here deletes by wildcard.
 ///
-/// It writes rows and creates accounts, so it must point at a disposable
-/// project, and it refuses to run unless told to:
+/// It signs up three users, makes two of them friends, opens a direct
+/// conversation, sends a message and then proves a stranger cannot read or
+/// write it, that a block stops both, and that a brand new client holding
+/// nothing but the tokens comes back signed in. Every assertion goes through
+/// the real API with the anon key, so it exercises the policies, not a mock.
+///
+/// It refuses to run unless told to:
 ///
 ///   SUPABASE_URL=https://<ref>.supabase.co \
 ///   SUPABASE_ANON_KEY=<anon key> E2E_RUN=1 \
 ///   dart test test/supabase_e2e_test.dart
+///
+/// The project needs migrations 01 to 05 applied, email confirmation off
+/// (otherwise signUp returns no session), and no email-domain allowlist that
+/// would reject the fixed @chatpro.test addresses. The suite checks the
+/// migration level before it asserts anything: a project that is not at 05
+/// fails with a sentence naming the missing file, rather than failing later
+/// where a missing column looks like a policy bug.
 ///
 /// This is a plain `dart test` suite on purpose: under flutter_test the
 /// binding installs an HttpClient stub that answers every request with 400 and
@@ -25,10 +39,6 @@ import 'package:test/test.dart';
 /// this file needs a widget binding. The --dart-define form still works if the
 /// file is ever run through flutter test.
 ///
-/// The project needs: the auth migrations applied, email confirmation off
-/// (otherwise signUp returns no session), and the profiles trigger in place.
-/// Accounts are not deleted at the end (the anon key cannot delete users), so
-/// use a project you can throw away.
 /// Reads a setting from a compile-time define first (flutter test
 /// --dart-define) and then from the process environment (dart test).
 String _setting(String key, {String compiled = ''}) {
@@ -59,28 +69,51 @@ void main() {
       fail('E2E_RUN is set but SUPABASE_URL / SUPABASE_ANON_KEY are missing. '
           'That is a preflight failure, not a skipped test.');
     }
-    final stamp = DateTime.now().millisecondsSinceEpoch;
-    final password = 'e2e-pass-$stamp';
-    final aliceEmail = 'e2e+alice+$stamp@example.com';
-    final bobEmail = 'e2e+bob+$stamp@example.com';
-    final carolEmail = 'e2e+carol+$stamp@example.com';
 
-    // PKCE stays on, as in production. Session and code-verifier storage is
-    // in memory (persistSession: false makes the client keep an in-memory
-    // AuthAsyncStorage) because a plain Dart test has no plugin storage.
-    SupabaseClient client() => SupabaseClient(
-          supabaseUrl,
-          supabaseAnonKey,
-          allowInsecureHttp: supabaseUrl.startsWith('http://'),
-          authOptions: const AuthClientOptions(persistSession: false),
-        );
+    // Fixed addresses and a fixed password, so a second run against the same
+    // disposable project reuses the same three accounts instead of piling up
+    // new ones. The anon key cannot delete an auth user, so a per-run stamp
+    // would leave three more accounts behind every time.
+    const password = 'e2e-fixed-pass-4c1f9a';
+    const aliceEmail = 'e2e+alice@chatpro.test';
+    const bobEmail = 'e2e+bob@chatpro.test';
+    const carolEmail = 'e2e+carol@chatpro.test';
+    const aliceName = 'e2e_alice';
+    const bobName = 'e2e_bob';
+    const carolName = 'e2e_carol';
+    const noSuchId = '00000000-0000-0000-0000-000000000000';
+
+    // A plain Dart client keeps no session of its own: there is no plugin
+    // storage behind it, so every client below starts signed out and holds
+    // only what this test hands it. Nothing to switch off for that, and no
+    // options needed - supabase 2.16.5's SupabaseClient takes the url, the
+    // anon key and named option objects, and AuthClientOptions has no
+    // persistSession at all.
+    SupabaseClient client() => SupabaseClient(supabaseUrl, supabaseAnonKey);
 
     final alice = client();
     final bob = client();
     final carol = client();
-    String? convId;
 
-    Future<String> signUp(SupabaseClient c, String email, String username) async {
+    String? aliceId;
+    String? bobId;
+    String? carolId;
+    String? convId;
+    String? strangerConvId;
+    String? storyId;
+
+    /// Signs in if the fixed account already exists, signs up if it does not.
+    /// Either way it returns the user id and leaves a live session on [c].
+    Future<String> ensureUser(
+        SupabaseClient c, String email, String username) async {
+      try {
+        final signedIn =
+            await c.auth.signInWithPassword(email: email, password: password);
+        final existing = signedIn.session?.user;
+        if (existing != null) return existing.id;
+      } on AuthException {
+        // No account yet, so fall through to sign-up.
+      }
       final res = await c.auth.signUp(
         email: email,
         password: password,
@@ -88,24 +121,65 @@ void main() {
       );
       final user = res.session?.user;
       if (user == null) {
-        fail('signUp returned no session: turn email confirmation off on the '
-            'test project, this suite needs a live session.');
+        fail('signUp returned no session for $email: either email confirmation '
+            'is on for this project, or the account exists with a password '
+            'that is not the fixed one this suite uses.');
       }
       return user.id;
     }
 
+    /// Fails, naming the migration, when the project is not at the schema this
+    /// suite asserts against. A missing column or function must not reach the
+    /// assertions: there it reads as an RLS failure and looks like a policy
+    /// bug. PostgREST reports a missing column as 42703 and a missing function
+    /// as PGRST202 or 42883; a permission error means the object is there.
+    Future<void> requireMigrations(SupabaseClient probe) async {
+      Future<PostgrestException?> fails(Future<Object?> Function() call) async {
+        try {
+          await call();
+          return null;
+        } on PostgrestException catch (e) {
+          return e;
+        }
+      }
+
+      final queue = await fails(
+          () => probe.from('messages').select('to_id').limit(1));
+      if (queue != null && queue.code == '42703') {
+        fail('this project is not at migration 05 '
+            '(20261205_05_message_queue.sql): messages.to_id is missing. '
+            '${queue.code} ${queue.message}');
+      }
+
+      final probes = <String, Map<String, dynamic>>{
+        'find_user_by_email': {'p_email': 'nobody@chatpro.test'},
+        'mutual_friends': {'other': noSuchId},
+      };
+      for (final entry in probes.entries) {
+        final e = await fails(() => probe.rpc(entry.key, params: entry.value));
+        if (e != null && (e.code == 'PGRST202' || e.code == '42883')) {
+          fail('this project is not at migration 02 '
+              '(20261205_02_rls_policies.sql): ${entry.key}() is missing. '
+              '${e.code} ${e.message}');
+        }
+      }
+    }
+
     try {
+      // 0. Refuse to run against a project that is not at the expected level.
+      await requireMigrations(alice);
+
       // 1. Sign-up creates the profile through the auth trigger.
-      final aliceId = await signUp(alice, aliceEmail, 'e2ealice$stamp');
-      final bobId = await signUp(bob, bobEmail, 'e2ebob$stamp');
-      final carolId = await signUp(carol, carolEmail, 'e2ecarol$stamp');
+      aliceId = await ensureUser(alice, aliceEmail, aliceName);
+      bobId = await ensureUser(bob, bobEmail, bobName);
+      carolId = await ensureUser(carol, carolEmail, carolName);
 
       final aliceProfile = await alice
           .from('profiles')
           .select('username, email, display_name')
           .eq('id', aliceId)
           .single();
-      expect(aliceProfile['username'], 'e2ealice$stamp');
+      expect(aliceProfile['username'], aliceName);
       expect(aliceProfile['email'], '',
           reason: 'profiles must not carry an email address');
 
@@ -114,7 +188,7 @@ void main() {
       final found = await alice
           .from('profiles')
           .select('id, username')
-          .ilike('username', '%e2ebob$stamp%');
+          .ilike('username', bobName);
       expect((found as List).length, 1);
 
       final byEmail = await alice
@@ -151,9 +225,14 @@ void main() {
         {'conversation_id': convId, 'user_id': bobId, 'role': 'member'},
       ]);
 
+      // to_id is required on a direct message once the delivery-queue
+      // migration is in: without it the insert raises
+      // direct_message_needs_recipient, which would look like an RLS failure
+      // in the assertions below.
       await alice.from('messages').insert({
         'conversation_id': convId,
         'sender_id': aliceId,
+        'to_id': bobId,
         'type': 'text',
         'body': 'hello from the e2e suite',
       });
@@ -173,6 +252,7 @@ void main() {
         carol.from('messages').insert({
           'conversation_id': convId,
           'sender_id': carolId,
+          'to_id': aliceId,
           'type': 'text',
           'body': 'let me in',
         }),
@@ -185,9 +265,10 @@ void main() {
           .insert({'kind': 'direct', 'created_by': aliceId, 'title': ''})
           .select('id')
           .single();
+      strangerConvId = strangerConv['id'] as String;
       await expectLater(
         alice.from('conversation_members').insert({
-          'conversation_id': strangerConv['id'],
+          'conversation_id': strangerConvId,
           'user_id': carolId,
           'role': 'member',
         }),
@@ -201,6 +282,7 @@ void main() {
         bob.from('messages').insert({
           'conversation_id': convId,
           'sender_id': bobId,
+          'to_id': aliceId,
           'type': 'text',
           'body': 'blocked?',
         }),
@@ -218,28 +300,87 @@ void main() {
           .insert({'author_id': aliceId, 'text': 'e2e', 'audience': 'all'})
           .select('id')
           .single();
+      storyId = story['id'] as String;
       final bobSeesStory = await bob
           .from('stories')
           .select('id')
-          .eq('id', story['id']);
+          .eq('id', storyId);
       expect((bobSeesStory as List), isEmpty);
+
+      // 9. A restart. A brand new client, carrying nothing but the tokens the
+      //    previous one held, is signed in and can read what that session may
+      //    read. This is the cold start the app performs on every launch, and
+      //    the place where a client that quietly falls back to anon would show
+      //    up: an anon client would get zero rows here, not an error.
+      final bobSession = bob.auth.currentSession;
+      expect(bobSession, isNotNull, reason: 'bob must still hold a session');
+      final bobRestarted = SupabaseClient(supabaseUrl, supabaseAnonKey);
+      await bobRestarted.auth.setSession(
+        bobSession!.refreshToken!,
+        accessToken: bobSession.accessToken,
+      );
+      expect(bobRestarted.auth.currentUser?.id, bobId,
+          reason: 'the restored session must be bob, not nobody');
+      final ownProfile = await bobRestarted
+          .from('profiles')
+          .select('id, username')
+          .eq('id', bobId)
+          .single();
+      expect(ownProfile['username'], bobName,
+          reason: 'a restored session reads what the session may read');
+      await bobRestarted.auth.signOut();
     } finally {
-      // Best-effort cleanup of everything this run wrote. Auth users stay:
-      // deleting them needs the service role.
+      // Cleanup, best effort, and every statement names a row this run
+      // created. Nothing is deleted by wildcard: an unscoped delete here would
+      // empty these tables for everyone on the project the moment someone
+      // pointed the suite at a project that was not empty. Auth users stay,
+      // because deleting them needs the service role.
+      Future<void> attempt(Future<void> Function() call) async {
+        try {
+          await call();
+        } catch (_) {}
+      }
+
+      final runAliceId = aliceId;
+      final runBobId = bobId;
+      final runStoryId = storyId;
+      if (runAliceId != null && runBobId != null) {
+        // blocks: the single row alice inserted.
+        await attempt(() => alice
+            .from('blocks')
+            .delete()
+            .eq('owner_id', runAliceId)
+            .eq('target_id', runBobId));
+        // contacts: the two rows this run wrote, each owned by its own client.
+        await attempt(() => alice
+            .from('contacts')
+            .delete()
+            .eq('owner_id', runAliceId)
+            .eq('peer_id', runBobId));
+        await attempt(() => bob
+            .from('contacts')
+            .delete()
+            .eq('owner_id', runBobId)
+            .eq('peer_id', runAliceId));
+      }
+      if (runStoryId != null) {
+        await attempt(
+            () => alice.from('stories').delete().eq('id', runStoryId));
+      }
+      // Conversations this run created, by id, deepest row first.
+      for (final cid in [convId, strangerConvId]) {
+        if (cid == null) continue;
+        await attempt(
+            () => alice.from('messages').delete().eq('conversation_id', cid));
+        await attempt(() => alice
+            .from('conversation_members')
+            .delete()
+            .eq('conversation_id', cid));
+        await attempt(
+            () => alice.from('conversations').delete().eq('id', cid));
+      }
       for (final c in [alice, bob, carol]) {
-        try {
-          await c.from('blocks').delete().neq('owner_id', '');
-          await c.from('contacts').delete().neq('owner_id', '');
-          if (convId != null) {
-            await c.from('messages').delete().eq('conversation_id', convId);
-            await c.from('conversation_members').delete().eq('conversation_id', convId);
-            await c.from('conversations').delete().eq('id', convId);
-          }
-          await c.from('stories').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-        } catch (_) {}
-        try {
-          await c.auth.signOut();
-        } catch (_) {}
+        await attempt(() => c.auth.signOut());
       }
     }
   }, skip: skip);
