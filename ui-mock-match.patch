@@ -1,0 +1,936 @@
+diff --git a/flutter_app/lib/core/theme/editorial_tokens.dart b/flutter_app/lib/core/theme/editorial_tokens.dart
+index 8c0049a..7780d50 100644
+--- a/flutter_app/lib/core/theme/editorial_tokens.dart
++++ b/flutter_app/lib/core/theme/editorial_tokens.dart
+@@ -31,6 +31,9 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
+   /// Colour of the hairline rules, at the alpha the design asks for.
+   final Color ruleInk;
+ 
++  /// Raised card / tile fill: the ink at 7% over the paper.
++  Color get surface => Color.alphaBlend(ink.withValues(alpha: 0.07), paper);
++
+   /// Delivery states, timestamps and other secondary small print: 55% ink.
+   Color get inkFaint => ink.withValues(alpha: previewOpacity);
+ 
+@@ -69,10 +72,10 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
+ 
+   /// The dark theme: near-black paper, sand accent.
+   static const EditorialTokens dark = EditorialTokens(
+-    paper: Color(0xFF121212),
+-    ink: Color(0xFFF5F2EC),
+-    accent: Color(0xFFE8C07A),
+-    ruleInk: Color(0xFFF5F2EC),
++    paper: Color(0xFF0B1220),
++    ink: Color(0xFFEDF1F7),
++    accent: Color(0xFF00D4AA),
++    ruleInk: Color(0xFFEDF1F7),
+   );
+ 
+   static EditorialTokens of(BuildContext context) =>
+diff --git a/flutter_app/lib/features/chats/chat_list_screen.dart b/flutter_app/lib/features/chats/chat_list_screen.dart
+index 46aceb8..9ffd1b9 100644
+--- a/flutter_app/lib/features/chats/chat_list_screen.dart
++++ b/flutter_app/lib/features/chats/chat_list_screen.dart
+@@ -1,6 +1,7 @@
+ import 'package:drift/drift.dart' show Value;
+ import 'package:material_ui/material_ui.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:cached_network_image/cached_network_image.dart';
+ import 'package:intl/intl.dart';
+ 
+ import '../../core/db/app_database.dart';
+@@ -8,7 +9,6 @@ import '../../core/network/relay_repository.dart';
+ import '../../core/supabase/supabase_service.dart';
+ import '../../core/security/security_service.dart';
+ import '../../core/theme/app_theme.dart';
+-import '../../core/glass/starter_prompts.dart';
+ import '../../core/theme/editorial_tokens.dart';
+ import '../../core/widgets/home_widget_service.dart';
+ import '../../core/widgets/user_avatar.dart';
+@@ -44,19 +44,26 @@ class ChatListHeaderTitle extends StatelessWidget {
+   @override
+   Widget build(BuildContext context) {
+     final theme = Theme.of(context);
++    final t = EditorialTokens.of(context);
+     return InkWell(
+       borderRadius: BorderRadius.circular(12),
+       onTap: onTap,
+       child: Row(
+         mainAxisSize: MainAxisSize.min,
+         children: [
+-          UserAvatar(
+-            avatar: avatar,
+-            radius: 17,
+-            backgroundColor: theme.colorScheme.primaryContainer,
+-            emojiSize: 18,
++          Container(
++            width: 44,
++            height: 44,
++            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(14)),
++            clipBehavior: Clip.antiAlias,
++            alignment: Alignment.center,
++            child: isPhotoAvatar(avatar)
++                ? CachedNetworkImage(imageUrl: avatar.trim(), width: 44, height: 44, fit: BoxFit.cover)
++                : (avatar.trim().isNotEmpty
++                    ? Text(avatar, style: const TextStyle(fontSize: 22))
++                    : Icon(Icons.person_outline_rounded, color: t.inkFaint)),
+           ),
+-          const SizedBox(width: 10),
++          const SizedBox(width: 12),
+           Flexible(
+             child: Column(
+               crossAxisAlignment: CrossAxisAlignment.start,
+@@ -70,17 +77,18 @@ class ChatListHeaderTitle extends StatelessWidget {
+                         'Chat Pro',
+                         maxLines: 1,
+                         overflow: TextOverflow.ellipsis,
+-                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
++                        style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                       ),
+                     ),
+-                    const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
++                    const SizedBox(width: 6),
++                    Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: t.inkFaint),
+                   ],
+                 ),
+                 Text(
+                   '@$username',
+                   maxLines: 1,
+                   overflow: TextOverflow.ellipsis,
+-                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
++                  style: theme.textTheme.bodySmall?.copyWith(color: t.inkFaint),
+                 ),
+               ],
+             ),
+@@ -556,29 +564,36 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                   MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
+                 ),
+               ),
+-              IconButton(
+-                tooltip: 'Starred Messages',
+-                icon: const Icon(Icons.star_outline_rounded),
+-                onPressed: () => _openStarredMessages(me),
+-              ),
+-              IconButton(
+-                tooltip: _showLockedVault ? 'Hide Locked Chats' : 'Locked Chats Vault',
+-                icon: Icon(_showLockedVault ? Icons.lock_open_rounded : Icons.lock_outline_rounded),
+-                onPressed: () async {
+-                  if (!_showLockedVault) {
+-                    final ok = await _promptUnlockChat('__vault__');
+-                    if (!ok) return;
++              PopupMenuButton<String>(
++                tooltip: 'More',
++                icon: const Icon(Icons.more_vert_rounded),
++                onSelected: (v) async {
++                  switch (v) {
++                    case 'starred':
++                      _openStarredMessages(me);
++                    case 'archived':
++                      setState(() => _showArchived = !_showArchived);
++                    case 'vault':
++                      if (!_showLockedVault) {
++                        final ok = await _promptUnlockChat('__vault__');
++                        if (!ok) return;
++                      }
++                      setState(() => _showLockedVault = !_showLockedVault);
++                    case 'settings':
++                      if (!context.mounted) return;
++                      await Navigator.of(context).push(
++                        MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
++                      );
+                   }
+-                  setState(() => _showLockedVault = !_showLockedVault);
+                 },
++                itemBuilder: (_) => [
++                  const PopupMenuItem(value: 'starred', child: Text('Starred messages')),
++                  PopupMenuItem(value: 'archived', child: Text(_showArchived ? 'Back to chats' : 'Archived')),
++                  PopupMenuItem(value: 'vault', child: Text(_showLockedVault ? 'Hide locked chats' : 'Locked chats')),
++                  const PopupMenuItem(value: 'settings', child: Text('Settings')),
++                ],
+               ),
+-              IconButton(
+-                tooltip: 'Settings',
+-                icon: const Icon(Icons.settings_outlined),
+-                onPressed: () => Navigator.of(context).push(
+-                  MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+-                ),
+-              ),
++              const SizedBox(width: 4),
+             ],
+           ),
+           floatingActionButton: Padding(
+@@ -589,13 +604,15 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+             padding: EdgeInsets.only(
+               bottom: kGlassDockClearance + _viewBottomInset(context),
+             ),
+-            child: FloatingActionButton(
+-              backgroundColor: AppTheme.accentGreen,
++            child: FloatingActionButton.extended(
++              backgroundColor: editorial.accent,
++              foregroundColor: editorial.paper,
+               tooltip: 'New Chat / Find Friends',
+               onPressed: () => Navigator.of(context).push(
+                 MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
+               ),
+-              child: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white),
++              icon: const Icon(Icons.add_rounded),
++              label: const Text('New chat', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+             ),
+           ),
+           body: Column(
+@@ -617,7 +634,12 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                     }
+                   },
+                   decoration: InputDecoration(
+-                    hintText: 'Search or ask Gemini...',
++                    hintText: 'Search or ask anything',
++                    filled: true,
++                    fillColor: editorial.surface,
++                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
++                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
++                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                     prefixIcon: const Icon(Icons.search_rounded),
+                     suffixIcon: _searchCtrl.text.isNotEmpty
+                         ? IconButton(
+@@ -632,41 +654,6 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                 ),
+               ),
+ 
+-              // Pinned Gemini assistant entry (single built-in AI).
+-              if (!_searchingUsers) ...[
+-                Padding(
+-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+-                  child: InkWell(
+-                    borderRadius: BorderRadius.circular(16),
+-                    onTap: () => Navigator.of(context).push(
+-                      MaterialPageRoute<void>(builder: (_) => const GeminiChatScreen()),
+-                    ),
+-                    child: Container(
+-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+-                      decoration: BoxDecoration(
+-                        gradient: const LinearGradient(
+-                          colors: [Color(0xFF3390EC), Color(0xFF9B72F2)],
+-                        ),
+-                        borderRadius: BorderRadius.circular(16),
+-                      ),
+-                      child: const Row(
+-                        children: [
+-                          Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 20),
+-                          SizedBox(width: 10),
+-                          Expanded(
+-                            child: Text(
+-                              'Ask Gemini — search or ask anything',
+-                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+-                            ),
+-                          ),
+-                          Icon(Icons.arrow_outward_rounded, color: Colors.white70, size: 18),
+-                        ],
+-                      ),
+-                    ),
+-                  ),
+-                ),
+-              ],
+-
+               // Prominent Instagram-Style 24h Notes Tray ("Your note" + Friends' active notes)
+               if (!_searchingUsers) ...[
+                 NotesTray(me: me),
+@@ -751,13 +738,16 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                 const Divider(height: 16),
+               ],
+ 
+-              // WhatsApp-style filter chips + Archived row
+-              if (!_searchingUsers) ...[
+-                SizedBox(
+-                  height: 40,
+-                  child: ListView(
+-                    scrollDirection: Axis.horizontal,
+-                    padding: const EdgeInsets.symmetric(horizontal: 16),
++              // One rounded container, the active filter in accent text.
++              if (!_searchingUsers)
++                Container(
++                  margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
++                  padding: const EdgeInsets.all(4),
++                  decoration: BoxDecoration(
++                    color: editorial.surface,
++                    borderRadius: BorderRadius.circular(18),
++                  ),
++                  child: Row(
+                     children: [
+                       for (final chip in const [
+                         ('all', 'All'),
+@@ -765,42 +755,38 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                         ('favorites', 'Favorites'),
+                         ('groups', 'Groups'),
+                       ])
+-                        Padding(
+-                          padding: const EdgeInsets.only(right: 8),
+-                          child: ChoiceChip(
+-                            label: Text(chip.$2),
+-                            selected: _filter == chip.$1 && !_showArchived,
+-                            selectedColor: AppTheme.accentGreen,
+-                            labelStyle: TextStyle(
+-                              color: _filter == chip.$1 && !_showArchived ? Colors.white : null,
+-                              fontWeight: FontWeight.w600,
+-                            ),
+-                            onSelected: (_) => setState(() {
++                        Expanded(
++                          child: GestureDetector(
++                            behavior: HitTestBehavior.opaque,
++                            onTap: () => setState(() {
+                               _filter = chip.$1;
+                               _showArchived = false;
+                             }),
++                            child: Container(
++                              height: 44,
++                              alignment: Alignment.center,
++                              decoration: BoxDecoration(
++                                color: _filter == chip.$1 && !_showArchived
++                                    ? editorial.paper.withValues(alpha: 0.55)
++                                    : Colors.transparent,
++                                borderRadius: BorderRadius.circular(14),
++                              ),
++                              child: Text(
++                                chip.$2,
++                                style: TextStyle(
++                                  fontSize: 16,
++                                  fontWeight: FontWeight.w500,
++                                  color: _filter == chip.$1 && !_showArchived
++                                      ? editorial.accent
++                                      : editorial.inkFaint,
++                                ),
++                              ),
++                            ),
+                           ),
+                         ),
+-                      ActionChip(
+-                        avatar: const Icon(Icons.add_rounded, size: 16),
+-                        label: const Text('New'),
+-                        onPressed: () => _searchCtrl.text = '',
+-                      ),
+                     ],
+                   ),
+                 ),
+-                ListTile(
+-                  dense: true,
+-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+-                  leading: Icon(
+-                    _showArchived ? Icons.unarchive_rounded : Icons.archive_outlined,
+-                    size: 20,
+-                    color: AppTheme.accentGreen,
+-                  ),
+-                  title: Text(_showArchived ? 'Archived (tap to go back)' : 'Archived'),
+-                  onTap: () => setState(() => _showArchived = !_showArchived),
+-                ),
+-              ],
+ 
+               // Active / Pinned / Locked Conversations List
+               Expanded(
+@@ -838,10 +824,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                               allChats.isEmpty;
+                           return EditorialChatList(
+                             rows: const [],
+-                            title: isAr ? 'المحادثات' : 'Chats',
+-                            dateline: DateFormat('EEEE · d MMMM')
+-                                .format(DateTime.now())
+-                                .toUpperCase(),
++                            title: '',
++                            dateline: '',
+                             countLine: '',
+                             onTap: (_) {},
+                             onLongPress: (_) {},
+@@ -903,17 +887,15 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                         final unread = chats.where((c) => c.unreadCount > 0).length;
+                         return EditorialChatList(
+                           rows: rows,
+-                          title: isArabic ? 'المحادثات' : 'Chats',
+-                          dateline: DateFormat('EEEE · d MMMM')
+-                              .format(DateTime.now())
+-                              .toUpperCase(),
++                          title: '',
++                          dateline: '',
+                           countLine: isArabic
+                               ? '${chats.length} محادثة · $unread غير مقروءة'
+                               : '${chats.length} ${chats.length == 1 ? 'conversation' : 'conversations'} · $unread unread',
+                           onTap: (i) => _openConversation(me, chats[i]),
+                           onLongPress: (i) => _showChatActions(me, chats[i]),
+                           scrollController: null,
+-                          onNewChat: () => _startChat(context),
++                          onNewChat: null,
+                           // No message-requests inbox: chats are friends-only,
+                           // so a non-friend cannot open a conversation to be
+                           // requested. Friend requests live in Find Friends.
+@@ -943,54 +925,19 @@ class _FirstRunEmpty extends StatelessWidget {
+   const _FirstRunEmpty({required this.onStart, required this.onPrompt});
+ 
+   final VoidCallback onStart;
+-
+-  /// Called with the fuller sentence a prompt row fills the composer with.
+   final void Function(String fill) onPrompt;
+ 
+   @override
+   Widget build(BuildContext context) {
+     final t = EditorialTokens.of(context);
+     final ar = Localizations.localeOf(context).languageCode == 'ar';
+-    final soft = t.ink.withValues(alpha: EditorialTokens.previewOpacity);
+-    return Column(
+-      crossAxisAlignment: CrossAxisAlignment.start,
+-      mainAxisSize: MainAxisSize.min,
+-      children: [
+-        Padding(
+-          padding: const EdgeInsetsDirectional.fromSTEB(
+-            EditorialTokens.rowPaddingH,
+-            20,
+-            EditorialTokens.rowPaddingH,
+-            18,
+-          ),
+-          child: Text(
+-            ar ? 'ابدأ بشخص واحد.' : 'Start with one person.',
+-            style: TextStyle(fontSize: 16, color: soft),
+-          ),
+-        ),
+-        for (final prompt in starterPrompts)
+-          StarterPromptRow(
+-            label: prompt.label(ar),
+-            tokens: t,
+-            onTap: () => onPrompt(prompt.fill(ar)),
+-          ),
+-        Padding(
+-          padding: const EdgeInsetsDirectional.fromSTEB(
+-            EditorialTokens.rowPaddingH - 4,
+-            22,
+-            EditorialTokens.rowPaddingH,
+-            18,
+-          ),
+-          child: Align(
+-            alignment: AlignmentDirectional.centerStart,
+-            child: NewChatAction(
+-              onTap: onStart,
+-              accent: t.accent,
+-              underlined: true,
+-            ),
+-          ),
+-        ),
+-      ],
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(28, 40, 28, 0),
++      child: Text(
++        ar ? 'لا توجد محادثات بعد.' : 'No chats yet. Tap New chat to start one.',
++        textAlign: TextAlign.center,
++        style: TextStyle(fontSize: 16, color: t.inkFaint),
++      ),
+     );
+   }
+ }
+diff --git a/flutter_app/lib/features/chats/editorial_chat_list.dart b/flutter_app/lib/features/chats/editorial_chat_list.dart
+index c1de8b7..0ca2c61 100644
+--- a/flutter_app/lib/features/chats/editorial_chat_list.dart
++++ b/flutter_app/lib/features/chats/editorial_chat_list.dart
+@@ -1,8 +1,8 @@
+ import 'package:material_ui/material_ui.dart';
++import 'package:cached_network_image/cached_network_image.dart';
+ import 'package:intl/intl.dart';
+ 
+ import '../../core/theme/editorial_tokens.dart';
+-import '../../core/widgets/user_avatar.dart';
+ 
+ /// Editorial presentation of the chat list.
+ ///
+@@ -68,16 +68,7 @@ class EditorialChatList extends StatelessWidget {
+         slivers: [
+           if (leading != null)
+             SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 4), child: leading)),
+-          SliverToBoxAdapter(
+-            child: _Header(
+-              title: title,
+-              dateline: dateline,
+-              countLine: countLine,
+-              tokens: t,
+-              onNewChat: onNewChat,
+-              onRequests: onRequests,
+-            ),
+-          ),
++          const SliverToBoxAdapter(child: SizedBox(height: 4)),
+           if (rows.isEmpty)
+             SliverFillRemaining(hasScrollBody: false, child: empty ?? const SizedBox.shrink())
+           else
+@@ -151,106 +142,6 @@ class EditorialChatRow {
+   bool get unread => unreadCount > 0;
+ }
+ 
+-class _Header extends StatelessWidget {
+-  const _Header({
+-    required this.title,
+-    required this.dateline,
+-    required this.countLine,
+-    required this.tokens,
+-    this.onNewChat,
+-    this.onRequests,
+-  });
+-
+-  final String title;
+-  final String dateline;
+-  final String countLine;
+-  final EditorialTokens tokens;
+-  final VoidCallback? onNewChat;
+-  /// Opens the message requests inbox. Null hides the entry point.
+-  final VoidCallback? onRequests;
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    return Padding(
+-      padding: const EdgeInsetsDirectional.fromSTEB(
+-        EditorialTokens.rowPaddingH,
+-        8,
+-        EditorialTokens.rowPaddingH,
+-        0,
+-      ),
+-      child: Column(
+-        crossAxisAlignment: CrossAxisAlignment.start,
+-        children: [
+-          Text(
+-            dateline.toUpperCase(),
+-            style: TextStyle(
+-              color: tokens.accent,
+-              fontSize: EditorialTokens.datelineSize,
+-              letterSpacing: EditorialTokens.datelineTracking,
+-              fontWeight: FontWeight.w600,
+-            ),
+-          ),
+-          const SizedBox(height: 6),
+-          Row(
+-            crossAxisAlignment: CrossAxisAlignment.end,
+-            children: [
+-              Expanded(
+-                child: Text(
+-                  title,
+-                  style: TextStyle(
+-                    color: tokens.ink,
+-                    fontSize: EditorialTokens.titleSize,
+-                    fontWeight: FontWeight.w300,
+-                    letterSpacing: EditorialTokens.titleTracking,
+-                    height: 1.0,
+-                  ),
+-                ),
+-              ),
+-              // Requests sits on the title baseline, left of compose.
+-              if (onRequests != null)
+-                Padding(
+-                  padding: const EdgeInsets.only(bottom: 12, right: 14),
+-                  child: GestureDetector(
+-                    onTap: onRequests,
+-                    child: Text(
+-                      Localizations.localeOf(context).languageCode == 'ar' ? 'الطلبات' : 'Requests',
+-                      style: TextStyle(
+-                        color: tokens.accent,
+-                        fontSize: 14,
+-                        fontWeight: FontWeight.w500,
+-                      ),
+-                    ),
+-                  ),
+-                ),
+-              // Findable in the header, not behind a floating button.
+-              if (onNewChat != null)
+-                Padding(
+-                  padding: const EdgeInsets.only(bottom: 10),
+-                  child: NewChatAction(
+-                    onTap: onNewChat!,
+-                    accent: tokens.accent,
+-                  ),
+-                ),
+-            ],
+-          ),
+-          const SizedBox(height: 10),
+-          Text(
+-            countLine,
+-            style: TextStyle(
+-              color: tokens.inkAt(EditorialTokens.previewOpacity),
+-              fontSize: 13,
+-              letterSpacing: 0.1,
+-            ),
+-          ),
+-          const SizedBox(height: 14),
+-          // The one hairline that spans the full width, under the header.
+-          Container(height: 1, color: tokens.ruleInk),
+-        ],
+-      ),
+-    );
+-  }
+-}
+-
+ /// One text-only conversation row.
+ /// One conversation row: a circular photo, the name, the last line and, when
+ /// there is something waiting, a dot at the far edge.
+@@ -273,7 +164,6 @@ class EditorialChatTile extends StatelessWidget {
+   @override
+   Widget build(BuildContext context) {
+     final time = row.timestamp == null ? '' : _shortTime(row.timestamp!);
+-    final second = time.isEmpty ? row.preview : '${row.preview} · $time';
+     return Semantics(
+       button: true,
+       label: row.preview.isEmpty ? row.name : '${row.name}, ${row.preview}',
+@@ -283,50 +173,73 @@ class EditorialChatTile extends StatelessWidget {
+         splashColor: tokens.accent.withValues(alpha: 0.06),
+         highlightColor: tokens.accent.withValues(alpha: 0.04),
+         child: Padding(
+-          padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 12),
+-          child: Row(
++          padding: const EdgeInsetsDirectional.fromSTEB(20, 10, 20, 0),
++          child: Column(
+             children: [
+-              UserAvatar(avatar: row.photoUrl, radius: 26),
+-              const SizedBox(width: 12),
+-              Expanded(
+-                child: Column(
+-                  crossAxisAlignment: CrossAxisAlignment.start,
+-                  children: [
+-                    Text(
+-                      row.name,
+-                      maxLines: 1,
+-                      overflow: TextOverflow.ellipsis,
+-                      style: TextStyle(
+-                        color: tokens.ink,
+-                        fontSize: 15,
+-                        fontWeight: FontWeight.w500,
+-                        letterSpacing: -0.1,
+-                        height: 1.2,
+-                      ),
++              Row(
++                children: [
++                  _TileAvatar(photoUrl: row.photoUrl, tokens: tokens),
++                  const SizedBox(width: 14),
++                  Expanded(
++                    child: Column(
++                      crossAxisAlignment: CrossAxisAlignment.start,
++                      children: [
++                        Text(
++                          row.name,
++                          maxLines: 1,
++                          overflow: TextOverflow.ellipsis,
++                          style: TextStyle(
++                            color: tokens.ink,
++                            fontSize: 17,
++                            fontWeight: FontWeight.w500,
++                            height: 1.2,
++                          ),
++                        ),
++                        const SizedBox(height: 4),
++                        Text(
++                          row.preview,
++                          maxLines: 1,
++                          overflow: TextOverflow.ellipsis,
++                          style: TextStyle(
++                            color: tokens.inkAt(EditorialTokens.previewOpacity),
++                            fontSize: 14.5,
++                            height: 1.25,
++                          ),
++                        ),
++                      ],
+                     ),
+-                    const SizedBox(height: 3),
+-                    Text(
+-                      second,
+-                      maxLines: 1,
+-                      overflow: TextOverflow.ellipsis,
+-                      style: TextStyle(
+-                        color: tokens.inkAt(EditorialTokens.previewOpacity),
+-                        fontSize: 13,
+-                        fontWeight: FontWeight.w400,
+-                        height: 1.25,
++                  ),
++                  const SizedBox(width: 10),
++                  Column(
++                    mainAxisSize: MainAxisSize.min,
++                    crossAxisAlignment: CrossAxisAlignment.end,
++                    children: [
++                      Text(
++                        time,
++                        style: TextStyle(
++                          color: tokens.inkAt(EditorialTokens.previewOpacity),
++                          fontSize: 12.5,
++                        ),
+                       ),
+-                    ),
+-                  ],
+-                ),
++                      if (row.unread) ...[
++                        const SizedBox(height: 6),
++                        Container(
++                          constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
++                          padding: const EdgeInsets.symmetric(horizontal: 6),
++                          alignment: Alignment.center,
++                          decoration: BoxDecoration(color: tokens.accent, shape: BoxShape.rectangle, borderRadius: BorderRadius.circular(11)),
++                          child: Text(
++                            '${row.unreadCount}',
++                            style: TextStyle(color: tokens.paper, fontSize: 12.5, fontWeight: FontWeight.w700),
++                          ),
++                        ),
++                      ],
++                    ],
++                  ),
++                ],
+               ),
+-              if (row.unread) ...[
+-                const SizedBox(width: 8),
+-                Container(
+-                  width: EditorialTokens.unreadDotSize,
+-                  height: EditorialTokens.unreadDotSize,
+-                  decoration: BoxDecoration(color: tokens.accent, shape: BoxShape.circle),
+-                ),
+-              ],
++              const SizedBox(height: 10),
++              if (showDivider) Container(height: 0.5, color: tokens.ruleInk.withValues(alpha: 0.12)),
+             ],
+           ),
+         ),
+@@ -336,11 +249,13 @@ class EditorialChatTile extends StatelessWidget {
+ 
+   /// "8m", "2h", "3d": short enough to sit on the second line.
+   static String _shortTime(DateTime when) {
+-    final d = DateTime.now().difference(when);
+-    if (d.inMinutes < 1) return 'now';
+-    if (d.inMinutes < 60) return '${d.inMinutes}m';
+-    if (d.inHours < 24) return '${d.inHours}h';
+-    if (d.inDays < 7) return '${d.inDays}d';
++    final now = DateTime.now();
++    final today = DateTime(now.year, now.month, now.day);
++    final day = DateTime(when.year, when.month, when.day);
++    final diff = today.difference(day).inDays;
++    if (diff <= 0) return DateFormat.Hm().format(when);
++    if (diff == 1) return 'Yesterday';
++    if (diff < 7) return DateFormat.E().format(when);
+     return DateFormat.Md().format(when);
+   }
+ }
+@@ -444,3 +359,37 @@ class StarterPromptRow extends StatelessWidget {
+     );
+   }
+ }
++
++
++/// Rounded-square contact tile, as in the design: a photo fills it, anything
++/// else shows a person glyph on the raised surface.
++class _TileAvatar extends StatelessWidget {
++  const _TileAvatar({required this.photoUrl, required this.tokens});
++
++  final String? photoUrl;
++  final EditorialTokens tokens;
++
++  @override
++  Widget build(BuildContext context) {
++    final v = photoUrl?.trim() ?? '';
++    final isPhoto = v.startsWith('http://') || v.startsWith('https://');
++    Widget glyph() => Icon(Icons.person_outline_rounded, size: 30, color: tokens.inkFaint);
++    return Container(
++      width: 52,
++      height: 52,
++      decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(16)),
++      clipBehavior: Clip.antiAlias,
++      alignment: Alignment.center,
++      child: isPhoto
++          ? CachedNetworkImage(
++              imageUrl: v,
++              width: 52,
++              height: 52,
++              fit: BoxFit.cover,
++              placeholder: (_, __) => const SizedBox.shrink(),
++              errorWidget: (_, __, ___) => glyph(),
++            )
++          : (v.isNotEmpty ? Text(v, style: const TextStyle(fontSize: 26)) : glyph()),
++    );
++  }
++}
+diff --git a/flutter_app/lib/features/settings/settings_screen.dart b/flutter_app/lib/features/settings/settings_screen.dart
+index a660c0d..699fd2a 100644
+--- a/flutter_app/lib/features/settings/settings_screen.dart
++++ b/flutter_app/lib/features/settings/settings_screen.dart
+@@ -32,50 +32,58 @@ class SettingsScreen extends ConsumerWidget {
+         return SettingsPage(
+           showBack: Navigator.of(context).canPop(),
+           bottomPadding: EditorialTokens.listBottomPadding,
+-          eyebrow: tr(context, ar: 'شات برو', en: 'CHAT PRO'),
+           title: tr(context, ar: 'الإعدادات', en: 'Settings'),
+           children: [
+             SettingsRow(
++              icon: Icons.person_outline_rounded,
+               title: tr(context, ar: 'الحساب', en: 'Account'),
+               subtitle: tr(context, ar: 'تبديل الحساب، مفاتيح الخدمات', en: 'Switch account, service keys'),
+               onTap: () => _push(context, const SettingsAccountPage()),
+             ),
+             SettingsRow(
++              icon: Icons.lock_outline_rounded,
+               title: tr(context, ar: 'الخصوصية', en: 'Privacy'),
+               subtitle: tr(context, ar: 'الأصدقاء المقرّبون', en: 'Close friends'),
+               onTap: () => _push(context, const SettingsPrivacyPage()),
+             ),
+             SettingsRow(
++              icon: Icons.shield_outlined,
+               title: tr(context, ar: 'الأمان', en: 'Security'),
+               subtitle: tr(context, ar: 'رمز القفل، البصمة، التحقق بخطوتين', en: 'Master PIN, biometrics, two-step verification'),
+               onTap: () => _push(context, const SettingsSecurityPage()),
+             ),
+             SettingsRow(
++              icon: Icons.badge_outlined,
+               title: tr(context, ar: 'الملف الشخصي', en: 'Profile'),
+               subtitle: me == null ? null : '${me.displayName} · @${me.username}',
+               onTap: () => _push(context, const ProfileScreen()),
+             ),
+             SettingsRow(
++              icon: Icons.chat_bubble_outline_rounded,
+               title: tr(context, ar: 'المحادثات', en: 'Chats'),
+               subtitle: tr(context, ar: 'المظهر، الزجاج، الودجات', en: 'Appearance, glass, widgets'),
+               onTap: () => _push(context, const SettingsChatsPage()),
+             ),
+             SettingsRow(
++              icon: Icons.notifications_none_rounded,
+               title: tr(context, ar: 'الإشعارات', en: 'Notifications'),
+               subtitle: tr(context, ar: 'المكالمات', en: 'Calls'),
+               onTap: () => _push(context, const SettingsNotificationsPage()),
+             ),
+             SettingsRow(
++              icon: Icons.storage_rounded,
+               title: tr(context, ar: 'التخزين والبيانات', en: 'Storage and data'),
+               subtitle: tr(context, ar: 'الذاكرة المؤقتة، النسخ الاحتياطي، النقل، استيراد واتساب', en: 'Cache, backup, migration, WhatsApp import'),
+               onTap: () => _push(context, const SettingsStoragePage()),
+             ),
+             SettingsRow(
++              icon: Icons.language_rounded,
+               title: tr(context, ar: 'لغة التطبيق', en: 'App language'),
+               meta: locale == 'ar' ? 'العربية' : 'English',
+               onTap: () => _push(context, const SettingsLanguagePage()),
+             ),
+             SettingsRow(
++              icon: Icons.help_outline_rounded,
+               title: tr(context, ar: 'المساعدة والملاحظات', en: 'Help and feedback'),
+               onTap: () => _push(context, const SettingsHelpPage()),
+             ),
+diff --git a/flutter_app/lib/features/settings/settings_ui.dart b/flutter_app/lib/features/settings/settings_ui.dart
+index cdae4ec..1bb1adc 100644
+--- a/flutter_app/lib/features/settings/settings_ui.dart
++++ b/flutter_app/lib/features/settings/settings_ui.dart
+@@ -72,7 +72,7 @@ class SettingsPage extends StatelessWidget {
+                 ),
+               ),
+             SettingsHeader(
+-              eyebrow: eyebrow ?? tr(context, ar: 'الإعدادات', en: 'SETTINGS'),
++              eyebrow: eyebrow,
+               title: title,
+               subtitle: subtitle,
+             ),
+@@ -86,9 +86,10 @@ class SettingsPage extends StatelessWidget {
+ 
+ /// Dateline, oversized light title, optional subtitle, hairline.
+ class SettingsHeader extends StatelessWidget {
+-  const SettingsHeader({super.key, required this.eyebrow, required this.title, this.subtitle});
++  const SettingsHeader({super.key, this.eyebrow, required this.title, this.subtitle});
+ 
+-  final String eyebrow;
++  /// Optional small line above the title. Null renders nothing.
++  final String? eyebrow;
+   final String title;
+   final String? subtitle;
+ 
+@@ -98,10 +99,11 @@ class SettingsHeader extends StatelessWidget {
+     return Column(
+       crossAxisAlignment: CrossAxisAlignment.start,
+       children: [
++        if (eyebrow != null && eyebrow!.isNotEmpty)
+         Padding(
+           padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 20, EditorialTokens.rowPaddingH, 6),
+           child: Text(
+-            eyebrow.toUpperCase(),
++            eyebrow!.toUpperCase(),
+             style: TextStyle(
+               fontSize: EditorialTokens.datelineSize,
+               letterSpacing: EditorialTokens.datelineTracking,
+@@ -111,12 +113,12 @@ class SettingsHeader extends StatelessWidget {
+           ),
+         ),
+         Padding(
+-          padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 0, EditorialTokens.rowPaddingH, 4),
++          padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 8, EditorialTokens.rowPaddingH, 4),
+           child: Text(
+             title,
+             style: TextStyle(
+-              fontSize: EditorialTokens.titleSize,
+-              height: 1.05,
++              fontSize: 30,
++              height: 1.15,
+               fontWeight: FontWeight.w300,
+               letterSpacing: EditorialTokens.titleTracking,
+               color: t.ink,
+@@ -132,8 +134,7 @@ class SettingsHeader extends StatelessWidget {
+             ),
+           )
+         else
+-          const SizedBox(height: 18),
+-        SettingsHairline(),
++          const SizedBox(height: 14),
+       ],
+     );
+   }
+@@ -203,11 +204,15 @@ class SettingsRow extends StatelessWidget {
+     this.trailing,
+     this.onTap,
+     this.destructive = false,
++    this.icon,
+   });
+ 
+   final String title;
+   final String? subtitle;
+ 
++  /// Icon shown at the start of the row.
++  final IconData? icon;
++
+   /// Right-hand small print. Pass null when there is no real value to show.
+   final String? meta;
+   final Widget? trailing;
+@@ -232,6 +237,19 @@ class SettingsRow extends StatelessWidget {
+         child: Row(
+           crossAxisAlignment: CrossAxisAlignment.center,
+           children: [
++            if (icon != null) ...[
++              Container(
++                width: 40,
++                height: 40,
++                decoration: BoxDecoration(
++                  color: t.accent.withValues(alpha: 0.16),
++                  borderRadius: BorderRadius.circular(12),
++                ),
++                alignment: Alignment.center,
++                child: Icon(icon, size: 22, color: destructive ? color : t.accent),
++              ),
++              const SizedBox(width: 14),
++            ],
+             Expanded(
+               child: Column(
+                 crossAxisAlignment: CrossAxisAlignment.start,
+@@ -275,11 +293,29 @@ class SettingsRow extends StatelessWidget {
+             if (trailing != null) ...[
+               const SizedBox(width: 12),
+               trailing!,
++            ] else if (icon != null && onTap != null) ...[
++              const SizedBox(width: 8),
++              Icon(Icons.chevron_right_rounded, size: 22, color: t.inkFaint),
+             ],
+           ],
+         ),
+       ),
+     );
++    if (icon != null) {
++      // Index rows are rounded cards, as in the design.
++      return Padding(
++        padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
++        child: Material(
++          color: t.surface,
++          shape: RoundedRectangleBorder(
++            borderRadius: BorderRadius.circular(18),
++            side: BorderSide(color: t.ink.withValues(alpha: 0.08)),
++          ),
++          clipBehavior: Clip.antiAlias,
++          child: onTap == null ? body : InkWell(onTap: onTap, child: body),
++        ),
++      );
++    }
+     return Column(
+       children: [
+         if (onTap == null) body else InkWell(onTap: onTap, child: body),
