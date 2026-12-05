@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:chat_pro/core/config/app_config.dart';
@@ -255,6 +256,29 @@ void main() {
         {'conversation_id': convId, 'user_id': bobId, 'role': 'member'},
       ]);
 
+      // 4b. The same row must also arrive on a socket, which is how the app
+      //     learns about a message it did not send. Subscribed first, and
+      //     given a moment to join, because a row written before the channel
+      //     is live is simply never delivered and would read as a broken
+      //     publication rather than a race in this test.
+      final onWire = Completer<PostgresChangePayload>();
+      final channel = bob.channel('e2e-messages-$convId');
+      channel.onPostgresChanges(
+        event: PostgresChangeEvent.insert,
+        schema: 'public',
+        table: 'messages',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'conversation_id',
+          value: convId,
+        ),
+        callback: (payload) {
+          if (!onWire.isCompleted) onWire.complete(payload);
+        },
+      );
+      channel.subscribe();
+      await Future<void>.delayed(const Duration(seconds: 3));
+
       // to_id is required on a direct message once the delivery-queue
       // migration is in: without it the insert raises
       // direct_message_needs_recipient, which would look like an RLS failure
@@ -266,6 +290,16 @@ void main() {
         'type': 'text',
         'body': 'hello from the e2e suite',
       });
+      final payload = await onWire.future.timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw StateError(
+            'no realtime insert arrived for conversation $convId: the row was '
+            'written but the socket never saw it'),
+      );
+      expect(payload.newRecord['body'], 'hello from the e2e suite',
+          reason: 'the event on the wire must be the row that was just sent');
+      await bob.removeChannel(channel);
+
       final bobSees = await bob
           .from('messages')
           .select('id, body')
