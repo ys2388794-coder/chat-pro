@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:chat_pro/core/auth/user_friendly_error.dart';
 import 'package:chat_pro/core/config/app_config.dart';
 import 'package:chat_pro/core/push/one_signal_service.dart';
 import 'package:chat_pro/core/storage/supabase_storage_service.dart';
@@ -146,6 +147,33 @@ Future<void> _enter(
   await _pumpFor(tester, const Duration(milliseconds: 500));
 }
 
+// The Clerk dev instance is at its 100-user cap ("user_quota_exceeded"),
+// so the tour reuses the two test identities an earlier run created.
+const String _existingAliceEmail = 'atour1796435264948+clerk_test@example.com';
+const String _existingBobEmail = 'btour1796435264948+clerk_test@example.com';
+
+/// Signs in to an already-created Clerk test identity with the 424242
+/// email code, then signs out again so the UI can sign in for the tour.
+Future<ClerkUser> _signInExisting(ClerkAuthService clerk, String email) async {
+  try {
+    await clerk.startEmailCodeSignIn(identifier: email);
+    final user = await clerk.restoreSession();
+    await clerk.signOut();
+    if (user == null) {
+      throw TestFailure('email-code sign-in returned no session for $email');
+    }
+    return user;
+  } on VerificationNeededException catch (v) {
+    final user = await clerk.verifySignInCode(
+      signInId: v.flowId,
+      code: '424242',
+      secondFactor: v.secondFactor,
+    );
+    await clerk.signOut();
+    return user;
+  }
+}
+
 Future<ClerkUser> _createUser(
   ClerkAuthService clerk, {
   required String email,
@@ -170,7 +198,8 @@ Future<ClerkUser> _createUser(
 Future<void> _uiSignIn(
   WidgetTester tester, {
   required String email,
-  required String password,
+  String? password,
+  bool useEmailCode = false,
 }) async {
   // ignore: avoid_print
   print('SIGNIN-DIAG TextField=${find.byType(TextField).evaluate().length} '
@@ -191,8 +220,25 @@ Future<void> _uiSignIn(
   }
   // The sign-in form has exactly two fields: email, then password.
   await _enter(tester, find.byType(EditableText).at(0), email, 'email field');
-  await _enter(tester, find.byType(EditableText).at(1), password, 'password field');
-  await _tap(tester, find.text('Sign In'), 'Sign In button');
+  if (useEmailCode) {
+    // Passwordless path: no password is known for the reused identity.
+    if (!await _tapIf(tester,
+        find.byTooltip('Sign in with an email code (forgot password?)'))) {
+      await _tap(tester, find.textContaining('email code'),
+          'email code sign-in button');
+    }
+    await _require(tester, find.byType(AlertDialog), 'sign-in code dialog',
+        timeout: const Duration(seconds: 30));
+    await _enter(tester, find.byType(EditableText).last, '424242',
+        'sign-in code field');
+    if (!await _tapIf(tester, find.text('Continue'))) {
+      await _tapIf(tester, find.text('Verify'));
+    }
+  } else {
+    await _enter(
+        tester, find.byType(EditableText).at(1), password!, 'password field');
+    await _tap(tester, find.text('Sign In'), 'Sign In button');
+  }
 
   final codeDialog = find.text('Check your email');
   final shell = find.text('Chats');
@@ -289,28 +335,17 @@ void main() {
       }
       await tester.runAsync(() async {
         final stamp = DateTime.now().millisecondsSinceEpoch;
-        final password = _randomPassword();
-        final emailA = 'atour$stamp+clerk_test@example.com';
-        final emailB = 'btour$stamp+clerk_test@example.com';
+        const emailA = _existingAliceEmail;
+        const emailB = _existingBobEmail;
         final clerk = ClerkAuthService();
         final supabase = SupabaseService();
         final chat = SupabaseChatService(supabase);
 
-        // ── Setup: two real Clerk test users + Supabase profiles ──
-        final alice = await _createUser(
-          clerk,
-          email: emailA,
-          password: password,
-          username: 'atour$stamp',
-          displayName: 'Alice Tour',
-        );
-        final bob = await _createUser(
-          clerk,
-          email: emailB,
-          password: password,
-          username: 'btour$stamp',
-          displayName: 'Bob Tour',
-        );
+        // ── Setup: sign in to the two existing test identities and
+        // re-seed their Supabase profiles + conversation. The Clerk dev
+        // instance is at its user cap, so nothing new is created here.
+        final alice = await _signInExisting(clerk, emailA);
+        final bob = await _signInExisting(clerk, emailB);
         await supabase.ensureInitialized();
         await supabase.syncClerkProfile(
           userId: alice.id,
@@ -438,7 +473,7 @@ void main() {
 
         // Real sign-in as Alice (Device Trust code dialog handled).
         try {
-          await _uiSignIn(tester, email: emailA, password: password);
+          await _uiSignIn(tester, email: emailA, useEmailCode: true);
         } catch (e) {
           // ignore: avoid_print
           print('SIGNIN-FAILED: $e');
@@ -509,7 +544,7 @@ void main() {
             await _pumpFor(tester, const Duration(seconds: 1));
             await _shot(tester, '04b_find_friends');
             await _enter(tester, find.byType(EditableText).last,
-                'btour$stamp', 'find friends search');
+                bob.username, 'find friends search');
             await _require(tester, find.text('Bob Tour'), 'bob in directory',
                 timeout: const Duration(seconds: 30));
             await _shot(tester, '04c_find_friends_result');
