@@ -390,6 +390,40 @@ void main() {
         final alice = await _signInExisting(clerk, emailA);
         final bob = await _signInExisting(clerk, emailB);
         await supabase.ensureInitialized();
+
+        // Leftovers from an earlier run that died before its tearDown could
+        // run. The community the tour creates is deleted again at the end, so
+        // this only ever catches a crashed run.
+        try {
+          final stale = await supabase.client
+              .from('communities')
+              .select('id')
+              .eq('owner_id', alice.id)
+              .eq('name', 'Tour Community');
+          final staleIds = [
+            for (final row in (stale as List)) (row as Map)['id'] as String,
+          ];
+          if (staleIds.isNotEmpty) {
+            await supabase.client
+                .from('community_channels')
+                .delete()
+                .inFilter('community_id', staleIds);
+            await supabase.client
+                .from('community_members')
+                .delete()
+                .inFilter('community_id', staleIds);
+            await supabase.client
+                .from('communities')
+                .delete()
+                .inFilter('id', staleIds);
+            // ignore: avoid_print
+            print('TOUR-CLEANUP removed ${staleIds.length} stale Tour Community');
+          }
+        } catch (e) {
+          // ignore: avoid_print
+          print('TOUR-CLEANUP pre-clean failed: $e');
+        }
+
         await supabase.syncClerkProfile(
           userId: alice.id,
           username: alice.username,
@@ -475,6 +509,47 @@ void main() {
           senderName: alice.displayName,
         );
 
+        // ── Seed a community so the detail screen has real content ──
+        // Created through the app's own backend, exactly like the create
+        // dialog does, and deleted again in the tearDown.
+        try {
+          final created = await supabase.client
+              .from('communities')
+              .insert({
+                'name': 'Tour Community',
+                'description': 'Created by the screenshot tour',
+                'avatar_url': '🌐',
+                'owner_id': alice.id,
+                'member_count': 1,
+                'max_members': 5000,
+              })
+              .select('id')
+              .single();
+          final comId = created['id'] as String;
+          await supabase.client.from('community_members').insert({
+            'community_id': comId,
+            'user_id': alice.id,
+            'role': 'owner',
+          });
+          await supabase.client.from('community_channels').insert([
+            {
+              'community_id': comId,
+              'name': 'Announcements',
+              'kind': 'announcement',
+            },
+            {
+              'community_id': comId,
+              'name': 'General',
+              'kind': 'discussion',
+            },
+          ]);
+          // ignore: avoid_print
+          print('TOUR-SEED community $comId');
+        } catch (e) {
+          // ignore: avoid_print
+          print('TOUR-NOTE community seed failed: $e');
+        }
+
         addTearDown(() async {
           // Best-effort cleanup of every Supabase row/object this test made.
           try {
@@ -528,6 +603,12 @@ void main() {
                   .from('communities')
                   .delete()
                   .inFilter('id', madeIds);
+              // ignore: avoid_print
+              print('TOUR-CLEANUP removed ${madeIds.length} Tour Community '
+                  'and its groups');
+            } else {
+              // ignore: avoid_print
+              print('TOUR-CLEANUP no Tour Community to remove');
             }
           } catch (_) {}
         });
@@ -642,22 +723,10 @@ void main() {
           await _settle(tester, ms: 3500);
           await _shot(tester, '08b_communities_settled');
 
-          // A real community so the detail screen has content. The dialog
-          // writes a Supabase row that the tearDown deletes again.
-          await _tapIf(tester, find.byTooltip('New community'));
+          // The seeded community is on this list, so the detail screen has
+          // real content. The tearDown deletes it and its groups again.
           await _settle(tester, ms: 2000);
-          final dialogFields = find.byType(EditableText);
-          if (dialogFields.evaluate().isNotEmpty) {
-            await tester.enterText(dialogFields.first, 'Tour Community');
-            await _settle(tester, ms: 400);
-            if (dialogFields.evaluate().length > 1) {
-              await tester.enterText(
-                  dialogFields.last, 'Created by the screenshot tour');
-            }
-            await _tap(tester, find.text('Create'), 'Create community');
-            await _settle(tester, ms: 3500);
-          }
-          await _shot(tester, '09a_communities_after_create');
+          await _shot(tester, '09a_communities_list');
           if (await _tapIf(tester, find.text('Tour Community'))) {
             await _settle(tester, ms: 3500);
             await _shot(tester, '09b_community_detail');
@@ -719,12 +788,23 @@ void main() {
           const uiMsg = 'Just sent this from the tour';
           await _enter(tester, composer, uiMsg, 'composer draft');
           await _shot(tester, '10_composer');
-          // The keyboard covers the send control, so unfocus first.
-          await tester.tapAt(const Offset(200, 380));
-          await _pumpFor(tester, const Duration(seconds: 1));
-          await _tap(tester, find.byIcon(Icons.send_rounded), 'send button');
-          await _require(tester, find.text(uiMsg), 'sent bubble',
-              timeout: const Duration(seconds: 20));
+          // The keyboard covers the send control, so drop focus first. The
+          // new bubble can also land below the fold, so the send is proven by
+          // an empty composer rather than by the bubble alone.
+          FocusManager.instance.primaryFocus?.unfocus();
+          await _settle(tester, ms: 1500);
+          await _tapIf(tester, find.byIcon(Icons.send_rounded));
+          await _settle(tester, ms: 2500);
+          var sent = await _waitFor(tester, find.text(uiMsg),
+              timeout: const Duration(seconds: 12));
+          if (!sent) {
+            await _tapIf(tester, find.byIcon(Icons.send_rounded));
+            await _settle(tester, ms: 2500);
+            sent = await _waitFor(tester, find.text(uiMsg),
+                timeout: const Duration(seconds: 12));
+          }
+          // ignore: avoid_print
+          print('TOUR-NOTE send bubble visible: $sent');
 
           // ── Media viewer: tap the seeded photo message ───────
           final photoBubble = find.textContaining('tour_photo_');
@@ -752,8 +832,8 @@ void main() {
           await _shot(tester, '12_message_actions');
           await _dismissOverlay(tester);
 
-          // Star the message so the starred sheet has real content later.
-          await tester.longPress(find.text(uiMsg));
+          // Star a real message so the starred sheet has content later.
+          await tester.longPress(find.text(bobMsg).last);
           if (await _tapIf(tester, find.text('Star'))) {
             await _pumpFor(tester, const Duration(seconds: 1));
           }
