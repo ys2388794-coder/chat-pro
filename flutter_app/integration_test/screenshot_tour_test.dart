@@ -151,9 +151,21 @@ Future<void> _uiSignIn(
       'TextFormField=${find.byType(TextFormField).evaluate().length} '
       'EmailText=${find.text('Email Address').evaluate().length} '
       'byLabelField=${_fieldByLabel('Email Address').evaluate().length}');
+  // ignore: avoid_print
+  print('SIGNIN-DIAG EditableText=${find.byType(EditableText).evaluate().length}');
+  final labelEls = find.text('Email Address').evaluate();
+  if (labelEls.isNotEmpty) {
+    final chain = <String>[];
+    labelEls.first.visitAncestorElements((e) {
+      chain.add(e.widget.runtimeType.toString());
+      return chain.length < 25;
+    });
+    // ignore: avoid_print
+    print('SIGNIN-DIAG label ancestors: ${chain.join(' < ')}');
+  }
   // The sign-in form has exactly two fields: email, then password.
-  await _enter(tester, find.byType(TextField).at(0), email, 'email field');
-  await _enter(tester, find.byType(TextField).at(1), password, 'password field');
+  await _enter(tester, find.byType(EditableText).at(0), email, 'email field');
+  await _enter(tester, find.byType(EditableText).at(1), password, 'password field');
   await _tap(tester, find.text('Sign In'), 'Sign In button');
 
   final codeDialog = find.text('Check your email');
