@@ -1,0 +1,23 @@
+# Minimal, non-secret config for the CI-local Supabase stack.
+# Only what the auth/API tests depend on is set here; every other value stays
+# on the CLI default. No keys, no project refs, nothing environment-specific.
+
+project_id = "chat-pro"
+
+[api]
+enabled = true
+port = 54321
+
+[db]
+port = 54322
+shadow_port = 54320
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:3000"
+
+# The e2e suites sign up and then sign in. With confirmations on, signUp
+# returns no session and the flow cannot complete.
+[auth.email]
+enable_signup = true
+enable_confirmations = false
