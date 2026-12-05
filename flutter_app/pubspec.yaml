@@ -79,6 +79,11 @@ dev_dependencies:
     sdk: flutter
   integration_test:
     sdk: flutter
+  # The API e2e (test/supabase_e2e_test.dart) is a plain dart test suite: it
+  # needs the pure-Dart runner and the pure-Dart Supabase client, because
+  # supabase_flutter is a Flutter plugin and flutter_test stubs HttpClient.
+  test: ^1.25.0
+  supabase: ^2.8.0
   flutter_lints: ^4.0.0
   build_runner: ^2.4.12
   drift_dev: ^2.20.0
