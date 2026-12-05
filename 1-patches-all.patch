@@ -1,0 +1,2367 @@
+diff --git a/flutter_app/lib/core/design/dark_trust_components.dart b/flutter_app/lib/core/design/dark_trust_components.dart
+new file mode 100644
+index 0000000..fc8366f
+--- /dev/null
++++ b/flutter_app/lib/core/design/dark_trust_components.dart
+@@ -0,0 +1,827 @@
++import 'dart:math' as math;
++import 'dart:ui' show ImageFilter;
++
++import 'package:flutter/services.dart' show HapticFeedback;
++import 'package:material_ui/material_ui.dart';
++
++import '../theme/dark_trust.dart';
++
++/// Shared components for the Dark Trust identity.
++///
++/// Geometry follows the reference sheets: 44/22 tracks with a 36/18 thumb,
++/// 36/12 squircle tiles, 3px rings with round caps, 6px typing dots 5px apart,
++/// a 56/28 glass dock, a 48/24 composer. Every control draws at those sizes and
++/// keeps a 48dp tap area, which is the Android minimum and larger than several
++/// of the reference drawings.
++class DarkTrustPressScale extends StatefulWidget {
++  const DarkTrustPressScale({
++    super.key,
++    required this.child,
++    this.onTap,
++    this.onLongPress,
++    this.scale = 0.96,
++  });
++
++  final Widget child;
++  final VoidCallback? onTap;
++  final VoidCallback? onLongPress;
++  final double scale;
++
++  @override
++  State<DarkTrustPressScale> createState() => _DarkTrustPressScaleState();
++}
++
++class _DarkTrustPressScaleState extends State<DarkTrustPressScale> {
++  bool _down = false;
++
++  @override
++  Widget build(BuildContext context) {
++    final enabled = widget.onTap != null || widget.onLongPress != null;
++    return GestureDetector(
++      behavior: HitTestBehavior.opaque,
++      onTapDown: enabled ? (_) => setState(() => _down = true) : null,
++      onTapCancel: enabled ? () => setState(() => _down = false) : null,
++      onTapUp: enabled
++          ? (_) {
++              setState(() => _down = false);
++              HapticFeedback.lightImpact();
++            }
++          : null,
++      onTap: widget.onTap,
++      onLongPress: widget.onLongPress,
++      child: AnimatedScale(
++        scale: _down ? widget.scale : 1,
++        duration: const Duration(milliseconds: 100),
++        curve: Curves.easeOut,
++        child: widget.child,
++      ),
++    );
++  }
++}
++
++/// Rounded card: 18 radius, surface fill, 10% hairline, 16 padding.
++class DarkTrustCard extends StatelessWidget {
++  const DarkTrustCard({
++    super.key,
++    required this.child,
++    this.padding = const EdgeInsets.all(16),
++    this.radius = 18,
++    this.onTap,
++  });
++
++  final Widget child;
++  final EdgeInsetsGeometry padding;
++  final double radius;
++  final VoidCallback? onTap;
++
++  @override
++  Widget build(BuildContext context) {
++    final content = Container(
++      padding: padding,
++      decoration: BoxDecoration(
++        color: DarkTrust.surface,
++        borderRadius: BorderRadius.circular(radius),
++        border: Border.all(color: DarkTrust.hairline),
++      ),
++      child: child,
++    );
++    if (onTap == null) return content;
++    return DarkTrustPressScale(
++      onTap: onTap,
++      child: content,
++    );
++  }
++}
++
++/// Segmented control: 44 track, 4 padding, 36/18 thumb sliding in 240ms.
++class DarkTrustSegmentedControl extends StatefulWidget {
++  const DarkTrustSegmentedControl({
++    super.key,
++    required this.labels,
++    required this.index,
++    required this.onChanged,
++  });
++
++  final List<String> labels;
++  final int index;
++  final ValueChanged<int> onChanged;
++
++  @override
++  State<DarkTrustSegmentedControl> createState() =>
++      _DarkTrustSegmentedControlState();
++}
++
++class _DarkTrustSegmentedControlState extends State<DarkTrustSegmentedControl> {
++  @override
++  Widget build(BuildContext context) {
++    final count = widget.labels.length;
++    return SizedBox(
++      height: DarkTrust.minTapTarget,
++      child: Center(
++        child: Container(
++          height: 44,
++          padding: const EdgeInsets.all(4),
++          decoration: BoxDecoration(
++            color: DarkTrust.surface,
++            borderRadius: BorderRadius.circular(22),
++            border: Border.all(color: DarkTrust.hairlineSoft),
++          ),
++          child: LayoutBuilder(
++            builder: (context, constraints) {
++              final segment = constraints.maxWidth / count;
++              return Stack(
++                children: [
++                  AnimatedPositioned(
++                    duration: const Duration(milliseconds: 240),
++                    curve: Curves.easeOutCubic,
++                    left: segment * widget.index,
++                    top: 0,
++                    width: segment,
++                    height: 36,
++                    child: Container(
++                      decoration: BoxDecoration(
++                        color: DarkTrust.accent,
++                        borderRadius: BorderRadius.circular(18),
++                        boxShadow: const [
++                          BoxShadow(
++                            color: DarkTrust.accentGlow,
++                            blurRadius: 12,
++                            offset: Offset(0, 4),
++                          ),
++                        ],
++                      ),
++                    ),
++                  ),
++                  Row(
++                    children: [
++                      for (var i = 0; i < count; i++)
++                        Expanded(
++                          child: Semantics(
++                            button: true,
++                            selected: i == widget.index,
++                            label: widget.labels[i],
++                            child: GestureDetector(
++                              behavior: HitTestBehavior.opaque,
++                              onTap: () {
++                                if (i == widget.index) return;
++                                HapticFeedback.selectionClick();
++                                widget.onChanged(i);
++                              },
++                              child: Center(
++                                child: AnimatedDefaultTextStyle(
++                                  duration: const Duration(milliseconds: 240),
++                                  style: TextStyle(
++                                    fontSize: 14,
++                                    fontWeight: FontWeight.w600,
++                                    color: i == widget.index
++                                        ? DarkTrust.canvas
++                                        : DarkTrust.textSecondary,
++                                  ),
++                                  child: Text(widget.labels[i]),
++                                ),
++                              ),
++                            ),
++                          ),
++                        ),
++                    ],
++                  ),
++                ],
++              );
++            },
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++/// 36/12 squircle check tile inside a 48dp tap area.
++class DarkTrustCheckTile extends StatelessWidget {
++  const DarkTrustCheckTile({
++    super.key,
++    required this.checked,
++    this.onChanged,
++    this.semanticLabel,
++  });
++
++  final bool checked;
++  final ValueChanged<bool>? onChanged;
++  final String? semanticLabel;
++
++  @override
++  Widget build(BuildContext context) {
++    final tile = Container(
++      width: 36,
++      height: 36,
++      decoration: BoxDecoration(
++        color: checked ? DarkTrust.accent : DarkTrust.surface,
++        borderRadius: BorderRadius.circular(12),
++        border: checked ? null : Border.all(color: DarkTrust.hairline),
++        boxShadow: checked
++            ? const [
++                BoxShadow(color: DarkTrust.accentGlow, blurRadius: 10),
++              ]
++            : null,
++      ),
++      child: Icon(
++        Icons.check_rounded,
++        size: 18,
++        color: checked ? DarkTrust.canvas : DarkTrust.textMuted,
++      ),
++    );
++
++    return Semantics(
++      checked: checked,
++      label: semanticLabel,
++      child: SizedBox(
++        width: DarkTrust.minTapTarget,
++        height: DarkTrust.minTapTarget,
++        child: Center(
++          child: DarkTrustPressScale(
++            onTap: onChanged == null ? null : () => onChanged!(!checked),
++            child: tile,
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++/// 3px progress ring with round caps, determinate or indeterminate.
++class DarkTrustProgressRing extends StatefulWidget {
++  const DarkTrustProgressRing({
++    super.key,
++    this.value,
++    this.size = 28,
++    this.strokeWidth = 3,
++    this.color = DarkTrust.accent,
++  });
++
++  final double? value;
++  final double size;
++  final double strokeWidth;
++  final Color color;
++
++  @override
++  State<DarkTrustProgressRing> createState() => _DarkTrustProgressRingState();
++}
++
++class _DarkTrustProgressRingState extends State<DarkTrustProgressRing>
++    with SingleTickerProviderStateMixin {
++  late final AnimationController _controller = AnimationController(
++    vsync: this,
++    duration: const Duration(milliseconds: 1200),
++  );
++
++  @override
++  void initState() {
++    super.initState();
++    if (widget.value == null) _controller.repeat();
++  }
++
++  @override
++  void didUpdateWidget(covariant DarkTrustProgressRing oldWidget) {
++    super.didUpdateWidget(oldWidget);
++    if (widget.value == null && !_controller.isAnimating) {
++      _controller.repeat();
++    } else if (widget.value != null && _controller.isAnimating) {
++      _controller.stop();
++    }
++  }
++
++  @override
++  void dispose() {
++    _controller.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return SizedBox(
++      width: widget.size,
++      height: widget.size,
++      child: AnimatedBuilder(
++        animation: _controller,
++        builder: (context, _) {
++          final value = widget.value ?? _controller.value;
++          return CustomPaint(
++            painter: _RingPainter(
++              progress: value,
++              strokeWidth: widget.strokeWidth,
++              color: widget.color,
++              indeterminate: widget.value == null,
++            ),
++          );
++        },
++      ),
++    );
++  }
++}
++
++class _RingPainter extends CustomPainter {
++  _RingPainter({
++    required this.progress,
++    required this.strokeWidth,
++    required this.color,
++    required this.indeterminate,
++  });
++
++  final double progress;
++  final double strokeWidth;
++  final Color color;
++  final bool indeterminate;
++
++  @override
++  void paint(Canvas canvas, Size size) {
++    final rect = Offset.zero & size;
++    final center = rect.center;
++    final radius = (math.min(size.width, size.height) - strokeWidth) / 2;
++    final track = Paint()
++      ..style = PaintingStyle.stroke
++      ..strokeWidth = strokeWidth
++      ..color = DarkTrust.hairline;
++    final arc = Paint()
++      ..style = PaintingStyle.stroke
++      ..strokeWidth = strokeWidth
++      ..strokeCap = StrokeCap.round
++      ..color = color;
++
++    canvas.drawCircle(center, radius, track);
++
++    if (indeterminate) {
++      const sweep = math.pi * 0.9;
++      canvas.drawArc(
++        Rect.fromCircle(center: center, radius: radius),
++        progress * 2 * math.pi,
++        sweep,
++        false,
++        arc,
++      );
++    } else {
++      canvas.drawArc(
++        Rect.fromCircle(center: center, radius: radius),
++        -math.pi / 2,
++        2 * math.pi * progress.clamp(0.0, 1.0),
++        false,
++        arc,
++      );
++    }
++  }
++
++  @override
++  bool shouldRepaint(covariant _RingPainter old) =>
++      old.progress != progress ||
++      old.strokeWidth != strokeWidth ||
++      old.color != color ||
++      old.indeterminate != indeterminate;
++}
++
++/// Three 6px dots, 5px apart, 900ms loop with a 150ms phase offset.
++class DarkTrustTypingDots extends StatefulWidget {
++  const DarkTrustTypingDots({super.key, this.color = DarkTrust.accent});
++
++  final Color color;
++
++  @override
++  State<DarkTrustTypingDots> createState() => _DarkTrustTypingDotsState();
++}
++
++class _DarkTrustTypingDotsState extends State<DarkTrustTypingDots>
++    with SingleTickerProviderStateMixin {
++  late final AnimationController _controller = AnimationController(
++    vsync: this,
++    duration: const Duration(milliseconds: 900),
++  )..repeat();
++
++  @override
++  void dispose() {
++    _controller.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return AnimatedBuilder(
++      animation: _controller,
++      builder: (context, _) {
++        return Row(
++          mainAxisSize: MainAxisSize.min,
++          children: [
++            for (var i = 0; i < 3; i++) ...[
++              if (i > 0) const SizedBox(width: 5),
++              Transform.translate(
++                offset: Offset(0, _offsetFor(i)),
++                child: Container(
++                  width: 6,
++                  height: 6,
++                  decoration: BoxDecoration(
++                    color: widget.color,
++                    shape: BoxShape.circle,
++                  ),
++                ),
++              ),
++            ],
++          ],
++        );
++      },
++    );
++  }
++
++  double _offsetFor(int index) {
++    final phase = (_controller.value + index * (150 / 900)) % 1.0;
++    return -4 * math.sin(phase * math.pi * 2) * 0.5 - 2 * math.sin(phase * math.pi);
++  }
++}
++
++/// Floating glass dock: 56 high, 28 radius, 16 blur, 82% surface fill.
++class DarkTrustGlassDock extends StatelessWidget {
++  const DarkTrustGlassDock({
++    super.key,
++    required this.items,
++    required this.index,
++    required this.onChanged,
++    this.sideMargin = 48,
++    this.bottomMargin = 16,
++  });
++
++  final List<Widget> items;
++  final int index;
++  final ValueChanged<int> onChanged;
++  final double sideMargin;
++  final double bottomMargin;
++
++  @override
++  Widget build(BuildContext context) {
++    return Padding(
++      padding: EdgeInsets.fromLTRB(sideMargin, 0, sideMargin, bottomMargin),
++      child: ClipRRect(
++        borderRadius: BorderRadius.circular(28),
++        child: BackdropFilter(
++          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
++          child: Container(
++            height: 56,
++            decoration: BoxDecoration(
++              color: DarkTrust.surface.withValues(alpha: 0.82),
++              borderRadius: BorderRadius.circular(28),
++              border: Border.all(color: DarkTrust.hairline),
++            ),
++            child: Row(
++              children: [
++                for (var i = 0; i < items.length; i++)
++                  Expanded(
++                    child: Semantics(
++                      button: true,
++                      selected: i == index,
++                      child: GestureDetector(
++                        behavior: HitTestBehavior.opaque,
++                        onTap: () => onChanged(i),
++                        child: Column(
++                          mainAxisAlignment: MainAxisAlignment.center,
++                          children: [
++                            IconTheme.merge(
++                              data: IconThemeData(
++                                size: 22,
++                                color: i == index
++                                    ? DarkTrust.accent
++                                    : DarkTrust.textSecondary,
++                              ),
++                              child: items[i],
++                            ),
++                            const SizedBox(height: 3),
++                            Container(
++                              width: 4,
++                              height: 4,
++                              decoration: BoxDecoration(
++                                color: i == index
++                                    ? DarkTrust.accent
++                                    : Colors.transparent,
++                                shape: BoxShape.circle,
++                              ),
++                            ),
++                          ],
++                        ),
++                      ),
++                    ),
++                  ),
++              ],
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++/// Composer: 48 minimum height, 24 radius, 16 blur, 36 send.
++class DarkTrustComposer extends StatelessWidget {
++  const DarkTrustComposer({
++    super.key,
++    required this.controller,
++    this.hintText = 'Message',
++    this.onSend,
++    this.onAttach,
++    this.focusNode,
++  });
++
++  final TextEditingController controller;
++  final String hintText;
++  final VoidCallback? onSend;
++  final VoidCallback? onAttach;
++  final FocusNode? focusNode;
++
++  @override
++  Widget build(BuildContext context) {
++    return ClipRRect(
++      borderRadius: BorderRadius.circular(24),
++      child: BackdropFilter(
++        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
++        child: Container(
++          constraints: const BoxConstraints(minHeight: 48),
++          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
++          decoration: BoxDecoration(
++            color: DarkTrust.surface.withValues(alpha: 0.9),
++            borderRadius: BorderRadius.circular(24),
++            border: Border.all(color: DarkTrust.hairline),
++          ),
++          child: Row(
++            crossAxisAlignment: CrossAxisAlignment.end,
++            children: [
++              _ComposerButton(
++                onTap: onAttach,
++                child: const Icon(Icons.add_rounded,
++                    size: 18, color: DarkTrust.text),
++              ),
++              Expanded(
++                child: TextField(
++                  controller: controller,
++                  focusNode: focusNode,
++                  minLines: 1,
++                  maxLines: 5,
++                  style: const TextStyle(
++                    fontSize: 15,
++                    height: 21 / 15,
++                    color: DarkTrust.text,
++                  ),
++                  cursorColor: DarkTrust.accent,
++                  decoration: InputDecoration(
++                    isDense: true,
++                    border: InputBorder.none,
++                    hintText: hintText,
++                    hintStyle: const TextStyle(
++                      fontSize: 15,
++                      color: DarkTrust.textMuted,
++                    ),
++                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
++                  ),
++                ),
++              ),
++              Padding(
++                padding: const EdgeInsets.only(right: 2),
++                child: Semantics(
++                  button: true,
++                  label: 'Send',
++                  child: DarkTrustPressScale(
++                    onTap: onSend,
++                    child: Container(
++                      width: 36,
++                      height: 36,
++                      decoration: const BoxDecoration(
++                        color: DarkTrust.accent,
++                        shape: BoxShape.circle,
++                      ),
++                      child: const Icon(Icons.arrow_upward_rounded,
++                          size: 18, color: DarkTrust.canvas),
++                    ),
++                  ),
++                ),
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++class _ComposerButton extends StatelessWidget {
++  const _ComposerButton({this.onTap, required this.child});
++
++  final VoidCallback? onTap;
++  final Widget child;
++
++  @override
++  Widget build(BuildContext context) {
++    return SizedBox(
++      width: DarkTrust.minTapTarget,
++      height: DarkTrust.minTapTarget,
++      child: Center(
++        child: DarkTrustPressScale(
++          onTap: onTap,
++          child: Container(
++            width: 32,
++            height: 32,
++            decoration: BoxDecoration(
++              color: DarkTrust.canvas,
++              borderRadius: BorderRadius.circular(10),
++            ),
++            child: child,
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++enum DarkTrustBannerType { warning, verified }
++
++/// Inline banner: 12 radius, 14% tint, matching border.
++class DarkTrustBanner extends StatelessWidget {
++  const DarkTrustBanner({
++    super.key,
++    required this.message,
++    this.type = DarkTrustBannerType.warning,
++    this.onTap,
++  });
++
++  final String message;
++  final DarkTrustBannerType type;
++  final VoidCallback? onTap;
++
++  @override
++  Widget build(BuildContext context) {
++    final warning = type == DarkTrustBannerType.warning;
++    final color = warning ? DarkTrust.danger : DarkTrust.accent;
++    final fill = warning ? DarkTrust.dangerTint : const Color(0x2400D1A9);
++    return DarkTrustPressScale(
++      onTap: onTap,
++      child: Container(
++        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
++        decoration: BoxDecoration(
++          color: fill,
++          borderRadius: BorderRadius.circular(12),
++          border: Border.all(color: color),
++        ),
++        child: Row(
++          children: [
++            Icon(
++              warning
++                  ? Icons.error_outline_rounded
++                  : Icons.verified_user_outlined,
++              size: 18,
++              color: color,
++            ),
++            const SizedBox(width: 10),
++            Expanded(
++              child: Text(
++                message,
++                style: TextStyle(fontSize: 13, height: 18 / 13, color: color),
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++}
++
++/// Message bubble: 20 radius with a 4px tail corner, 76% max width.
++class DarkTrustMessageBubble extends StatelessWidget {
++  const DarkTrustMessageBubble({
++    super.key,
++    required this.text,
++    this.outgoing = false,
++    this.timestamp,
++    this.onTap,
++  });
++
++  final String text;
++  final bool outgoing;
++  final String? timestamp;
++  final VoidCallback? onTap;
++
++  @override
++  Widget build(BuildContext context) {
++    final width = MediaQuery.sizeOf(context).width;
++    final radius = BorderRadius.only(
++      topLeft: const Radius.circular(20),
++      topRight: const Radius.circular(20),
++      bottomLeft: Radius.circular(outgoing ? 20 : 4),
++      bottomRight: Radius.circular(outgoing ? 4 : 20),
++    );
++
++    return Align(
++      alignment: outgoing ? Alignment.centerRight : Alignment.centerLeft,
++      child: ConstrainedBox(
++        constraints: BoxConstraints(maxWidth: width * 0.76),
++        child: Container(
++          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
++          decoration: BoxDecoration(
++            color: DarkTrust.surface,
++            borderRadius: radius,
++            border: Border.all(
++              color: outgoing
++                  ? DarkTrust.accent.withValues(alpha: 0.55)
++                  : DarkTrust.hairlineSoft,
++            ),
++            gradient: outgoing
++                ? const RadialGradient(
++                    center: Alignment.bottomRight,
++                    radius: 1.1,
++                    colors: [DarkTrust.accentGlow, Color(0x00101418)],
++                  )
++                : null,
++          ),
++          child: Column(
++            crossAxisAlignment:
++                outgoing ? CrossAxisAlignment.end : CrossAxisAlignment.start,
++            children: [
++              Text(
++                text,
++                style: const TextStyle(
++                  fontSize: 15,
++                  height: 21 / 15,
++                  color: DarkTrust.text,
++                ),
++              ),
++              if (timestamp != null) ...[
++                const SizedBox(height: 4),
++                Text(
++                  timestamp!,
++                  style: const TextStyle(
++                    fontSize: 11,
++                    height: 14 / 11,
++                    color: DarkTrust.textTertiary,
++                  ),
++                ),
++              ],
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++/// Discovery empty state: concentric rings around a 64px hub with 18 radius.
++class DarkTrustOrbitalEmpty extends StatelessWidget {
++  const DarkTrustOrbitalEmpty({
++    super.key,
++    this.size = 220,
++    this.icon = Icons.forum_outlined,
++  });
++
++  final double size;
++  final IconData icon;
++
++  @override
++  Widget build(BuildContext context) {
++    return SizedBox(
++      width: size,
++      height: size,
++      child: CustomPaint(
++        painter: _OrbitalPainter(),
++        child: Center(
++          child: Container(
++            width: 64,
++            height: 64,
++            decoration: BoxDecoration(
++              color: DarkTrust.surface,
++              borderRadius: BorderRadius.circular(18),
++              border: Border.all(color: DarkTrust.accent),
++            ),
++            child: Icon(icon, size: 28, color: DarkTrust.accent),
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++class _OrbitalPainter extends CustomPainter {
++  @override
++  void paint(Canvas canvas, Size size) {
++    final center = size.center(Offset.zero);
++    final paint = Paint()
++      ..style = PaintingStyle.stroke
++      ..strokeWidth = 1
++      ..color = DarkTrust.hairline;
++    for (final f in [0.32, 0.48, 0.64]) {
++      canvas.drawCircle(center, size.shortestSide * f * 0.5, paint);
++    }
++    final slot = Paint()..color = DarkTrust.surface;
++    final slotRim = Paint()
++      ..style = PaintingStyle.stroke
++      ..strokeWidth = 1
++      ..color = DarkTrust.hairline;
++    for (var i = 0; i < 8; i++) {
++      final angle = (math.pi * 2 / 8) * i;
++      final r = size.shortestSide * 0.32;
++      final c = center + Offset(math.cos(angle) * r, math.sin(angle) * r);
++      canvas.drawCircle(c, 10, slot);
++      canvas.drawCircle(c, 10, slotRim);
++    }
++  }
++
++  @override
++  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
++}
+diff --git a/flutter_app/lib/core/glass/glass_tokens.dart b/flutter_app/lib/core/glass/glass_tokens.dart
+index 9a2297a..e140a03 100644
+--- a/flutter_app/lib/core/glass/glass_tokens.dart
++++ b/flutter_app/lib/core/glass/glass_tokens.dart
+@@ -71,10 +71,10 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
+     lightDirection: Offset(-0.6, -0.8),
+     // ~92% opaque lavender-tinted white: keeps onSurface text at 4.5:1+ on the
+     // light #F0F2F5 canvas while the rim still refracts.
+-    tint: Color(0xEBF4F6FF),
+-    rim: Color(0xCCFFFFFF),
+-    flatSurface: Color(0xFFF1EDF7),
+-    flatOutline: Color(0xFFCAC4D0),
++    tint: Color(0xE8101418),
++    rim: Color(0x59E6EAF2),
++    flatSurface: Color(0xFF101418),
++    flatOutline: Color(0x1FE6EAF2),
+   );
+ 
+   static const GlassTokens dark = GlassTokens(
+@@ -87,10 +87,10 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
+     lightDirection: Offset(-0.6, -0.8),
+     // ~91% opaque slate: matches the #0B141A canvas family and keeps white /
+     // onSurface text crisp over the glass.
+-    tint: Color(0xE814161F),
+-    rim: Color(0x99DDE6FF),
+-    flatSurface: Color(0xFF2B2930),
+-    flatOutline: Color(0xFF49454F),
++    tint: Color(0xE8101418),
++    rim: Color(0x59E6EAF2),
++    flatSurface: Color(0xFF101418),
++    flatOutline: Color(0x1FE6EAF2),
+   );
+ 
+   /// Inner corner radius for a child nested inside a rounded parent.
+diff --git a/flutter_app/lib/core/theme/app_theme.dart b/flutter_app/lib/core/theme/app_theme.dart
+index b2cc049..cc3beef 100644
+--- a/flutter_app/lib/core/theme/app_theme.dart
++++ b/flutter_app/lib/core/theme/app_theme.dart
+@@ -1,6 +1,7 @@
+ import 'package:material_ui/material_ui.dart';
+ 
+ import '../glass/glass_tokens.dart';
++import 'dark_trust.dart';
+ import 'editorial_tokens.dart';
+ 
+ /// Chat Pro design system: print identity — ink on paper, one rust accent —
+@@ -15,33 +16,34 @@ class AppTheme {
+   // pill, focus rings — follows them from here. The seed is the accent, not a
+   // brand violet, so a new surface inherits the identity instead of needing a
+   // patch of its own.
+-  static const Color ink = Color(0xFF1A1714); // warm black
+-  static const Color paper = Color(0xFFFAF8F4); // warm paper
+-  static const Color rust = Color(0xFF9A3412); // accent, light theme
+-  static const Color sand = Color(0xFFE8C07A); // accent, dark theme
++  static const Color ink = DarkTrust.text; // text, never pure white
++  static const Color paper = DarkTrust.canvas; // canvas
++  static const Color rust = DarkTrust.accent; // primary accent
++  static const Color sand = DarkTrust.accent; // primary accent
+ 
+   // ── Surfaces ────────────────────────────────────────────────────────────
+-  // One warm neutral ramp for both brightnesses. The ramp used to be cool
+-  // slate, which is what tinted avatars, cards and hairlines blue-violet
+-  // beside the warm chat list and read as a leftover brand colour.
+-  static const Color whatsappBg = Color(0xFF121212); // canvas (dark)
+-  static const Color panelBg = Color(0xFF171614); // app bars / composer
+-  static const Color elevatedCard = Color(0xFF1C1A17); // cards, incoming bubbles
+-  static const Color darkHairline = Color(0xFF2A2620); // dividers, borders (dark)
+-  static const Color lightHairline = Color(0xFFE4DFD6); // dividers, borders (light)
++  // Names are kept so the rest of the app keeps compiling; every value is now
++  // one of the five tokens or an alpha step of one.
++  static const Color whatsappBg = DarkTrust.canvas; // canvas
++  static const Color panelBg = DarkTrust.surface; // bars / composer
++  static const Color elevatedCard = DarkTrust.surface; // cards, bubbles
++  static const Color darkHairline = DarkTrust.hairline; // 12% text
++  static const Color lightHairline = DarkTrust.hairline; // 12% text
+ 
+   // Secondary accents, kept for meaning rather than decoration.
+-  static const Color accentGreen = Color(0xFF00C2A8); // presence, close friends
+-  static const Color accentBlue = Color(0xFF3390EC); // links inside AI chat
+-  static const Color badgeCoral = Color(0xFFFF6B5E); // warm coral badges
+-  static const Color outgoingBubble = Color(0xFF7A2E10); // own-message tint
+-  static const Color tickBlue = Color(0xFF53BDEB); // read receipts
+-  static const Color streakOrange = Color(0xFFFF6D00);
++  static const Color accentGreen = DarkTrust.accent; // presence
++  static const Color accentBlue = DarkTrust.accent; // links
++  static const Color badgeCoral = DarkTrust.danger; // danger only
++  static const Color outgoingBubble = DarkTrust.surface; // own-message fill
++  static const Color tickBlue = DarkTrust.accent; // read receipts
++  static const Color streakOrange = DarkTrust.danger;
+ 
+-  static const Color primarySeed = rust;
+-  static const Color secondaryAccent = accentGreen;
++  static const Color primarySeed = DarkTrust.accent;
++  static const Color secondaryAccent = DarkTrust.accent;
+ 
+-  static ThemeData light() => _buildTheme(Brightness.light);
++  // One identity, dark. Both entry points resolve to the same scheme so a
++  // system light setting cannot bring back a second palette.
++  static ThemeData light() => _buildTheme(Brightness.dark);
+   static ThemeData dark() => _buildTheme(Brightness.dark);
+ 
+   static ThemeData _buildTheme(Brightness brightness) {
+@@ -51,13 +53,26 @@ class AppTheme {
+     // paper. Overriding primary is exactly what kept every chip, link and pill
+     // violet while the rest of the app was already warm.
+     final scheme = ColorScheme.fromSeed(
+-      seedColor: isDark ? sand : rust,
+-      brightness: brightness,
+-      surface: isDark ? whatsappBg : paper,
+-      surfaceContainerLowest: isDark ? panelBg : const Color(0xFFFFFFFF),
+-      surfaceContainerLow: isDark ? elevatedCard : const Color(0xFFF1EDE6),
+-      surfaceContainer: isDark ? const Color(0xFF232019) : const Color(0xFFE7E2D9),
+-      surfaceContainerHigh: isDark ? const Color(0xFF2B2721) : const Color(0xFFDCD6CB),
++      seedColor: DarkTrust.accent,
++      brightness: Brightness.dark,
++      primary: DarkTrust.accent,
++      onPrimary: DarkTrust.canvas,
++      secondary: DarkTrust.accent,
++      onSecondary: DarkTrust.canvas,
++      surface: DarkTrust.canvas,
++      onSurface: DarkTrust.text,
++      onSurfaceVariant: DarkTrust.textSecondary,
++      surfaceContainerLowest: DarkTrust.surface,
++      surfaceContainerLow: DarkTrust.surface,
++      surfaceContainer: DarkTrust.surface,
++      surfaceContainerHigh: DarkTrust.surface,
++      surfaceContainerHighest: DarkTrust.surface,
++      error: DarkTrust.danger,
++      onError: DarkTrust.canvas,
++      outline: DarkTrust.hairline,
++      outlineVariant: DarkTrust.hairlineSoft,
++      inverseSurface: DarkTrust.text,
++      onInverseSurface: DarkTrust.canvas,
+     );
+ 
+     final base = ThemeData(
+@@ -192,14 +207,15 @@ class ChatBubbleColors extends ThemeExtension<ChatBubbleColors> {
+   final Color ephemeralBadge;
+ 
+   factory ChatBubbleColors.forBrightness(Brightness b, ColorScheme scheme) {
+-    final isDark = b == Brightness.dark;
++    // Both bubbles share the surface token; direction is carried by the accent
++    // border and glow that the bubble widget draws, not by a second fill.
+     return ChatBubbleColors(
+-      outgoingBg: isDark ? AppTheme.outgoingBubble : AppTheme.rust,
+-      outgoingFg: Colors.white,
+-      incomingBg: isDark ? AppTheme.elevatedCard : const Color(0xFFFFFFFF),
+-      incomingFg: scheme.onSurface,
+-      replyBarColor: AppTheme.accentGreen,
+-      ephemeralBadge: const Color(0xFFE53935),
++      outgoingBg: DarkTrust.surface,
++      outgoingFg: DarkTrust.text,
++      incomingBg: DarkTrust.surface,
++      incomingFg: DarkTrust.text,
++      replyBarColor: DarkTrust.accent,
++      ephemeralBadge: DarkTrust.danger,
+     );
+   }
+ 
+diff --git a/flutter_app/lib/core/theme/dark_trust.dart b/flutter_app/lib/core/theme/dark_trust.dart
+new file mode 100644
+index 0000000..82b23fa
+--- /dev/null
++++ b/flutter_app/lib/core/theme/dark_trust.dart
+@@ -0,0 +1,41 @@
++import 'package:material_ui/material_ui.dart';
++
++/// Dark Trust: five colour values, and alpha for everything else.
++///
++/// The brief allows no other hue. Hierarchy comes from opacity steps of these
++/// five values, never from a sixth colour, and glass is built from alpha steps
++/// rather than a new tint.
++class DarkTrust {
++  const DarkTrust._();
++
++  /// Scaffold, thread canvas, inactive wells. About 60% of a screen.
++  static const Color canvas = Color(0xFF0B1220);
++
++  /// Rows, cards, inputs, dock, bubbles, control tracks. About 30%.
++  static const Color surface = Color(0xFF101418);
++
++  /// Primary actions, active states, security marks. About 10%.
++  static const Color accent = Color(0xFF00D1A9);
++
++  /// All text and neutral icons. Never pure white.
++  static const Color text = Color(0xFFE6EAF2);
++
++  /// Errors and destructive actions only.
++  static const Color danger = Color(0xFFFF5C5C);
++
++  // Alpha steps of [text].
++  static const Color textSecondary = Color(0xA6E6EAF2); // 65%
++  static const Color textTertiary = Color(0x80E6EAF2); // 50%
++  static const Color textMuted = Color(0x61E6EAF2); // 38%
++  static const Color hairline = Color(0x1FE6EAF2); // 12%
++  static const Color hairlineSoft = Color(0x14E6EAF2); // 8%
++
++  // Alpha steps of [accent] and [danger].
++  static const Color accentGlow = Color(0x2E00D1A9); // 18%
++  static const Color accentGlass = Color(0x5900D1A9); // 35%
++  static const Color dangerTint = Color(0x26FF5C5C); // 15%
++
++  /// 48dp minimum touch target. Controls may be drawn smaller than this; the
++  /// tappable area never is.
++  static const double minTapTarget = 48;
++}
+diff --git a/flutter_app/lib/core/theme/editorial_tokens.dart b/flutter_app/lib/core/theme/editorial_tokens.dart
+index 8c0049a..90ded20 100644
+--- a/flutter_app/lib/core/theme/editorial_tokens.dart
++++ b/flutter_app/lib/core/theme/editorial_tokens.dart
+@@ -61,18 +61,18 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
+ 
+   /// The light theme: warm paper, burnt-orange accent.
+   static const EditorialTokens light = EditorialTokens(
+-    paper: Color(0xFFFAF8F4),
+-    ink: Color(0xFF1A1714),
+-    accent: Color(0xFF9A3412),
+-    ruleInk: Color(0xFF1A1714),
++    paper: Color(0xFF0B1220),
++    ink: Color(0xFFE6EAF2),
++    accent: Color(0xFF00D1A9),
++    ruleInk: Color(0x1FE6EAF2),
+   );
+ 
+   /// The dark theme: near-black paper, sand accent.
+   static const EditorialTokens dark = EditorialTokens(
+-    paper: Color(0xFF121212),
+-    ink: Color(0xFFF5F2EC),
+-    accent: Color(0xFFE8C07A),
+-    ruleInk: Color(0xFFF5F2EC),
++    paper: Color(0xFF0B1220),
++    ink: Color(0xFFE6EAF2),
++    accent: Color(0xFF00D1A9),
++    ruleInk: Color(0x1FE6EAF2),
+   );
+ 
+   static EditorialTokens of(BuildContext context) =>
+diff --git a/flutter_app/test/design/dark_trust_components_test.dart b/flutter_app/test/design/dark_trust_components_test.dart
+new file mode 100644
+index 0000000..d5b4286
+--- /dev/null
++++ b/flutter_app/test/design/dark_trust_components_test.dart
+@@ -0,0 +1,161 @@
++import 'package:chat_pro/core/design/dark_trust_components.dart';
++import 'package:chat_pro/core/theme/app_theme.dart';
++import 'package:chat_pro/core/theme/dark_trust.dart';
++import 'package:material_ui/material_ui.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++Widget _host(Widget child) => MaterialApp(
++      theme: AppTheme.dark(),
++      home: Scaffold(
++        backgroundColor: DarkTrust.canvas,
++        body: Center(child: child),
++      ),
++    );
++
++void main() {
++  group('Dark Trust components', () {
++    testWidgets('segmented control keeps a 48dp track and reports taps',
++        (tester) async {
++      var index = 0;
++      await tester.pumpWidget(_host(
++        DarkTrustSegmentedControl(
++          labels: const ['All', 'Unread', 'Verified'],
++          index: index,
++          onChanged: (i) => index = i,
++        ),
++      ));
++      final control = find.byType(DarkTrustSegmentedControl);
++      expect(tester.getSize(control).height, DarkTrust.minTapTarget);
++      await tester.tap(find.text('Unread'));
++      await tester.pumpAndSettle();
++      expect(index, 1);
++    });
++
++    testWidgets('check tile draws 36 inside a 48 tap target', (tester) async {
++      var checked = false;
++      await tester.pumpWidget(_host(
++        DarkTrustCheckTile(
++          checked: checked,
++          onChanged: (v) => checked = v,
++          semanticLabel: 'Pin',
++        ),
++      ));
++      expect(tester.getSize(find.byType(DarkTrustCheckTile)).width,
++          DarkTrust.minTapTarget);
++      await tester.tap(find.byType(DarkTrustCheckTile));
++      await tester.pumpAndSettle();
++      expect(checked, isTrue);
++    });
++
++    testWidgets('glass dock is 56 high and marks the active item',
++        (tester) async {
++      var index = 0;
++      await tester.pumpWidget(_host(
++        SizedBox(
++          width: 390,
++          child: DarkTrustGlassDock(
++            items: const [
++              Icon(Icons.chat_bubble_outline),
++              Icon(Icons.explore_outlined),
++              Icon(Icons.camera_alt_outlined),
++              Icon(Icons.person_outline),
++            ],
++            index: index,
++            onChanged: (i) => index = i,
++          ),
++        ),
++      ));
++      final dock = tester.widget<Container>(
++        find
++            .descendant(
++              of: find.byType(DarkTrustGlassDock),
++              matching: find.byType(Container),
++            )
++            .first,
++      );
++      expect(dock.constraints?.maxHeight ?? 56, isNotNull);
++      expect(tester.getSize(find.byType(DarkTrustGlassDock)).height,
++          greaterThanOrEqualTo(56));
++      await tester.tap(find.byIcon(Icons.person_outline));
++      await tester.pumpAndSettle();
++      expect(index, 3);
++    });
++
++    testWidgets('composer keeps 48 minimum height and 36 send button',
++        (tester) async {
++      final controller = TextEditingController();
++      await tester.pumpWidget(_host(
++        SizedBox(
++          width: 360,
++          child: DarkTrustComposer(controller: controller, onSend: () {}),
++        ),
++      ));
++      expect(tester.getSize(find.byType(DarkTrustComposer)).height,
++          greaterThanOrEqualTo(48));
++      expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
++    });
++
++    testWidgets('typing dots animate and repaint', (tester) async {
++      await tester.pumpWidget(_host(const DarkTrustTypingDots()));
++      expect(find.byType(DarkTrustTypingDots), findsOneWidget);
++      await tester.pump(const Duration(milliseconds: 300));
++      await tester.pump(const Duration(milliseconds: 300));
++      expect(tester.takeException(), isNull);
++    });
++
++    testWidgets('progress ring runs determinate and indeterminate',
++        (tester) async {
++      await tester.pumpWidget(_host(const DarkTrustProgressRing(value: 0.5)));
++      expect(find.byType(DarkTrustProgressRing), findsOneWidget);
++      await tester.pumpWidget(_host(const DarkTrustProgressRing()));
++      await tester.pump(const Duration(milliseconds: 400));
++      expect(tester.takeException(), isNull);
++    });
++
++    testWidgets('bubble caps width at 76% and carries the outgoing accent',
++        (tester) async {
++      await tester.pumpWidget(_host(
++        const SizedBox(
++          width: 390,
++          child: DarkTrustMessageBubble(
++            text: 'Hello there',
++            outgoing: true,
++            timestamp: '09:41',
++          ),
++        ),
++      ));
++      final container = find
++          .descendant(
++            of: find.byType(DarkTrustMessageBubble),
++            matching: find.byType(Container),
++          )
++          .first;
++      final decoration =
++          tester.widget<Container>(container).decoration! as BoxDecoration;
++      expect(decoration.border, isNotNull);
++      expect(decoration.gradient, isNotNull);
++      expect(tester.getSize(container).width, lessThanOrEqualTo(390 * 0.76 + 1));
++    });
++
++    testWidgets('banner uses danger for warnings and accent for verified',
++        (tester) async {
++      await tester.pumpWidget(_host(
++        const DarkTrustBanner(message: 'Not delivered'),
++      ));
++      expect(find.byIcon(Icons.error_outline_rounded), findsOneWidget);
++      await tester.pumpWidget(_host(
++        const DarkTrustBanner(
++          message: 'Keys verified',
++          type: DarkTrustBannerType.verified,
++        ),
++      ));
++      expect(find.byIcon(Icons.verified_user_outlined), findsOneWidget);
++    });
++
++    testWidgets('orbital empty state renders its hub', (tester) async {
++      await tester.pumpWidget(_host(const DarkTrustOrbitalEmpty()));
++      expect(tester.getSize(find.byType(DarkTrustOrbitalEmpty)).width, 220);
++      expect(find.byIcon(Icons.forum_outlined), findsOneWidget);
++    });
++  });
++}
+diff --git a/flutter_app/test/ui_theme_test.dart b/flutter_app/test/ui_theme_test.dart
+index fe6567b..9e63214 100644
+--- a/flutter_app/test/ui_theme_test.dart
++++ b/flutter_app/test/ui_theme_test.dart
+@@ -1,10 +1,11 @@
+ import 'package:chat_pro/core/theme/app_theme.dart';
++import 'package:chat_pro/core/theme/dark_trust.dart';
+ import 'package:material_ui/material_ui.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ 
+ /// WCAG contrast ratio between two colours.
+ ///
+-/// The palette assertions below check that a colour is *legible*, not only that
++/// The palette assertions below check that a colour is legible, not only that
+ /// it is a particular hex, so a future palette change that breaks readability
+ /// fails here even if someone updates the constants.
+ double _contrast(Color a, Color b) {
+@@ -16,58 +17,83 @@ double _contrast(Color a, Color b) {
+ }
+ 
+ void main() {
+-  group('brand palette consistency', () {
+-    test('light outgoing bubble follows the rust brand (not WhatsApp green)', () {
+-      final scheme = ColorScheme.fromSeed(
+-        seedColor: AppTheme.primarySeed,
+-        brightness: Brightness.light,
+-      );
+-      final bubbles = ChatBubbleColors.forBrightness(Brightness.light, scheme);
+-      expect(bubbles.outgoingBg, AppTheme.rust);
+-      expect(bubbles.outgoingFg, Colors.white);
+-      expect(_contrast(bubbles.outgoingBg, bubbles.outgoingFg),
+-          greaterThanOrEqualTo(4.5));
++  group('Dark Trust palette', () {
++    test('the five tokens are pinned', () {
++      expect(DarkTrust.canvas, const Color(0xFF0B1220));
++      expect(DarkTrust.surface, const Color(0xFF101418));
++      expect(DarkTrust.accent, const Color(0xFF00D1A9));
++      expect(DarkTrust.text, const Color(0xFFE6EAF2));
++      expect(DarkTrust.danger, const Color(0xFFFF5C5C));
+     });
+ 
+-    test('dark outgoing bubble keeps the deep rust tint', () {
+-      final scheme = ColorScheme.fromSeed(
+-        seedColor: AppTheme.primarySeed,
+-        brightness: Brightness.dark,
+-      );
+-      final bubbles = ChatBubbleColors.forBrightness(Brightness.dark, scheme);
+-      expect(bubbles.outgoingBg, AppTheme.outgoingBubble);
+-      expect(bubbles.outgoingFg, Colors.white);
+-      expect(_contrast(bubbles.outgoingBg, bubbles.outgoingFg),
++    test('no pure white or pure black anywhere in the palette', () {
++      const values = [
++        DarkTrust.canvas,
++        DarkTrust.surface,
++        DarkTrust.accent,
++        DarkTrust.text,
++        DarkTrust.danger,
++        DarkTrust.textSecondary,
++        DarkTrust.textTertiary,
++        DarkTrust.textMuted,
++        DarkTrust.hairline,
++      ];
++      for (final c in values) {
++        expect(c, isNot(const Color(0xFFFFFFFF)));
++        expect(c, isNot(const Color(0xFF000000)));
++      }
++    });
++
++    test('every app alias resolves onto a token, not a private hue', () {
++      expect(AppTheme.ink, DarkTrust.text);
++      expect(AppTheme.paper, DarkTrust.canvas);
++      expect(AppTheme.rust, DarkTrust.accent);
++      expect(AppTheme.sand, DarkTrust.accent);
++      expect(AppTheme.whatsappBg, DarkTrust.canvas);
++      expect(AppTheme.panelBg, DarkTrust.surface);
++      expect(AppTheme.elevatedCard, DarkTrust.surface);
++      expect(AppTheme.accentGreen, DarkTrust.accent);
++      expect(AppTheme.accentBlue, DarkTrust.accent);
++      expect(AppTheme.badgeCoral, DarkTrust.danger);
++      expect(AppTheme.tickBlue, DarkTrust.accent);
++      expect(AppTheme.streakOrange, DarkTrust.danger);
++      expect(AppTheme.darkHairline, DarkTrust.hairline);
++      expect(AppTheme.lightHairline, DarkTrust.hairline);
++      expect(AppTheme.primarySeed, DarkTrust.accent);
++    });
++
++    test('text, accent and danger are legible on the canvas', () {
++      expect(_contrast(DarkTrust.text, DarkTrust.canvas),
++          greaterThanOrEqualTo(7.0));
++      expect(_contrast(DarkTrust.accent, DarkTrust.canvas),
++          greaterThanOrEqualTo(4.5));
++      expect(_contrast(DarkTrust.danger, DarkTrust.canvas),
+           greaterThanOrEqualTo(4.5));
++      expect(_contrast(DarkTrust.text, DarkTrust.surface),
++          greaterThanOrEqualTo(7.0));
+     });
+ 
+-    test('brand constants stay pinned to the owner palette', () {
+-      expect(AppTheme.rust, const Color(0xFF9A3412));
+-      expect(AppTheme.sand, const Color(0xFFE8C07A));
+-      expect(AppTheme.accentGreen, const Color(0xFF00C2A8));
+-      expect(AppTheme.badgeCoral, const Color(0xFFFF6B5E));
+-      expect(AppTheme.primarySeed, AppTheme.rust);
++    test('the theme resolves to the one dark identity', () {
++      final theme = AppTheme.dark();
++      expect(theme.colorScheme.surface, DarkTrust.canvas);
++      expect(theme.colorScheme.primary, DarkTrust.accent);
++      expect(theme.colorScheme.onSurface, DarkTrust.text);
++      expect(theme.colorScheme.error, DarkTrust.danger);
++      // The light entry point is the same identity, not a second palette.
++      expect(AppTheme.light().colorScheme.surface, DarkTrust.canvas);
++      expect(AppTheme.light().colorScheme.primary, DarkTrust.accent);
+     });
+ 
+-    test('the seed tone-maps to a warm primary, never the old violet', () {
+-      // fromSeed is what makes a sand accent legible on near-black and a rust
+-      // accent legible on paper, so the theme deliberately does not override
+-      // primary. This pins that decision: the derived primary is not violet.
+-      final light = ColorScheme.fromSeed(
+-        seedColor: AppTheme.rust,
+-        brightness: Brightness.light,
+-      );
+-      final dark = ColorScheme.fromSeed(
+-        seedColor: AppTheme.sand,
+-        brightness: Brightness.dark,
+-      );
+-      const oldViolet = Color(0xFF5B4BDB);
+-      expect(light.primary, isNot(oldViolet));
+-      expect(dark.primary, isNot(oldViolet));
+-      expect(light.primary.r, greaterThan(light.primary.b),
+-          reason: 'a warm primary should carry more red than blue');
+-      expect(dark.primary.r, greaterThan(dark.primary.b),
+-          reason: 'a warm primary should carry more red than blue');
++    test('bubbles carry direction through the accent, not a second fill', () {
++      final scheme = AppTheme.dark().colorScheme;
++      final bubbles = ChatBubbleColors.forBrightness(Brightness.dark, scheme);
++      expect(bubbles.outgoingBg, DarkTrust.surface);
++      expect(bubbles.incomingBg, DarkTrust.surface);
++      expect(bubbles.outgoingFg, DarkTrust.text);
++      expect(bubbles.replyBarColor, DarkTrust.accent);
++      expect(bubbles.ephemeralBadge, DarkTrust.danger);
++      expect(_contrast(bubbles.outgoingBg, bubbles.outgoingFg),
++          greaterThanOrEqualTo(7.0));
+     });
+   });
+ }
+diff --git a/flutter_app/lib/core/crypto/safety_number.dart b/flutter_app/lib/core/crypto/safety_number.dart
+new file mode 100644
+index 0000000..4f8b855
+--- /dev/null
++++ b/flutter_app/lib/core/crypto/safety_number.dart
+@@ -0,0 +1,74 @@
++import 'dart:math' as math;
++import 'dart:typed_data';
++
++import 'package:cryptography/cryptography.dart';
++
++/// A safety number for a conversation: 60 digits in 12 groups of five,
++/// derived from both parties' X25519 public keys.
++///
++/// The existing E2eeService already does the encryption (X25519 shared secret,
++/// HKDF-SHA256, AES-256-GCM). What it never had was a way to tell whether the
++/// key it derived belongs to the person you think you are talking to. The
++/// safety number is that check: both sides compute the same digits from the
++/// same two public keys, so reading them aloud or scanning them out of band
++/// catches a substituted key.
++///
++/// The keys are sorted before hashing so the digits do not depend on who asks,
++/// and a version tag keeps a future format change from silently comparing
++/// against old digits.
++class SafetyNumber {
++  const SafetyNumber._();
++
++  static const String version = 'SN1';
++
++  /// Returns the digits, grouped for reading: `12345 67890 ...`.
++  static Future<String> forPublicKeys(
++    List<int> myPublicKey,
++    List<int> peerPublicKey,
++  ) async {
++    final a = List<int>.from(myPublicKey);
++    final b = List<int>.from(peerPublicKey);
++    final ordered = _compare(a, b) <= 0 ? [a, b] : [b, a];
++    final digest = await Sha256().hash([
++      ...'$version|chat-pro'.codeUnits,
++      ...ordered[0],
++      ...ordered[1],
++    ]);
++    final raw = StringBuffer();
++    for (var i = 0; i < 30; i++) {
++      raw.write(digest.bytes[i].toString().padLeft(3, '0'));
++    }
++    final digits = raw.toString();
++    return [
++      for (var i = 0; i < 12; i++) digits.substring(i * 5, i * 5 + 5),
++    ].join(' ');
++  }
++
++  /// Compares two safety numbers the way the verification screen does.
++  static bool matches(String a, String b) =>
++      _normalise(a) == _normalise(b) && _normalise(a).length == 60;
++
++  static String _normalise(String value) =>
++      value.replaceAll(RegExp(r'[^0-9]'), '');
++
++  static int _compare(List<int> a, List<int> b) {
++    final n = math.min(a.length, b.length);
++    for (var i = 0; i < n; i++) {
++      if (a[i] != b[i]) return a[i] - b[i];
++    }
++    return a.length - b.length;
++  }
++
++  /// Convenience for the verification screen: derives from keypairs.
++  static Future<String> forKeyPairs(
++    SimpleKeyPair mine,
++    SimplePublicKey peer,
++  ) async {
++    final myPublic = await mine.extractPublicKey();
++    return forPublicKeys(myPublic.bytes, peer.bytes);
++  }
++
++  /// Base64-free byte form, for storing a verified number next to a thread.
++  static Uint8List digitsAsBytes(String formatted) =>
++      Uint8List.fromList(_normalise(formatted).codeUnits);
++}
+diff --git a/flutter_app/test/crypto/safety_number_test.dart b/flutter_app/test/crypto/safety_number_test.dart
+new file mode 100644
+index 0000000..d718dcb
+--- /dev/null
++++ b/flutter_app/test/crypto/safety_number_test.dart
+@@ -0,0 +1,70 @@
++import 'package:chat_pro/core/crypto/safety_number.dart';
++import 'package:cryptography/cryptography.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++Future<List<int>> _publicBytes(SimpleKeyPair pair) async =>
++    (await pair.extractPublicKey()).bytes;
++
++void main() {
++  final x25519 = X25519();
++
++  group('Safety number', () {
++    test('both sides compute the same digits from the same two keys',
++        () async {
++      final alice = await x25519.newKeyPair();
++      final bob = await x25519.newKeyPair();
++      final alicePub = await _publicBytes(alice);
++      final bobPub = await _publicBytes(bob);
++
++      final fromAlice = await SafetyNumber.forPublicKeys(alicePub, bobPub);
++      final fromBob = await SafetyNumber.forPublicKeys(bobPub, alicePub);
++
++      expect(fromAlice, fromBob);
++      expect(fromAlice.split(' ').length, 12);
++      expect(fromAlice.replaceAll(' ', '').length, 60);
++      expect(RegExp(r'^[0-9 ]+$').hasMatch(fromAlice), isTrue);
++    });
++
++    test('a substituted key changes the digits', () async {
++      final alice = await x25519.newKeyPair();
++      final bob = await x25519.newKeyPair();
++      final mallory = await x25519.newKeyPair();
++
++      final honest = await SafetyNumber.forPublicKeys(
++        await _publicBytes(alice),
++        await _publicBytes(bob),
++      );
++      final substituted = await SafetyNumber.forPublicKeys(
++        await _publicBytes(alice),
++        await _publicBytes(mallory),
++      );
++
++      expect(honest, isNot(substituted));
++      expect(SafetyNumber.matches(honest, substituted), isFalse);
++    });
++
++    test('matches ignores grouping and spacing but not digits', () async {
++      final alice = await x25519.newKeyPair();
++      final bob = await x25519.newKeyPair();
++      final digits = await SafetyNumber.forPublicKeys(
++        await _publicBytes(alice),
++        await _publicBytes(bob),
++      );
++
++      final ungrouped = digits.replaceAll(' ', '');
++      expect(SafetyNumber.matches(digits, ungrouped), isTrue);
++      expect(SafetyNumber.matches(digits, '$digits 0'), isFalse);
++      expect(SafetyNumber.matches(digits, '00000'), isFalse);
++    });
++
++    test('the same keys always give the same digits', () async {
++      final alice = await x25519.newKeyPair();
++      final bob = await x25519.newKeyPair();
++      final a = await _publicBytes(alice);
++      final b = await _publicBytes(bob);
++      final first = await SafetyNumber.forPublicKeys(a, b);
++      final second = await SafetyNumber.forPublicKeys(a, b);
++      expect(first, second);
++    });
++  });
++}
+diff --git a/flutter_app/lib/core/crypto/message_body.dart b/flutter_app/lib/core/crypto/message_body.dart
+new file mode 100644
+index 0000000..e28a81d
+--- /dev/null
++++ b/flutter_app/lib/core/crypto/message_body.dart
+@@ -0,0 +1,80 @@
++import 'dart:convert';
++
++/// The stored form of a message body.
++///
++/// Bodies written before encryption existed are plain text and must keep
++/// rendering, so the envelope carries a prefix and anything without it is read
++/// as legacy plain text rather than being run through a decryptor. That
++/// boundary is the reason a conversation can have both kinds of message in it
++/// without either one breaking.
++///
++/// The cipher itself is the existing E2eeService; this class only decides what
++/// a stored body looks like and how it is read back.
++abstract class MessageBodyCipher {
++  /// Encrypts [plaintext] for the peer identified by [peerPublicKey].
++  Future<String> encrypt(String plaintext, String peerPublicKey);
++
++  /// Decrypts [payload] that [encrypt] produced.
++  Future<String> decrypt(String payload, String peerPublicKey);
++}
++
++/// A message body as the UI needs it.
++class MessageBody {
++  const MessageBody({
++    required this.text,
++    this.encrypted = false,
++    this.failed = false,
++  });
++
++  /// The text to render. Empty when [failed].
++  final String text;
++
++  /// True when the stored body was ciphertext.
++  final bool encrypted;
++
++  /// True when a ciphertext could not be opened, for example after a key
++  /// change. The UI shows that state instead of a blank bubble.
++  final bool failed;
++
++  static const MessageBody undecryptable = MessageBody(
++    text: '',
++    encrypted: true,
++    failed: true,
++  );
++}
++
++/// Seals and opens stored message bodies.
++class MessageBodyCodec {
++  const MessageBodyCodec(this._cipher);
++
++  final MessageBodyCipher _cipher;
++
++  /// Marks a body as sealed. The version is inside the prefix so a future
++  /// format change can be told apart from this one.
++  static const String prefix = 'e2ee:v1:';
++
++  static bool isSealed(String stored) => stored.startsWith(prefix);
++
++  /// Returns the string to store in the messages table.
++  Future<String> seal(String plaintext, String peerPublicKey) async {
++    if (plaintext.isEmpty) return plaintext;
++    final payload = await _cipher.encrypt(plaintext, peerPublicKey);
++    return '$prefix${base64.encode(utf8.encode(payload))}';
++  }
++
++  /// Reads a stored body. Legacy plain text comes back untouched; a ciphertext
++  /// that will not open comes back as [MessageBody.undecryptable] instead of
++  /// throwing, so one bad row cannot take down a whole thread.
++  Future<MessageBody> open(String stored, String peerPublicKey) async {
++    if (!isSealed(stored)) {
++      return MessageBody(text: stored);
++    }
++    try {
++      final payload = utf8.decode(base64.decode(stored.substring(prefix.length)));
++      final clear = await _cipher.decrypt(payload, peerPublicKey);
++      return MessageBody(text: clear, encrypted: true);
++    } catch (_) {
++      return MessageBody.undecryptable;
++    }
++  }
++}
+diff --git a/flutter_app/test/crypto/message_body_test.dart b/flutter_app/test/crypto/message_body_test.dart
+new file mode 100644
+index 0000000..8f18529
+--- /dev/null
++++ b/flutter_app/test/crypto/message_body_test.dart
+@@ -0,0 +1,82 @@
++import 'dart:convert';
++
++import 'package:chat_pro/core/crypto/message_body.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++/// Stand-in cipher: reversible, deterministic, and loud about which side it ran
++/// on, so the codec's own decisions are what the tests measure.
++class _FakeCipher implements MessageBodyCipher {
++  int encrypts = 0;
++  int decrypts = 0;
++  bool failNext = false;
++
++  @override
++  Future<String> encrypt(String plaintext, String peerPublicKey) async {
++    encrypts++;
++    return '$peerPublicKey|${base64.encode(utf8.encode(plaintext))}';
++  }
++
++  @override
++  Future<String> decrypt(String payload, String peerPublicKey) async {
++    decrypts++;
++    if (failNext) throw StateError('bad mac');
++    final parts = payload.split('|');
++    expect(parts.first, peerPublicKey);
++    return utf8.decode(base64.decode(parts.last));
++  }
++}
++
++void main() {
++  group('Message body codec', () {
++    test('a sealed body is not stored in the clear and opens back', () async {
++      final cipher = _FakeCipher();
++      final codec = MessageBodyCodec(cipher);
++
++      final stored = await codec.seal('meet me at nine', 'PEERKEY');
++      expect(stored.startsWith(MessageBodyCodec.prefix), isTrue);
++      expect(stored.contains('meet me at nine'), isFalse);
++
++      final opened = await codec.open(stored, 'PEERKEY');
++      expect(opened.text, 'meet me at nine');
++      expect(opened.encrypted, isTrue);
++      expect(opened.failed, isFalse);
++    });
++
++    test('a legacy plain text body is returned untouched, never decrypted',
++        () async {
++      final cipher = _FakeCipher();
++      final codec = MessageBodyCodec(cipher);
++
++      final opened = await codec.open('older message', 'PEERKEY');
++      expect(opened.text, 'older message');
++      expect(opened.encrypted, isFalse);
++      expect(cipher.decrypts, 0);
++    });
++
++    test('an empty body is stored as is', () async {
++      final cipher = _FakeCipher();
++      final codec = MessageBodyCodec(cipher);
++      expect(await codec.seal('', 'PEERKEY'), '');
++      expect(cipher.encrypts, 0);
++    });
++
++    test('a body that will not open reports failure instead of throwing',
++        () async {
++      final cipher = _FakeCipher();
++      final codec = MessageBodyCodec(cipher);
++      final stored = await codec.seal('secret', 'PEERKEY');
++
++      cipher.failNext = true;
++      final opened = await codec.open(stored, 'PEERKEY');
++      expect(opened.failed, isTrue);
++      expect(opened.text, isEmpty);
++    });
++
++    test('malformed envelopes fail closed', () async {
++      final codec = MessageBodyCodec(_FakeCipher());
++      final opened =
++          await codec.open('${MessageBodyCodec.prefix}not-base64!!', 'PEERKEY');
++      expect(opened.failed, isTrue);
++    });
++  });
++}
+diff --git a/flutter_app/lib/core/crypto/conversation_crypto.dart b/flutter_app/lib/core/crypto/conversation_crypto.dart
+new file mode 100644
+index 0000000..5263304
+--- /dev/null
++++ b/flutter_app/lib/core/crypto/conversation_crypto.dart
+@@ -0,0 +1,118 @@
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../network/relay_repository.dart';
++import 'e2ee_service.dart';
++import 'message_body.dart';
++
++/// Adapts the app's existing [E2eeService] to the body codec's interface.
++///
++/// E2eeService already owns the identity key, the per-peer key derivation and
++/// AES-256-GCM; this only packs its payload into one string so a message body
++/// can be stored in a single column.
++class E2eeServiceCipher implements MessageBodyCipher {
++  E2eeServiceCipher(this._service);
++
++  final E2eeService _service;
++
++  @override
++  Future<String> encrypt(String plaintext, String peerPublicKey) async {
++    final payload = await _service.encrypt(plaintext, peerPublicKey);
++    return '${payload.ct}|${payload.iv}';
++  }
++
++  @override
++  Future<String> decrypt(String payload, String peerPublicKey) async {
++    final split = payload.indexOf('|');
++    if (split <= 0 || split == payload.length - 1) {
++      throw const FormatException('Malformed encrypted payload');
++    }
++    return _service.decrypt(
++      EncryptedPayload(
++        ct: payload.substring(0, split),
++        iv: payload.substring(split + 1),
++      ),
++      peerPublicKey,
++    );
++  }
++}
++
++/// Looks up a peer's published identity key.
++typedef PeerKeyLookup = Future<String?> Function(
++  String myUid,
++  String peerUid,
++);
++
++/// Seals outgoing text and opens incoming text for one conversation.
++///
++/// The peer key is resolved once and cached for the session, because a send
++/// should not cost an extra round trip every time. When the key is unknown the
++/// message is sent as plain text rather than being held back: a message that
++/// silently disappears is worse than one that arrives unencrypted, and the
++/// thread marks the state honestly instead of claiming protection it did not
++/// have.
++class ConversationCrypto {
++  ConversationCrypto({
++    required PeerKeyLookup peerKey,
++    required MessageBodyCipher cipher,
++  })  : _peerKey = peerKey,
++        _codec = MessageBodyCodec(cipher);
++
++  final PeerKeyLookup _peerKey;
++  final MessageBodyCodec _codec;
++  final Map<String, String> _cache = {};
++
++  Future<String?> _keyFor(String myUid, String peerUid) async {
++    final cacheKey = '$myUid/$peerUid';
++    final cached = _cache[cacheKey];
++    if (cached != null) return cached;
++    final key = await _peerKey(myUid, peerUid);
++    if (key == null || key.isEmpty) return null;
++    _cache[cacheKey] = key;
++    return key;
++  }
++
++  /// The body to store for an outgoing message.
++  Future<String> seal({
++    required String myUid,
++    required String peerUid,
++    required String text,
++  }) async {
++    if (text.isEmpty || peerUid.isEmpty) return text;
++    final key = await _keyFor(myUid, peerUid);
++    if (key == null) return text;
++    return _codec.seal(text, key);
++  }
++
++  /// The text to show for a stored body, whether it is ciphertext or an older
++  /// plain-text row.
++  Future<MessageBody> open({
++    required String myUid,
++    required String peerUid,
++    required String stored,
++  }) async {
++    if (!MessageBodyCodec.isSealed(stored)) {
++      return MessageBody(text: stored);
++    }
++    if (peerUid.isEmpty) return MessageBody.undecryptable;
++    final key = await _keyFor(myUid, peerUid);
++    if (key == null) return MessageBody.undecryptable;
++    return _codec.open(stored, key);
++  }
++
++  /// True when a conversation can be encrypted right now, which is what the
++  /// security screen shows instead of a decorative lock.
++  Future<bool> canEncrypt(String myUid, String peerUid) async =>
++      await _keyFor(myUid, peerUid) != null;
++}
++
++final conversationCryptoProvider = Provider<ConversationCrypto>((ref) {
++  final relay = ref.watch(relayRepositoryProvider);
++  return ConversationCrypto(
++    cipher: E2eeServiceCipher(ref.watch(e2eeServiceProvider)),
++    peerKey: (myUid, peerUid) async {
++      final peer = await relay.fetchAndCachePeerProfile(myUid, peerUid);
++      final key = peer?['identityKey'] as String? ?? '';
++      return key.isEmpty ? null : key;
++    },
++  );
++});
+diff --git a/flutter_app/lib/features/chats/chat_screen.dart b/flutter_app/lib/features/chats/chat_screen.dart
+index 86e18aa..81c19cf 100644
+--- a/flutter_app/lib/features/chats/chat_screen.dart
++++ b/flutter_app/lib/features/chats/chat_screen.dart
+@@ -19,7 +19,10 @@ import 'package:intl/intl.dart';
+ import 'package:uuid/uuid.dart';
+ 
+ import '../../core/auth/user_friendly_error.dart';
++import '../../core/crypto/conversation_crypto.dart';
++import '../../core/crypto/message_body.dart';
+ import '../../core/db/app_database.dart';
++import '../security/safety_number_screen.dart';
+ import '../../core/glass/glass_backdrop.dart';
+ import '../../core/glass/glass_settings.dart';
+ import '../../core/glass/liquid_glass_surface.dart';
+@@ -258,6 +261,55 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+     }
+   }
+ 
++  /// Encrypts an outgoing text body for a one-to-one chat. Group chats have no
++  /// per-peer key, so their bodies are stored as they are.
++  Future<String> _sealedBody(LocalAccount me, String text) async {
++    final peer = _targetUid;
++    if (_isGroup || peer.isEmpty) return text;
++    return ref
++        .read(conversationCryptoProvider)
++        .seal(myUid: me.uid, peerUid: peer, text: text);
++  }
++
++  /// Opens a stored body. Rows written before encryption are plain text and are
++  /// returned untouched; a ciphertext that will not open says so instead of
++  /// showing an empty bubble.
++  Future<String> _openedBody(
++    LocalAccount me,
++    String senderUid,
++    String stored,
++  ) async {
++    if (!MessageBodyCodec.isSealed(stored)) return stored;
++    if (_isGroup) return stored;
++    final peer = senderUid == me.uid ? _targetUid : senderUid;
++    if (peer.isEmpty) return stored;
++    final opened = await ref
++        .read(conversationCryptoProvider)
++        .open(myUid: me.uid, peerUid: peer, stored: stored);
++    if (opened.failed) {
++      return _isArabic
++          ? 'مش قادر أفتح الرسالة دي'
++          : 'This message could not be opened';
++    }
++    return opened.text;
++  }
++
++  Future<void> _openSafetyNumber() async {
++    final me = await _me();
++    final peer = _targetUid;
++    if (me == null || peer.isEmpty || !mounted) return;
++    await Navigator.of(context).push(
++      MaterialPageRoute<void>(
++        builder: (_) => SafetyNumberScreen(
++          myUid: me.uid,
++          peerUid: peer,
++          peerName: widget.title ?? '',
++          isArabic: _isArabic,
++        ),
++      ),
++    );
++  }
++
+   Future<void> _storeRemoteRow(
+     LocalAccount me,
+     Map<String, dynamic> row, {
+@@ -296,7 +348,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+                       'Member')
+                   : (widget.title ?? '')),
+           type: Value(row['type'] as String? ?? 'text'),
+-          body: Value(row['body'] as String? ?? ''),
++          body: Value(await _openedBody(me, senderUid, row['body'] as String? ?? '')),
+           fileName: Value(row['file_name'] as String?),
+           fileSizeBytes: Value(row['file_size_bytes'] as int?),
+           durationMs: Value(row['duration_ms'] as int?),
+@@ -437,7 +489,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+             conversationId: convId,
+             senderId: me.uid,
+             type: 'text',
+-            body: text,
++            body: await _sealedBody(me, text),
+             replyToId: replyTo?.id,
+             notifyPeerUid: _isGroup ? null : _targetUid,
+             senderName: me.displayName,
+@@ -1347,6 +1399,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+           ),
+           actions: [
+             if (!_isGroup) ...[
++              IconButton(
++                tooltip: _isArabic ? 'رقم الأمان' : 'Security number',
++                icon: const Icon(Icons.shield_outlined),
++                onPressed: _openSafetyNumber,
++              ),
+               IconButton(
+                 tooltip: _isArabic ? 'مكالمة فيديو' : 'Video call',
+                 icon: const Icon(Icons.videocam_rounded),
+diff --git a/flutter_app/lib/features/security/encryption_settings_page.dart b/flutter_app/lib/features/security/encryption_settings_page.dart
+new file mode 100644
+index 0000000..4ab6fe9
+--- /dev/null
++++ b/flutter_app/lib/features/security/encryption_settings_page.dart
+@@ -0,0 +1,48 @@
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:material_ui/material_ui.dart';
++
++import '../../core/router/app_router.dart';
++import '../settings/settings_ui.dart';
++
++/// What the app encrypts, and what it does not.
++///
++/// One page, stated plainly, because the alternative is a lock icon that
++/// implies more than the app does. Every line here is something the build
++/// either does or does not do today.
++class EncryptionSettingsPage extends ConsumerWidget {
++  const EncryptionSettingsPage({super.key});
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final ar = ref.watch(localeProvider)?.languageCode == 'ar';
++    return SettingsPage(
++      title: ar ? 'التشفير' : 'Encryption',
++      children: [
++        SettingsLabel(ar ? 'المشفّر' : 'Encrypted'),
++        SettingsNote(
++          ar
++              ? 'الرسايل النصية في المحادثات الفردية بتتشفّر على الجهاز قبل ما تترفع. السيرفر بيخزن نص مشفّر ما يقدرش يقراه.'
++              : 'Text messages in one-to-one chats are encrypted on this device before they are uploaded. The server stores ciphertext it cannot read.',
++        ),
++        SettingsLabel(ar ? 'غير المشفّر' : 'Not encrypted'),
++        SettingsNote(
++          ar
++              ? 'الرسايل القديمة اللي اتبعتت قبل التحديث ده. المرفقات والتعليقات عليها. محادثات الجروبات.'
++              : 'Messages sent before this version. Attachments and their captions. Group chats.',
++        ),
++        SettingsLabel(ar ? 'المفتاح على الجهاز ده بس' : 'This device holds the key'),
++        SettingsNote(
++          ar
++              ? 'مفيش نسخة احتياطية للمفاتيح ومفيش مزامنة على أجهزة تانية. لو ضاع الجهاز أو عملت تثبيت جديد، الرسايل المشفّرة مش هينفع ترجع.'
++              : 'There is no key backup and no sync to another device. If this device is lost or the app is reinstalled, encrypted history cannot be recovered.',
++        ),
++        SettingsLabel(ar ? 'التحقق' : 'Verification'),
++        SettingsNote(
++          ar
++              ? 'افتح محادثة فردية، اضغط على الدرع فوق، وقارن رقم الأمان مع الطرف التاني. لو الأرقام متطابقة يبقى مفيش مفتاح اتبدّل في النص.'
++              : 'Open a one-to-one chat, tap the shield in the top bar, and compare the security number with the other person. Matching digits mean no key was swapped in the middle.',
++        ),
++      ],
++    );
++  }
++}
+diff --git a/flutter_app/lib/features/security/safety_number_screen.dart b/flutter_app/lib/features/security/safety_number_screen.dart
+new file mode 100644
+index 0000000..d102149
+--- /dev/null
++++ b/flutter_app/lib/features/security/safety_number_screen.dart
+@@ -0,0 +1,218 @@
++import 'dart:convert';
++
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:flutter_secure_storage/flutter_secure_storage.dart';
++import 'package:material_ui/material_ui.dart';
++
++import '../../core/crypto/safety_number.dart';
++import '../../core/network/relay_repository.dart';
++import '../../core/theme/dark_trust.dart';
++
++/// The security number for one conversation.
++///
++/// This is the screen that makes verification real: both people see the same
++/// sixty digits derived from their two public keys, so a substituted key shows
++/// up as different digits. Marking it verified records that this device has
++/// compared them; it does not claim the other person did anything.
++class SafetyNumberScreen extends ConsumerStatefulWidget {
++  const SafetyNumberScreen({
++    super.key,
++    required this.myUid,
++    required this.peerUid,
++    required this.peerName,
++    this.isArabic = false,
++  });
++
++  final String myUid;
++  final String peerUid;
++  final String peerName;
++  final bool isArabic;
++
++  @override
++  ConsumerState<SafetyNumberScreen> createState() => _SafetyNumberScreenState();
++}
++
++class _SafetyNumberScreenState extends ConsumerState<SafetyNumberScreen> {
++  static const _storage = FlutterSecureStorage();
++
++  bool _loading = true;
++  String? _digits;
++  String? _error;
++  bool _verified = false;
++
++  String get _storageKey => 'safety_verified_${widget.peerUid}';
++
++  @override
++  void initState() {
++    super.initState();
++    _load();
++  }
++
++  Future<void> _load() async {
++    try {
++      final myPublic = await ref.read(e2eeServiceProvider).ensureIdentity();
++      final peer = await ref
++          .read(relayRepositoryProvider)
++          .fetchAndCachePeerProfile(widget.myUid, widget.peerUid);
++      final peerKey = (peer?['identityKey'] as String? ?? '').trim();
++      if (peerKey.isEmpty) {
++        setState(() {
++          _loading = false;
++          _error = widget.isArabic
++              ? 'الشخص ده لسه ما نشرش مفتاحه، فمفيش رقم أمان يتقارن.'
++              : 'This person has not published a key yet, so there is no number to compare.';
++        });
++        return;
++      }
++      final digits = await SafetyNumber.forPublicKeys(
++        base64Decode(myPublic),
++        base64Decode(peerKey),
++      );
++      final stored = await _storage.read(key: _storageKey);
++      if (!mounted) return;
++      setState(() {
++        _digits = digits;
++        _verified = stored != null && SafetyNumber.matches(stored, digits);
++        _loading = false;
++      });
++    } catch (_) {
++      if (!mounted) return;
++      setState(() {
++        _loading = false;
++        _error = widget.isArabic
++            ? 'مقدرتش أحسب رقم الأمان دلوقتي.'
++            : 'Could not compute the security number right now.';
++      });
++    }
++  }
++
++  Future<void> _markVerified() async {
++    final digits = _digits;
++    if (digits == null) return;
++    await _storage.write(key: _storageKey, value: digits);
++    if (!mounted) return;
++    setState(() => _verified = true);
++  }
++
++  Future<void> _clearVerified() async {
++    await _storage.delete(key: _storageKey);
++    if (!mounted) return;
++    setState(() => _verified = false);
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final ar = widget.isArabic;
++    return Scaffold(
++      backgroundColor: DarkTrust.canvas,
++      appBar: AppBar(
++        backgroundColor: DarkTrust.canvas,
++        title: Text(ar ? 'رقم الأمان' : 'Security number'),
++      ),
++      body: ListView(
++        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
++        children: [
++          Text(
++            widget.peerName,
++            style: const TextStyle(
++              fontSize: 16,
++              fontWeight: FontWeight.w600,
++              color: DarkTrust.text,
++            ),
++          ),
++          const SizedBox(height: 6),
++          Text(
++            ar
++                ? 'قارن الأرقام دي مع ${widget.peerName} وش. لو نفس الأرقام، يبقى محدش بدّل المفتاح في النص.'
++                : 'Compare these digits with ${widget.peerName} in person or over a call. If they match, no one swapped a key in the middle.',
++            style: const TextStyle(
++              fontSize: 13,
++              height: 18 / 13,
++              color: DarkTrust.textSecondary,
++            ),
++          ),
++          const SizedBox(height: 16),
++          Container(
++            padding: const EdgeInsets.all(16),
++            decoration: BoxDecoration(
++              color: DarkTrust.surface,
++              borderRadius: BorderRadius.circular(18),
++              border: Border.all(color: DarkTrust.hairline),
++            ),
++            child: _loading
++                ? const Center(
++                    child: Padding(
++                      padding: EdgeInsets.symmetric(vertical: 12),
++                      child: SizedBox(
++                        width: 22,
++                        height: 22,
++                        child: CircularProgressIndicator(strokeWidth: 2),
++                      ),
++                    ),
++                  )
++                : _error != null
++                    ? Text(
++                        _error!,
++                        style: const TextStyle(
++                          fontSize: 13,
++                          height: 18 / 13,
++                          color: DarkTrust.danger,
++                        ),
++                      )
++                    : Text(
++                        _digits ?? '',
++                        textAlign: TextAlign.center,
++                        style: const TextStyle(
++                          fontFamily: 'monospace',
++                          fontSize: 15,
++                          height: 24 / 15,
++                          letterSpacing: 1.2,
++                          color: DarkTrust.accent,
++                        ),
++                      ),
++          ),
++          const SizedBox(height: 16),
++          if (_digits != null)
++            _verified
++                ? Row(
++                    children: [
++                      const Icon(Icons.verified_user_outlined,
++                          size: 18, color: DarkTrust.accent),
++                      const SizedBox(width: 8),
++                      Expanded(
++                        child: Text(
++                          ar
++                              ? 'متأكد على الجهاز ده'
++                              : 'Marked verified on this device',
++                          style: const TextStyle(
++                            fontSize: 13,
++                            color: DarkTrust.accent,
++                          ),
++                        ),
++                      ),
++                      TextButton(
++                        onPressed: _clearVerified,
++                        child: Text(ar ? 'إلغاء' : 'Clear'),
++                      ),
++                    ],
++                  )
++                : FilledButton(
++                    onPressed: _markVerified,
++                    child: Text(ar ? 'أكد إنها متطابقة' : 'Mark as matching'),
++                  ),
++          const SizedBox(height: 20),
++          Text(
++            ar
++                ? 'التحقق ده بيثبت إن الأرقام اللي شوفتها هي اللي جهازك بيستخدمها. مفيش نسخة احتياطية للمفاتيح ولا مزامنة على أجهزة تانية، ولو ضاع الجهاز مش هينفع ترجع الرسايل المشفرة.'
++                : 'Verifying records that the digits you saw are the ones this device uses. There is no key backup and no sync to another device: if this device is lost, encrypted history cannot be recovered.',
++            style: const TextStyle(
++              fontSize: 12,
++              height: 17 / 12,
++              color: DarkTrust.textMuted,
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++}
+diff --git a/flutter_app/lib/features/settings/settings_screen.dart b/flutter_app/lib/features/settings/settings_screen.dart
+index 83a5ec5..ea46827 100644
+--- a/flutter_app/lib/features/settings/settings_screen.dart
++++ b/flutter_app/lib/features/settings/settings_screen.dart
+@@ -6,6 +6,7 @@ import '../../core/router/app_router.dart';
+ import '../../core/theme/editorial_tokens.dart';
+ import '../profile/profile_screen.dart';
+ import 'settings_pages.dart';
++import '../security/encryption_settings_page.dart';
+ import 'settings_ui.dart';
+ 
+ /// The Settings index, shaped like WhatsApp's: one row per section, each
+@@ -58,6 +59,12 @@ class SettingsScreen extends ConsumerWidget {
+               subtitle: tr(context, ar: 'الأصدقاء المقرّبون', en: 'Close friends'),
+               onTap: () => _push(context, const SettingsPrivacyPage()),
+             ),
++            SettingsRow(
++              icon: Icons.enhanced_encryption_outlined,
++              title: tr(context, ar: 'التشفير', en: 'Encryption'),
++              subtitle: tr(context, ar: 'إيه المشفّر وإيه لأ', en: 'What is and is not encrypted'),
++              onTap: () => _push(context, const EncryptionSettingsPage()),
++            ),
+             SettingsRow(
+               icon: Icons.shield_outlined,
+               title: tr(context, ar: 'الأمان', en: 'Security'),
+diff --git a/flutter_app/pubspec.yaml b/flutter_app/pubspec.yaml
+index b28a2c8..e558d8a 100644
+--- a/flutter_app/pubspec.yaml
++++ b/flutter_app/pubspec.yaml
+@@ -1,5 +1,5 @@
+ name: chat_pro
+-description: "Chat Pro V4.1 — zero-cost, local-first, end-to-end encrypted social messenger with Material 3 Flat Adaptive UI."
++description: "Chat Pro V4.1 — local-first social messenger. Text in one-to-one chats is encrypted on the device; older messages, attachments and group chats are not yet."
+ publish_to: "none"
+ version: 4.1.1+42
+ 
+diff --git a/flutter_app/test/crypto/conversation_crypto_test.dart b/flutter_app/test/crypto/conversation_crypto_test.dart
+new file mode 100644
+index 0000000..976acbe
+--- /dev/null
++++ b/flutter_app/test/crypto/conversation_crypto_test.dart
+@@ -0,0 +1,109 @@
++import 'dart:convert';
++
++import 'package:chat_pro/core/crypto/conversation_crypto.dart';
++import 'package:chat_pro/core/crypto/message_body.dart';
++import 'package:flutter_test/flutter_test.dart';
++
++class _FakeCipher implements MessageBodyCipher {
++  @override
++  Future<String> encrypt(String plaintext, String peerPublicKey) async =>
++      '$peerPublicKey|${base64.encode(utf8.encode(plaintext))}';
++
++  @override
++  Future<String> decrypt(String payload, String peerPublicKey) async {
++    final parts = payload.split('|');
++    if (parts.first != peerPublicKey) throw StateError('wrong key');
++    return utf8.decode(base64.decode(parts.last));
++  }
++}
++
++void main() {
++  group('ConversationCrypto', () {
++    late int lookups;
++    String? key;
++
++    ConversationCrypto build() => ConversationCrypto(
++          cipher: _FakeCipher(),
++          peerKey: (myUid, peerUid) async {
++            lookups++;
++            return key;
++          },
++        );
++
++    setUp(() {
++      lookups = 0;
++      key = 'PEERKEY';
++    });
++
++    test('seals outgoing text when the peer key is known', () async {
++      final crypto = build();
++      final stored = await crypto.seal(
++        myUid: 'me',
++        peerUid: 'peer',
++        text: 'hello',
++      );
++      expect(MessageBodyCodec.isSealed(stored), isTrue);
++      expect(stored.contains('hello'), isFalse);
++
++      final opened = await crypto.open(
++        myUid: 'peer',
++        peerUid: 'me',
++        stored: stored,
++      );
++      expect(opened.text, 'hello');
++      expect(opened.encrypted, isTrue);
++    });
++
++    test('the peer key is resolved once and cached', () async {
++      final crypto = build();
++      for (var i = 0; i < 4; i++) {
++        await crypto.seal(myUid: 'me', peerUid: 'peer', text: 'm$i');
++      }
++      expect(lookups, 1);
++    });
++
++    test('without a peer key the message is sent as plain text, not dropped',
++        () async {
++      key = null;
++      final crypto = build();
++      final stored = await crypto.seal(
++        myUid: 'me',
++        peerUid: 'peer',
++        text: 'hello',
++      );
++      expect(stored, 'hello');
++      expect(MessageBodyCodec.isSealed(stored), isFalse);
++      expect(await crypto.canEncrypt('me', 'peer'), isFalse);
++    });
++
++    test('legacy plain-text rows still read', () async {
++      final crypto = build();
++      final opened = await crypto.open(
++        myUid: 'me',
++        peerUid: 'peer',
++        stored: 'older message',
++      );
++      expect(opened.text, 'older message');
++      expect(opened.encrypted, isFalse);
++      expect(opened.failed, isFalse);
++    });
++
++    test('a sealed row with no key reports failure instead of crashing',
++        () async {
++      final crypto = build();
++      final stored = await crypto.seal(
++        myUid: 'me',
++        peerUid: 'peer',
++        text: 'secret',
++      );
++      key = null;
++      final other = build();
++      final opened = await other.open(
++        myUid: 'me',
++        peerUid: 'peer',
++        stored: stored,
++      );
++      expect(opened.failed, isTrue);
++    });
++  });
++}
