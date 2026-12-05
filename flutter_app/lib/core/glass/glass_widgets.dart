@@ -480,7 +480,12 @@ class _GlassNavPillState extends State<GlassNavPill>
                 children: [
                   Positioned(
                     key: const ValueKey('nav-highlight'),
-                    left: left + 6,
+                    // The travel curve overshoots its target, so mid-arc the
+                    // rect can pass the pill's end. Keep it inside too.
+                    left: (left + 6).clamp(
+                        0.0,
+                        math.max(0.0,
+                            constraints.maxWidth - math.max(0.0, itemWidth - 12) - 6)),
                     top: (8 - lift).clamp(0.0, 16.0),
                     width: math.max(0, itemWidth - 12),
                     height: 48,
