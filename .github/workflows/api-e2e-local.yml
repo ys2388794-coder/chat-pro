@@ -68,17 +68,19 @@ jobs:
           fi
           echo "SUPABASE_ANON_KEY=$ANON" >> "$GITHUB_ENV"
           echo "SUPABASE_URL=http://127.0.0.1:54321" >> "$GITHUB_ENV"
+          echo "E2E_RUN=1" >> "$GITHUB_ENV"
 
       - name: Run the host API e2e
         working-directory: ./flutter_app
         run: |
           set -euo pipefail
           flutter pub get
+          # Plain dart test, not flutter test: the flutter_test binding stubs
+          # HttpClient with a 400 stub, so a real-backend suite cannot run
+          # there. Settings arrive as environment variables (see the step
+          # above), which the suite reads alongside --dart-define.
           set +e
-          flutter test test/supabase_e2e_test.dart \
-            --dart-define=E2E_RUN=1 \
-            --dart-define=SUPABASE_URL="${SUPABASE_URL}" \
-            --dart-define=SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}" 2>&1 | tee /tmp/api-e2e.log
+          dart test test/supabase_e2e_test.dart 2>&1 | tee /tmp/api-e2e.log
           code=${PIPESTATUS[0]}
           set -e
           # The log viewer is not readable from every client, so the tail goes
