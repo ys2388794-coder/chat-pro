@@ -58,7 +58,8 @@ void main() {
   testWidgets('outside the hub both screens keep their own title bar', (tester) async {
     await pumpScreen(tester, const CommunitiesScreen());
     expect(find.byType(AppBar), findsOneWidget);
-    expect(find.text('Mega-Communities'), findsOneWidget);
+    expect(find.descendant(of: find.byType(AppBar), matching: find.text('Communities')),
+        findsOneWidget);
 
     await pumpScreen(tester, const StoriesScreen());
     expect(find.byType(AppBar), findsOneWidget);
