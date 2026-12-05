@@ -147,6 +147,15 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    // Archive is stored per device in settings; without this the flag was
+    // written but never read back, so archived chats reappeared after a
+    // restart.
+    _loadArchiveMuteState();
+  }
+
+  @override
   void dispose() {
     _searchCtrl.dispose();
     super.dispose();

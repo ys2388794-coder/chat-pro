@@ -52,6 +52,10 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
   String? _listenersStartedUid;
   Future<void>? _supabaseReady;
   bool _supabaseInitDone = false;
+
+  /// Accounts whose saved session is being restored, so a rebuild does not
+  /// start the restore twice.
+  final Set<String> _restoringUids = {};
   bool _onboardingPending = false;
   StreamSubscription<P2pEvent>? _callEventSub;
   bool _callScreenOpen = false;
@@ -185,13 +189,28 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
         }
         // If initialization failed (offline / misconfigured) the cached
         // account stays usable, as before; the check runs only when ready.
-        if (supabase.isReady &&
-            ref.read(authServiceProvider).currentUser?.id != active.uid) {
-          _listenersStartedUid = null;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            unawaited(ref.read(appDatabaseProvider).accountsDao.removeAccount(active.uid));
-          });
-          return const AuthScreen();
+        //
+        // A different uid is not automatically a dead account: this device
+        // keeps one refresh token per account, so try that account's session
+        // before dropping it.
+        final authService = ref.read(authServiceProvider);
+        if (supabase.isReady && authService.currentUser?.id != active.uid) {
+          if (!_restoringUids.contains(active.uid)) {
+            _restoringUids.add(active.uid);
+            WidgetsBinding.instance.addPostFrameCallback((_) async {
+              final restored = await authService.activateAccount(active.uid);
+              _restoringUids.remove(active.uid);
+              if (!restored) {
+                _listenersStartedUid = null;
+                await ref
+                    .read(appDatabaseProvider)
+                    .accountsDao
+                    .removeAccount(active.uid);
+              }
+              if (mounted) setState(() {});
+            });
+          }
+          return const StartupSplashScreen(message: 'Restoring your session');
         }
 
         if (_listenersStartedUid != active.uid) {

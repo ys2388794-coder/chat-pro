@@ -53,9 +53,13 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
     setState(() => _loading = true);
     try {
       final relay = ref.read(relayRepositoryProvider);
+      // An address is looked up exactly, through the rate-limited function;
+      // names and usernames go through the directory search.
       final users = query.trim().isEmpty
           ? await relay.listDiscoverableUsers(me.uid)
-          : await relay.searchUsersByHandle(query, me.uid);
+          : query.contains('@')
+              ? await relay.findUserByEmail(query, me.uid)
+              : await relay.searchUsersByHandle(query, me.uid);
       final friends = ref.read(friendServiceProvider);
       for (final u in users) {
         try {

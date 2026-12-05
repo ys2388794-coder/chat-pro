@@ -77,6 +77,24 @@ class AccountSwitcherSheet extends ConsumerWidget {
                         subtitle: '@${acc.username} · ${acc.email}',
                         onTap: () async {
                           if (!acc.isActive) {
+                            // The local row is only a cache: make this
+                            // account's Supabase session live before the rest
+                            // of the app starts using its uid.
+                            final restored = await ref
+                                .read(authServiceProvider)
+                                .activateAccount(acc.uid);
+                            if (!restored) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                                  SnackBar(
+                                    content: Text(tr(context,
+                                        ar: 'انتهت جلسة هذا الحساب. سجّل الدخول من جديد.',
+                                        en: 'This account\'s session expired. Sign in again.')),
+                                  ),
+                                );
+                              }
+                              return;
+                            }
                             await db.accountsDao.switchAccount(acc.uid);
                             ref.read(relayRepositoryProvider).startInboxListener(acc.uid);
                             ref.read(webRtcP2pServiceProvider).startSignaling(acc.uid);
@@ -107,7 +125,7 @@ class AccountSwitcherSheet extends ConsumerWidget {
                 }
                 ref.read(relayRepositoryProvider).stopInboxListener();
                 ref.read(webRtcP2pServiceProvider).stopSignaling();
-                await ref.read(authServiceProvider).signOut();
+                await ref.read(authServiceProvider).signOut(uid: active.uid);
                 if (context.mounted) Navigator.of(context).pop();
               },
             ),

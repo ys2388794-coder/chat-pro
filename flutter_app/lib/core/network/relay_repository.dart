@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../auth/user_friendly_error.dart';
 import '../crypto/e2ee_service.dart';
 import '../db/app_database.dart';
 import '../supabase/supabase_service.dart';
@@ -92,10 +93,13 @@ class RelayRepository {
     if (clean.isEmpty) return [];
 
     final escaped = clean.replaceAll('%', '').replaceAll('_', '');
+    // No email column: profiles no longer stores addresses, and the directory
+    // must not be searchable by them. `findUserByEmail` handles an exact
+    // address, rate limited and without returning the address.
     final rows = await _client
         .from('profiles')
-        .select('id, username, display_name, avatar_url, identity_key, bio, email')
-        .or('username.ilike.%$escaped%,display_name.ilike.%$escaped%,email.ilike.%$escaped%')
+        .select('id, username, display_name, avatar_url, identity_key, bio')
+        .or('username.ilike.%$escaped%,display_name.ilike.%$escaped%')
         .limit(15);
     await _recordOp('read', (rows as List).length);
 
@@ -111,6 +115,44 @@ class RelayRepository {
         'avatar': data['avatar_url'] ?? '🦊',
         'identityKey': data['identity_key'] ?? '',
         'bio': data['bio'] ?? '',
+      });
+      unawaited(_cacheProfile(myUid, results.last));
+    }
+    return results;
+  }
+
+  /// Exact email lookup through the `find_user_by_email` database function:
+  /// signed in, exact match only, at most 20 lookups an hour, and the result
+  /// never contains an email address.
+  Future<List<Map<String, dynamic>>> findUserByEmail(String email, String myUid) async {
+    await _supabase.ensureInitialized();
+    final clean = email.trim();
+    if (clean.isEmpty || !clean.contains('@')) return [];
+    List<dynamic> rows;
+    try {
+      final res = await _client.rpc('find_user_by_email', params: {'p_email': clean});
+      rows = res is List ? res : const [];
+    } on PostgrestException catch (e) {
+      if (e.message.contains('rate_limited')) {
+        throw const UserFacingException(
+          english: 'Too many email lookups. Try again in an hour.',
+          arabic: 'محاولات بحث كثيرة بالبريد. حاول بعد ساعة.',
+        );
+      }
+      rethrow;
+    }
+    final results = <Map<String, dynamic>>[];
+    for (final row in rows) {
+      final data = Map<String, dynamic>.from(row as Map);
+      final uid = data['id'] as String?;
+      if (uid == null || uid == myUid) continue;
+      results.add({
+        'uid': uid,
+        'username': data['username'] ?? 'user',
+        'displayName': data['display_name'] ?? 'User',
+        'avatar': data['avatar_url'] ?? '🦊',
+        'identityKey': '',
+        'bio': '',
       });
       unawaited(_cacheProfile(myUid, results.last));
     }

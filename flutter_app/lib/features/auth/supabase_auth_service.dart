@@ -9,6 +9,7 @@ import '../../core/auth/user_friendly_error.dart';
 import '../../core/config/app_config.dart';
 import '../../core/push/one_signal_service.dart';
 import '../../core/supabase/supabase_service.dart';
+import 'session_store.dart';
 
 /// The signed-in user. [id] is `auth.uid()` and equals `profiles.id`.
 class AuthUser {
@@ -43,10 +44,13 @@ class SignUpResult {
 /// Public surface mirrors what the UI called on the old service:
 /// signIn, signUp, startEmailCode, verify, signOut, currentUser.
 class SupabaseAuthService {
-  SupabaseAuthService(this._supabase);
+  SupabaseAuthService(this._supabase, {AccountSessionStore? sessions})
+      : _store = sessions ?? AccountSessionStore();
 
   final SupabaseService _supabase;
+  final AccountSessionStore _store;
   GoogleSignIn? _google;
+  bool _watchingSessions = false;
 
   sb.GoTrueClient get _auth => _supabase.client.auth;
 
@@ -68,33 +72,113 @@ class SupabaseAuthService {
   Future<AuthUser?> restoreSession() async {
     try {
       await _supabase.ensureInitialized();
-      return currentUser;
+      _watchSessions();
+      final user = currentUser;
+      if (user != null) await _rememberSession();
+      return user;
     } catch (_) {
       return null;
     }
   }
 
+  /// Keeps the per-account refresh token current: Supabase rotates the token
+  /// on every refresh, so a stale copy would fail to restore the account.
+  void _watchSessions() {
+    if (_watchingSessions || !_supabase.isReady) return;
+    _watchingSessions = true;
+    _auth.onAuthStateChange.listen((state) {
+      final session = state.session;
+      if (session != null) {
+        unawaited(_store.save(session.user.id, session.refreshToken));
+      }
+    });
+  }
+
+  Future<void> _rememberSession() async {
+    final session = _auth.currentSession;
+    if (session != null) {
+      await _store.save(session.user.id, session.refreshToken);
+    }
+  }
+
+  /// Makes [uid] the live Supabase session, from the token saved on this
+  /// device. Returns false when there is no saved token or it no longer
+  /// works, which means the user has to sign in again.
+  Future<bool> activateAccount(String uid) async {
+    try {
+      await _supabase.ensureInitialized();
+      if (!_supabase.isReady || uid.isEmpty) return false;
+      _watchSessions();
+      if (_auth.currentUser?.id == uid) return true;
+      final refreshToken = await _store.read(uid);
+      if (refreshToken == null) return false;
+      final res = await _auth.setSession(refreshToken);
+      final user = res.user;
+      if (user == null || user.id != uid) return false;
+      await _store.save(uid, res.session?.refreshToken ?? refreshToken);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ── Email + password ─────────────────────────────────────────────────────
 
-  /// [identifier] is an email address or a username. A username is
-  /// resolved to its email by the `email_for_username` database function,
-  /// then signed in with the password. An unknown username and a wrong
-  /// password produce the same error.
+  /// [identifier] is an email address or a username.
+  ///
+  /// A username is signed in by the `username-signin` Edge Function: the
+  /// server resolves it to the account and returns a session, so no client
+  /// can read another user's email. An unknown username and a wrong password
+  /// produce the same error.
   Future<AuthUser> signIn({
     required String identifier,
     required String password,
   }) async {
     await _supabase.ensureInitialized();
-    var email = identifier.trim();
-    if (!email.contains('@')) {
-      email = await _emailForUsername(email) ?? '';
-      if (email.isEmpty) throw const AuthFailure('invalid_credentials');
+    _watchSessions();
+    final ident = identifier.trim();
+    if (!ident.contains('@')) {
+      final session = await _signInWithUsername(ident, password);
+      if (session == null) throw const AuthFailure('invalid_credentials');
+      final user = session.user;
+      if (user == null) throw const AuthFailure('invalid_credentials');
+      return _finish(user);
     }
     try {
-      final res = await _auth.signInWithPassword(email: email, password: password);
+      final res = await _auth.signInWithPassword(email: ident, password: password);
       final user = res.user;
       if (user == null) throw const AuthFailure('invalid_credentials');
       return _finish(user);
+    } on sb.AuthException catch (e) {
+      throw _failure(e);
+    }
+  }
+
+  /// Server-side username sign-in. Returns null for an unknown username or a
+  /// wrong password (the function does not distinguish the two).
+  Future<sb.Session?> _signInWithUsername(String username, String password) async {
+    final handle = username.toLowerCase().replaceAll(RegExp(r'^@'), '');
+    if (!usernameRule.hasMatch(handle)) return null;
+    sb.FunctionResponse res;
+    try {
+      res = await _supabase.client.functions.invoke(
+        'username-signin',
+        body: {'username': handle, 'password': password},
+      );
+    } on sb.FunctionException catch (e) {
+      if (e.status == 429) throw const AuthFailure('rate_limited');
+      if (e.status == 400 || e.status == 401) return null;
+      throw const BackendUnavailableException();
+    } catch (_) {
+      throw const BackendUnavailableException();
+    }
+    final data = res.data;
+    if (data is! Map) return null;
+    final refresh = data['refresh_token'];
+    if (refresh is! String || refresh.isEmpty) return null;
+    try {
+      final auth = await _auth.setSession(refresh);
+      return auth.session;
     } on sb.AuthException catch (e) {
       throw _failure(e);
     }
@@ -156,10 +240,14 @@ class SupabaseAuthService {
       );
     }
     await _supabase.ensureInitialized();
-    var email = identifier.trim();
+    final email = identifier.trim();
     if (!email.contains('@')) {
-      email = await _emailForUsername(email) ?? '';
-      if (email.isEmpty) return; // same outcome as a known user: no signal
+      // A code has to be sent somewhere, and the client can no longer turn a
+      // username into an address.
+      throw const UserFacingException(
+        english: 'Enter your email address to get a sign-in code.',
+        arabic: 'أدخل بريدك الإلكتروني للحصول على رمز الدخول.',
+      );
     }
     try {
       await _auth.signInWithOtp(email: email, shouldCreateUser: false);
@@ -225,12 +313,14 @@ class SupabaseAuthService {
 
   // ── Session ──────────────────────────────────────────────────────────────
 
-  Future<void> signOut() async {
+  Future<void> signOut({String? uid}) async {
+    final id = uid ?? (_supabase.isReady ? _auth.currentUser?.id : null);
     try {
       if (_supabase.isReady) await _auth.signOut();
     } catch (_) {
       // Local sign-out always proceeds.
     }
+    if (id != null) await _store.delete(id);
     try {
       await _google?.signOut();
     } catch (_) {}
@@ -245,14 +335,6 @@ class SupabaseAuthService {
     final res = await _supabase.client
         .rpc('username_available', params: {'p_username': username});
     return res == true;
-  }
-
-  Future<String?> _emailForUsername(String username) async {
-    final handle = username.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
-    if (!usernameRule.hasMatch(handle)) return null;
-    final res = await _supabase.client
-        .rpc('email_for_username', params: {'p_username': handle});
-    return res is String && res.isNotEmpty ? res : null;
   }
 
   // ── internals ────────────────────────────────────────────────────────────
@@ -278,6 +360,7 @@ class SupabaseAuthService {
     );
     await Sentry.configureScope(
         (scope) => scope.setUser(SentryUser(id: result.id)));
+    await _rememberSession();
     return result;
   }
 
@@ -316,5 +399,8 @@ class SupabaseAuthService {
 }
 
 final authServiceProvider = Provider<SupabaseAuthService>((ref) {
-  return SupabaseAuthService(ref.read(supabaseServiceProvider));
+  return SupabaseAuthService(
+    ref.read(supabaseServiceProvider),
+    sessions: ref.read(accountSessionStoreProvider),
+  );
 });

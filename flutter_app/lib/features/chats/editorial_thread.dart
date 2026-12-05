@@ -45,6 +45,9 @@ class EditorialMessage {
     this.state = EditorialDelivery.sent,
     this.createdAt,
     this.senderName,
+    this.type = 'text',
+    this.preview,
+    this.onTap,
   });
 
   final String id;
@@ -54,6 +57,17 @@ class EditorialMessage {
   final DateTime? createdAt;
   final String? senderName;
 
+  /// Message kind (text|image|video|voice|file|location|...). The thread only
+  /// uses it to decide whether the bubble is tappable and how it reads.
+  final String type;
+
+  /// Replaces the text inside the bubble when the message has a richer
+  /// surface (a location map, a photo thumbnail).
+  final Widget? preview;
+
+  /// Tap on the bubble: play a voice note, open media, open a location.
+  final VoidCallback? onTap;
+
   EditorialMessage withState(EditorialDelivery s) => EditorialMessage(
         id: id,
         body: body,
@@ -61,6 +75,9 @@ class EditorialMessage {
         state: s,
         createdAt: createdAt,
         senderName: senderName,
+        type: type,
+        preview: preview,
+        onTap: onTap,
       );
 }
 
@@ -192,6 +209,7 @@ class _MessageRow extends StatelessWidget {
         ),
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
+          onTap: message.onTap,
           onLongPress:
               onLongPress == null ? null : () => onLongPress!(message),
           child: Column(
@@ -211,19 +229,25 @@ class _MessageRow extends StatelessWidget {
                     ),
                   ),
                 ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                decoration: BoxDecoration(
-                  color: fill,
-                  borderRadius: BorderRadius.circular(22),
+              if (message.preview != null)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(18),
+                  child: message.preview,
+                )
+              else
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: fill,
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Text(
+                    message.body,
+                    style:
+                        TextStyle(fontSize: 17, height: 1.3, color: tokens.ink),
+                  ),
                 ),
-                child: Text(
-                  message.body,
-                  style:
-                      TextStyle(fontSize: 17, height: 1.3, color: tokens.ink),
-                ),
-              ),
               if (message.createdAt != null || mine || failed)
                 Padding(
                   padding: const EdgeInsets.only(top: 4, left: 4, right: 4),

@@ -360,6 +360,36 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return newest;
   }
 
+  /// What the editorial bubble says for each message kind. Voice and media
+  /// used to be reduced to their raw body when the thread was rewritten; the
+  /// tap handlers below are the same ones the old bubbles used.
+  String _editorialBody(Message msg, String myUid) {
+    final mine = msg.senderUid == myUid;
+    if (msg.maxViews > 0) return _viewLimitedLabel(msg, mine);
+    final name = msg.fileName;
+    return switch (msg.type) {
+      'image' => '📷 ${name ?? (_isArabic ? 'صورة' : 'Photo')}',
+      'video' => '🎬 ${name ?? (_isArabic ? 'فيديو' : 'Video')}',
+      'file' => '📎 ${name ?? (_isArabic ? 'ملف' : 'File')}',
+      'voice' => _playingMessageId == msg.id
+          ? '⏸ ${_isArabic ? 'رسالة صوتية' : 'Voice message'}'
+          : '▶ ${_isArabic ? 'رسالة صوتية' : 'Voice message'}',
+      'location' => '📍 ${_isArabic ? 'الموقع' : 'Location'}',
+      _ => msg.body,
+    };
+  }
+
+  /// Tap on a bubble. View-limited photos stay on their long-press flow so a
+  /// stray tap cannot burn one of the opens.
+  VoidCallback? _messageTap(Message msg) {
+    if (msg.maxViews > 0) return null;
+    return switch (msg.type) {
+      'voice' => () => _toggleVoicePlayback(msg),
+      'image' || 'video' || 'file' || 'location' => () => _openMessageMedia(msg),
+      _ => null,
+    };
+  }
+
   String _previewFor(Map<String, dynamic> row) {
     final body = row['body'] as String? ?? '';
     return switch (row['type'] as String? ?? 'text') {
@@ -369,15 +399,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       'file' => '📎 File',
       _ => body,
     };
-  }
-
-  Future<String?> _mediaUrlOf(Message msg) async {
-    try {
-      final meta = jsonDecode(msg.metadataJson) as Map<String, dynamic>;
-      final url = meta['mediaUrl'] as String?;
-      if (url != null && url.isNotEmpty) return url;
-    } catch (_) {}
-    return null;
   }
 
   Future<void> _loadPresence() async {
@@ -1439,15 +1460,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               for (final msg in messages)
                                 EditorialMessage(
                                   id: msg.id,
-                                  body: msg.maxViews > 0
-                                      ? _viewLimitedLabel(msg, msg.senderUid == me.uid)
-                                      : msg.type == 'image'
-                                          ? '📷 ${msg.fileName ?? (_isArabic ? 'صورة' : 'Photo')}'
-                                          : msg.body,
+                                  body: _editorialBody(msg, me.uid),
                                   mine: msg.senderUid == me.uid,
                                   state: EditorialDelivery.parse(msg.deliveryStatus),
                                   createdAt: msg.createdAt,
                                   senderName: _isGroup ? msg.senderName : null,
+                                  type: msg.type,
+                                  // A location keeps its map preview; tapping
+                                  // it opens the map app.
+                                  preview: msg.type == 'location' && msg.maxViews == 0
+                                      ? _locationPreview(msg)
+                                      : null,
+                                  onTap: _messageTap(msg),
                                 ),
                             ],
                             onRetry: _retryMessage,
