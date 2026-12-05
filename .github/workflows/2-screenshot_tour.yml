@@ -7,6 +7,11 @@ on:
   push:
     branches: [screenshot-tour]
   workflow_dispatch:
+    inputs:
+      app_ref:
+        description: "App source ref under test (branch or tag)"
+        required: false
+        default: "release/4.1.2"
 
 permissions:
   contents: read
@@ -20,10 +25,10 @@ jobs:
       # frames show the code the user is about to install. Only the tour
       # harness - this workflow, the integration test and the capture script -
       # comes from the screenshot-tour branch.
-      - name: Checkout release/4.1.2 (app source under test)
+      - name: Checkout the app source under test
         uses: actions/checkout@v5
         with:
-          ref: release/4.1.2
+          ref: ${{ inputs.app_ref || 'release/4.1.2' }}
           fetch-depth: 1
 
       - name: Overlay the tour harness from screenshot-tour
