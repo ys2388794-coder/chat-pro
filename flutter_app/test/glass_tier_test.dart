@@ -182,7 +182,7 @@ void main() {
 
     test('light and dark carry their own paper and ink', () {
       expect(EditorialTokens.light.paper, const Color(0xFFFAF8F4));
-      expect(EditorialTokens.dark.paper, const Color(0xFF121212));
+      expect(EditorialTokens.dark.paper, const Color(0xFF0B1220));
       expect(EditorialTokens.light.ink, isNot(EditorialTokens.dark.ink));
     });
   });
