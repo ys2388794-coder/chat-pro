@@ -3,9 +3,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/router/app_router.dart';
+import '../../core/theme/dark_trust_type.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../profile/profile_screen.dart';
 import 'settings_pages.dart';
+import '../security/encryption_settings_page.dart';
 import 'settings_ui.dart';
 
 /// The Settings index, shaped like WhatsApp's: one row per section, each
@@ -49,31 +51,59 @@ class SettingsScreen extends ConsumerWidget {
             SettingsRow(
               icon: Icons.person_outlined,
               title: tr(context, ar: 'الحساب', en: 'Account'),
-              subtitle: tr(context, ar: 'تبديل الحساب، مفاتيح الخدمات', en: 'Switch account, service keys'),
+              subtitle: tr(
+                context,
+                ar: 'تبديل الحساب، مفاتيح الخدمات',
+                en: 'Switch account, service keys',
+              ),
               onTap: () => _push(context, const SettingsAccountPage()),
             ),
             SettingsRow(
               icon: Icons.lock_outlined,
               title: tr(context, ar: 'الخصوصية', en: 'Privacy'),
-              subtitle: tr(context, ar: 'الأصدقاء المقرّبون', en: 'Close friends'),
+              subtitle: tr(
+                context,
+                ar: 'الأصدقاء المقرّبون',
+                en: 'Close friends',
+              ),
               onTap: () => _push(context, const SettingsPrivacyPage()),
+            ),
+            SettingsRow(
+              icon: Icons.enhanced_encryption_outlined,
+              title: tr(context, ar: 'التشفير', en: 'Encryption'),
+              subtitle: tr(
+                context,
+                ar: 'إيه المشفّر وإيه لأ',
+                en: 'What is and is not encrypted',
+              ),
+              onTap: () => _push(context, const EncryptionSettingsPage()),
             ),
             SettingsRow(
               icon: Icons.shield_outlined,
               title: tr(context, ar: 'الأمان', en: 'Security'),
-              subtitle: tr(context, ar: 'رمز القفل، البصمة، التحقق بخطوتين', en: 'Master PIN, biometrics, two-step verification'),
+              subtitle: tr(
+                context,
+                ar: 'رمز القفل، البصمة، التحقق بخطوتين',
+                en: 'Master PIN, biometrics, two-step verification',
+              ),
               onTap: () => _push(context, const SettingsSecurityPage()),
             ),
             SettingsRow(
               icon: Icons.badge_outlined,
               title: tr(context, ar: 'الملف الشخصي', en: 'Profile'),
-              subtitle: me == null ? null : '${me.displayName} · @${me.username}',
+              subtitle: me == null
+                  ? null
+                  : '${me.displayName} · ${bidiIsolate('@${me.username}')}',
               onTap: () => _push(context, const ProfileScreen()),
             ),
             SettingsRow(
               icon: Icons.chat_bubble_outlined,
               title: tr(context, ar: 'المحادثات', en: 'Chats'),
-              subtitle: tr(context, ar: 'المظهر، الزجاج، الودجات', en: 'Appearance, glass, widgets'),
+              subtitle: tr(
+                context,
+                ar: 'المظهر، الزجاج، الودجات',
+                en: 'Appearance, glass, widgets',
+              ),
               onTap: () => _push(context, const SettingsChatsPage()),
             ),
             SettingsRow(
@@ -84,8 +114,16 @@ class SettingsScreen extends ConsumerWidget {
             ),
             SettingsRow(
               icon: Icons.storage_outlined,
-              title: tr(context, ar: 'التخزين والبيانات', en: 'Storage and data'),
-              subtitle: tr(context, ar: 'الذاكرة المؤقتة، النسخ الاحتياطي، النقل، استيراد واتساب', en: 'Cache, backup, migration, WhatsApp import'),
+              title: tr(
+                context,
+                ar: 'التخزين والبيانات',
+                en: 'Storage and data',
+              ),
+              subtitle: tr(
+                context,
+                ar: 'الذاكرة المؤقتة، النسخ الاحتياطي، النقل، استيراد واتساب',
+                en: 'Cache, backup, migration, WhatsApp import',
+              ),
               onTap: () => _push(context, const SettingsStoragePage()),
             ),
             SettingsRow(

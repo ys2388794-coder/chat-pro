@@ -10,6 +10,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'package:path_provider/path_provider.dart';
@@ -19,16 +20,19 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/auth/user_friendly_error.dart';
+import '../../core/crypto/conversation_crypto.dart';
+import '../../core/crypto/message_body.dart';
 import '../../core/db/app_database.dart';
+import '../security/safety_number_screen.dart';
 import '../../core/glass/glass_backdrop.dart';
 import '../../core/glass/glass_settings.dart';
-import '../../core/glass/liquid_glass_surface.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
-import '../../core/glass/glass_widgets.dart';
 import 'editorial_thread.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
+import '../../core/storage/attachment_ref.dart';
+import '../../core/storage/attachment_store.dart';
 import '../../core/storage/supabase_storage_service.dart';
+import '../../core/supabase/delivery_queue.dart';
 import '../../core/supabase/supabase_chat_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/widgets/editorial_states.dart';
@@ -39,6 +43,8 @@ import '../social/contact_actions.dart';
 import '../stickers/sticker_studio_screen.dart';
 import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
+import 'widgets/thread/dark_trust_thread.dart';
+import 'widgets/thread/dark_trust_composer_bar.dart';
 
 /// WhatsApp-style 1-to-1 / group chat screen:
 /// presence header, voice/video calls, doodle wallpaper, asymmetric
@@ -153,6 +159,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   String? _presenceLabel;
   DateTime? _lastTypingSent;
 
+  /// Peer typing presence, driven by the P2P typing control packet.
+  StreamSubscription<P2pEvent>? _typingSub;
+  Timer? _typingClearTimer;
+  bool _peerTyping = false;
+
   String get _targetUid =>
       (widget.peerUid != null && widget.peerUid!.isNotEmpty)
           ? widget.peerUid!
@@ -185,6 +196,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     unawaited(_flushDueScheduled());
     _remoteConvId = _groupRemoteId;
     unawaited(_initRemoteSync());
+    // Typing presence arrives on the encrypted P2P data channel. It is a live
+    // signal, not a guess: the dots show only while a peer event says so, and
+    // drop on their own after four seconds without one.
+    _typingSub = ref.read(webRtcP2pServiceProvider).events.listen(_onP2pEvent);
+  }
+
+  void _onP2pEvent(P2pEvent event) {
+    if (event is! P2pTypingEvent || !mounted) return;
+    if (event.peerUid != _targetUid) return;
+    _typingClearTimer?.cancel();
+    setState(() => _peerTyping = event.isTyping);
+    if (event.isTyping) {
+      _typingClearTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted) setState(() => _peerTyping = false);
+      });
+    }
   }
 
   @override
@@ -196,6 +223,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     unawaited(_recorder.dispose());
     unawaited(_audioPlayer.dispose());
     _noticeTimer?.cancel();
+    _typingClearTimer?.cancel();
+    unawaited(_typingSub?.cancel() ?? Future<void>.value());
     _composerFocus.dispose();
     _textController.dispose();
     _searchController.dispose();
@@ -229,18 +258,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             .setString('remote_conv_$_targetUid', convId);
       }
 
-      final history = await chat.fetchMessages(convId);
-      if (history.isNotEmpty) {
-        // One transaction for the whole history, and one conversation update
-        // at the end: a write per row made the message watch stream re-emit
-        // once per message, so the thread rebuilt N times while opening.
-        final db = ref.read(appDatabaseProvider);
-        await db.transaction(() async {
-          for (final row in history) {
-            await _storeRemoteRow(me, row, countUnread: false, updateConversation: false);
-          }
-        });
-        await _updateConversationFrom(me, _newestRow(history), countUnread: false);
+      // The server is a delivery queue now, not history. The thread renders
+      // from the local store (the messages watch stream above), so there is no
+      // history import here: only undelivered rows are pulled, and only for a
+      // direct chat, because a group insert carries no to_id and the queue has
+      // nothing to hand back for it.
+      if (!_isGroup) {
+        unawaited(_drainDeliveryQueue(me, convId));
       }
       if (mounted) _scrollToBottom(force: true);
 
@@ -256,6 +280,75 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       // direct chats. A group has no fallback; its sends fail visibly.
       if (!_isGroup) _remoteConvId = null;
     }
+  }
+
+  /// Pulls whatever is still undelivered for this conversation into the local
+  /// store.
+  ///
+  /// DeliveryQueue writes each row through [_storeRemoteRow] and only then
+  /// acks the server, so an acked row is always a stored row. Nothing is
+  /// retried here: a transport failure leaves the row in the queue for the
+  /// next drain, and the thread shows what the device already has.
+  Future<void> _drainDeliveryQueue(LocalAccount me, String conversationId) async {
+    try {
+      await ref.read(deliveryQueueProvider).drain(
+            conversationId: conversationId,
+            myUid: me.uid,
+            store: (row) => _storeRemoteRow(me, row, countUnread: true),
+          );
+      if (mounted) _scrollToBottom();
+    } catch (_) {
+      // Offline or the queue is unavailable: the local thread still renders.
+    }
+  }
+
+  /// Encrypts an outgoing text body for a one-to-one chat. Group chats have no
+  /// per-peer key, so their bodies are stored as they are.
+  Future<String> _sealedBody(LocalAccount me, String text) async {
+    final peer = _targetUid;
+    if (_isGroup || peer.isEmpty) return text;
+    return ref
+        .read(conversationCryptoProvider)
+        .seal(myUid: me.uid, peerUid: peer, text: text);
+  }
+
+  /// Opens a stored body. Rows written before encryption are plain text and are
+  /// returned untouched; a ciphertext that will not open says so instead of
+  /// showing an empty bubble.
+  Future<String> _openedBody(
+    LocalAccount me,
+    String senderUid,
+    String stored,
+  ) async {
+    if (!MessageBodyCodec.isSealed(stored)) return stored;
+    if (_isGroup) return stored;
+    final peer = senderUid == me.uid ? _targetUid : senderUid;
+    if (peer.isEmpty) return stored;
+    final opened = await ref
+        .read(conversationCryptoProvider)
+        .open(myUid: me.uid, peerUid: peer, stored: stored);
+    if (opened.failed) {
+      return _isArabic
+          ? 'مش قادر أفتح الرسالة دي'
+          : 'This message could not be opened';
+    }
+    return opened.text;
+  }
+
+  Future<void> _openSafetyNumber() async {
+    final me = await _me();
+    final peer = _targetUid;
+    if (me == null || peer.isEmpty || !mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SafetyNumberScreen(
+          myUid: me.uid,
+          peerUid: peer,
+          peerName: widget.title ?? '',
+          isArabic: _isArabic,
+        ),
+      ),
+    );
   }
 
   Future<void> _storeRemoteRow(
@@ -296,7 +389,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       'Member')
                   : (widget.title ?? '')),
           type: Value(row['type'] as String? ?? 'text'),
-          body: Value(row['body'] as String? ?? ''),
+          body: Value(await _openedBody(me, senderUid, row['body'] as String? ?? '')),
           fileName: Value(row['file_name'] as String?),
           fileSizeBytes: Value(row['file_size_bytes'] as int?),
           durationMs: Value(row['duration_ms'] as int?),
@@ -345,21 +438,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  /// The row with the latest `created_at`, so the conversation preview matches
-  /// the newest message regardless of the order history came back in.
-  static Map<String, dynamic> _newestRow(List<Map<String, dynamic>> rows) {
-    var newest = rows.first;
-    var newestAt = DateTime.tryParse(newest['created_at'] as String? ?? '');
-    for (final row in rows.skip(1)) {
-      final at = DateTime.tryParse(row['created_at'] as String? ?? '');
-      if (at != null && (newestAt == null || at.isAfter(newestAt))) {
-        newest = row;
-        newestAt = at;
-      }
-    }
-    return newest;
-  }
-
   String _previewFor(Map<String, dynamic> row) {
     final body = row['body'] as String? ?? '';
     return switch (row['type'] as String? ?? 'text') {
@@ -371,14 +449,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     };
   }
 
-  Future<String?> _mediaUrlOf(Message msg) async {
+  /// The stored media value for a message: a MediaRef string, a bare object
+  /// path, or a legacy URL. Nothing here is a URL to render.
+  String? _storedMediaValue(Message msg) {
     try {
       final meta = jsonDecode(msg.metadataJson) as Map<String, dynamic>;
-      final url = meta['mediaUrl'] as String?;
-      if (url != null && url.isNotEmpty) return url;
+      final value = meta['mediaUrl'] as String?;
+      if (value != null && value.isNotEmpty) return value;
     } catch (_) {}
     return null;
   }
+
+  /// The local, decrypted file for a message's attachment, or null when it
+  /// cannot be opened yet.
+  ///
+  /// Every display site goes through this. A sealed object rendered from a URL
+  /// is a broken image, so an unresolvable ref returns null and the caller
+  /// shows its placeholder instead of falling back to the network.
+  Future<File?> _mediaFile(Message msg) async {
+    final mediaRef = MediaRef.tryParse(_storedMediaValue(msg));
+    if (mediaRef == null) return null;
+    final me = await _me();
+    if (me == null) return null;
+    try {
+      return await ref
+          .read(attachmentStoreProvider)
+          .open(mediaRef, myUid: me.uid, peerUid: _targetUid);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String?> _mediaUrlOf(Message msg) async =>
+      (await _mediaFile(msg))?.path;
 
   Future<void> _loadPresence() async {
     if (_isGroup || _targetUid.isEmpty) return;
@@ -410,8 +513,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final now = DateTime.now();
     if (_lastTypingSent != null && now.difference(_lastTypingSent!).inSeconds < 4) return;
     _lastTypingSent = now;
-    // Typing presence is exchanged over the encrypted P2P data channel
-    // (WebRtcP2pService.sendControlPacket) — nothing to persist here.
+    // Typing presence goes over the encrypted P2P data channel. Nothing to
+    // persist, and nothing to send when the channel is not open yet.
+    final p2p = ref.read(webRtcP2pServiceProvider);
+    if (!p2p.isPeerConnected(_targetUid)) return;
+    unawaited(_emitTyping(p2p, _hasText));
+  }
+
+  Future<void> _emitTyping(WebRtcP2pService p2p, bool typing) async {
+    try {
+      await p2p.sendControlPacket(_targetUid, {
+        'kind': 'typing',
+        'isTyping': typing,
+      });
+    } catch (_) {
+      // A channel that closed between the check and the send is not an error
+      // the thread should surface: the message itself still goes out.
+    }
   }
 
   Future<void> _flushDueScheduled() async {
@@ -437,8 +555,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             conversationId: convId,
             senderId: me.uid,
             type: 'text',
-            body: text,
+            body: await _sealedBody(me, text),
             replyToId: replyTo?.id,
+            toId: _isGroup ? null : _targetUid,
             notifyPeerUid: _isGroup ? null : _targetUid,
             senderName: me.displayName,
           );
@@ -682,20 +801,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final convId = _remoteConvId;
     if (convId != null) {
       try {
-        final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
+        // The bucket is private and the bytes are sealed, so the row stores a
+        // MediaRef, never a URL.
+        final media = await ref.read(supabaseStorageServiceProvider).putAttachment(
               file: file,
               folder: 'chats/${me.uid}',
+              myUid: me.uid,
+              peerUid: _targetUid,
+              fileName: result.path.split(Platform.pathSeparator).last,
             );
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
+              toId: _isGroup ? null : _targetUid,
               notifyPeerUid: _isGroup ? null : _targetUid,
               senderName: me.displayName,
               type: messageType,
               body: result.caption.isNotEmpty
                   ? result.caption
                   : (result.path.split(Platform.pathSeparator).last),
-              mediaUrl: url,
+              mediaUrl: media.encode(),
               fileName: result.path.split(Platform.pathSeparator).last,
               fileSizeBytes: size,
               metadata: viewLimit > 0 ? {'max_views': viewLimit} : null,
@@ -815,6 +940,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               senderId: me.uid,
               type: 'location',
               body: body,
+              toId: _isGroup ? null : _targetUid,
               notifyPeerUid: _isGroup ? null : _targetUid,
               senderName: me.displayName,
             );
@@ -962,19 +1088,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final convId = _remoteConvId;
     if (convId != null) {
       try {
-        final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
+        final media = await ref.read(supabaseStorageServiceProvider).putAttachment(
               file: File(path),
               folder: 'voice/${me.uid}',
+              myUid: me.uid,
+              peerUid: _targetUid,
               contentType: 'audio/m4a',
+              fileName: 'voice.m4a',
             );
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
+              toId: _isGroup ? null : _targetUid,
               notifyPeerUid: _isGroup ? null : _targetUid,
               senderName: me.displayName,
               type: 'voice',
               body: 'Voice message',
-              mediaUrl: url,
+              mediaUrl: media.encode(),
               fileName: 'voice.m4a',
               durationMs: duration.inMilliseconds,
             );
@@ -1040,14 +1170,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  String? _mediaUrlSync(Message msg) {
-    try {
-      final meta = jsonDecode(msg.metadataJson) as Map<String, dynamic>;
-      final url = meta['mediaUrl'] as String?;
-      if (url != null && url.isNotEmpty) return url;
-    } catch (_) {}
-    return null;
-  }
+
 
   Future<void> _toggleVoicePlayback(Message msg) async {
     try {
@@ -1056,9 +1179,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         setState(() => _playingMessageId = null);
         return;
       }
-      final url = _mediaUrlSync(msg);
-      if (url != null) {
-        await _audioPlayer.play(UrlSource(url));
+      final file = await _mediaFile(msg);
+      if (file != null) {
+        await _audioPlayer.play(DeviceFileSource(file.path));
       } else if (msg.localFilePath != null) {
         await _audioPlayer.play(DeviceFileSource(msg.localFilePath!));
       } else {
@@ -1081,8 +1204,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         uri = Uri.parse('https://www.openstreetmap.org/?mlat=${parts[0]}&mlon=${parts[1]}#map=15/${parts[0]}/${parts[1]}');
       }
     } else {
-      final url = _mediaUrlSync(msg);
-      if (url != null) uri = Uri.parse(url);
+      final file = await _mediaFile(msg);
+      if (file != null) {
+        await SharePlus.instance.share(
+          ShareParams(files: [XFile(file.path)]),
+        );
+        return;
+      }
     }
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -1133,6 +1261,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Thread text for a view-limited photo. The sender sees what they set; the
   /// receiver sees how many opens are left, then OPENED.
+  /// What the thread shows for one message. View-limited photos and images
+  /// keep the labels the thread always used; everything else is the body the
+  /// sealed-store path already opened.
+  String _threadBody(Message msg, bool mine) => msg.maxViews > 0
+      ? _viewLimitedLabel(msg, mine)
+      : msg.type == 'image'
+          ? '📷 ${msg.fileName ?? (_isArabic ? 'صورة' : 'Photo')}'
+          : msg.body;
+
+  /// Reply previews for the bubbles that carry a reply_to_id. Only a parent
+  /// row that is actually in this thread produces a preview; a reply whose
+  /// parent is not in the local store shows no quote rather than a placeholder.
+  Map<String, DarkTrustQuote> _quotesFor(List<Message> messages, LocalAccount me) {
+    final byId = {for (final m in messages) m.id: m};
+    final quotes = <String, DarkTrustQuote>{};
+    for (final m in messages) {
+      final parentId = m.replyToId;
+      if (parentId == null) continue;
+      final parent = byId[parentId];
+      if (parent == null) continue;
+      quotes[m.id] = DarkTrustQuote(
+        sender: parent.senderUid == me.uid
+            ? (_isArabic ? 'أنت' : 'You')
+            : (parent.senderName.isNotEmpty
+                ? parent.senderName
+                : (_isArabic ? 'رسالة' : 'Message')),
+        body: _threadBody(parent, parent.senderUid == me.uid),
+      );
+    }
+    return quotes;
+  }
+
   String _viewLimitedLabel(Message msg, bool mine) {
     final once = msg.maxViews == 1;
     if (!mine && msg.viewCount >= msg.maxViews) {
@@ -1155,8 +1315,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _openViewLimited(Message msg) async {
     final me = await _me();
     if (me == null) return;
-    final url = _mediaUrlSync(msg);
-    if (url == null) {
+    final file = await _mediaFile(msg);
+    if (file == null) {
       _showNotice(_isArabic ? 'لا يمكن عرض الصورة' : 'Photo is not available');
       return;
     }
@@ -1177,8 +1337,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               Expanded(
                 child: InteractiveViewer(
                   child: Center(
-                    child: Image.network(
-                      url,
+                    child: Image.file(
+                      file,
                       fit: BoxFit.contain,
                       errorBuilder: (_, __, ___) => Text(
                         _isArabic ? 'تعذر تحميل الصورة' : 'COULD NOT LOAD',
@@ -1348,6 +1508,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           actions: [
             if (!_isGroup) ...[
               IconButton(
+                tooltip: _isArabic ? 'رقم الأمان' : 'Security number',
+                icon: const Icon(Icons.shield_outlined),
+                onPressed: _openSafetyNumber,
+              ),
+              IconButton(
                 tooltip: _isArabic ? 'مكالمة فيديو' : 'Video call',
                 icon: const Icon(Icons.videocam_rounded),
                 onPressed: () => _startCall('video'),
@@ -1432,18 +1597,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   .toUpperCase(),
                             );
                           }
-                          final thread = EditorialThread(
+                          final thread = DarkTrustThread(
                             controller: _scrollController,
                             isGroup: _isGroup,
+                            isArabic: _isArabic,
+                            peerTyping: _peerTyping,
+                            quotes: _quotesFor(messages, me),
                             messages: [
                               for (final msg in messages)
                                 EditorialMessage(
                                   id: msg.id,
-                                  body: msg.maxViews > 0
-                                      ? _viewLimitedLabel(msg, msg.senderUid == me.uid)
-                                      : msg.type == 'image'
-                                          ? '📷 ${msg.fileName ?? (_isArabic ? 'صورة' : 'Photo')}'
-                                          : msg.body,
+                                  body: _threadBody(msg, msg.senderUid == me.uid),
                                   mine: msg.senderUid == me.uid,
                                   state: EditorialDelivery.parse(msg.deliveryStatus),
                                   createdAt: msg.createdAt,
@@ -1978,179 +2142,93 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Widget _composer(ThemeData theme) {
-    final et = EditorialTokens.of(context);
-    final glassActive = ref.watch(glassSettingsProvider).glassActive;
+    final reply = _replyTo;
     return SafeArea(
       top: false,
-      // No tinted channel behind the bar: the glass samples the wallpaper and
-      // the bubbles that scroll underneath it, which is the whole point.
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-        child: GlassDockLayer(
-          brightness: theme.brightness,
-          child: LiquidGlassBlendGroup(
-            blend: 8,
-            child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_replyTo != null)
-              Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: et.ink.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border(left: BorderSide(color: et.accent, width: 3)),
+        child: DarkTrustComposerBar(
+          controller: _textController,
+          focusNode: _composerFocus,
+          hintText: _isArabic ? 'رسالة…' : 'Message…',
+          hasText: _hasText,
+          sending: _sending,
+          videoNoteMode: _videoNoteMode,
+          onEmoji: _showEmojiPicker,
+          onAttach: _showAttachSheet,
+          onCamera: () => _pickPhoto(ImageSource.camera),
+          onSend: _sendMessage,
+          onModeTap: () => setState(() => _videoNoteMode = !_videoNoteMode),
+          // Long-press Send schedules when there is text; long-press an empty
+          // Send records a voice or video note, as this composer always did.
+          onLongPressSend: _scheduleMessage,
+          onRecordStart: () {
+            if (_videoNoteMode) {
+              _recordVideoNote();
+            } else {
+              _startVoiceRecording();
+            }
+          },
+          onRecordEnd: () {
+            if (!_videoNoteMode && !_recordLocked) {
+              _finishVoiceRecording(send: true);
+            }
+          },
+          replyPreview: reply == null
+              ? null
+              : DarkTrustReplyChip(
+                  label: reply.body,
+                  onClear: () => setState(() => _replyTo = null),
+                  clearLabel: _isArabic ? 'إلغاء الرد' : 'Cancel reply',
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(_replyTo!.body, maxLines: 1, overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded, size: 18),
-                      onPressed: () => setState(() => _replyTo = null),
-                    ),
-                  ],
-                ),
-              ),
-            if (_recording)
-              Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: et.ink.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.fiber_manual_record_rounded, color: et.accent, size: 14),
-                    const SizedBox(width: 8),
-                    _WaveformBars(color: et.accent),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _recordLocked
-                            ? (_isArabic ? 'التسجيل مقفل — اضغط إرسال عند الانتهاء' : 'Recording locked — tap Send when done')
-                            : (_isArabic ? 'جارٍ التسجيل… حرّر للإرسال' : 'Recording… release to send'),
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: _isArabic ? 'حذف' : 'Discard',
-                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                      onPressed: () => _finishVoiceRecording(send: false),
-                    ),
-                    if (!_recordLocked)
-                      IconButton(
-                        tooltip: _isArabic ? 'قفل التسجيل' : 'Lock recording',
-                        icon: const Icon(Icons.lock_open_rounded, size: 20),
-                        onPressed: () => setState(() => _recordLocked = true),
-                      )
-                    else
-                      IconButton.filled(
-                        tooltip: _isArabic ? 'إرسال' : 'Send',
-                        icon: const Icon(Icons.send_rounded, size: 20),
-                        onPressed: () => _finishVoiceRecording(send: true),
-                      ),
-                  ],
-                ),
-              ),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: GlassInputBar(
-                    grouped: glassActive,
-                    textController: _textController,
-                    hint: _isArabic ? 'رسالة…' : 'Message…',
-                    // Enter inserts a newline in the chat composer; sending is
-                    // the dedicated button beside the bar.
-                    focusNode: _composerFocus,
-                    onSend: _hasText
-                        ? _sendMessage
-                        : () => setState(() => _videoNoteMode = !_videoNoteMode),
-                    minLines: 1,
-                    maxLines: 5,
-                    textInputAction: TextInputAction.newline,
-                    leading: IconButton(
-                      icon: const Icon(Icons.emoji_emotions_outlined),
-                      onPressed: _showEmojiPicker,
-                    ),
-                    trailing: [
-                      IconButton(
-                        icon: const Icon(Icons.attach_file_rounded),
-                        onPressed: _showAttachSheet,
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.camera_alt_rounded),
-                        onPressed: () => _pickPhoto(ImageSource.camera),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 6),
-                GestureDetector(
-                  onLongPress: _hasText ? _scheduleMessage : null,
-                  onLongPressStart: _hasText
-                      ? null
-                      : (_) {
-                          if (_videoNoteMode) {
-                            _recordVideoNote();
-                          } else {
-                            _startVoiceRecording();
-                          }
-                        },
-                  onLongPressEnd: _hasText
-                      ? null
-                      : (_) {
-                          if (!_videoNoteMode && !_recordLocked) {
-                            _finishVoiceRecording(send: true);
-                          }
-                        },
-                  child: LiquidGlassSurface(
-                    borderRadius: 24,
-                    grouped: glassActive,
-                    width: 48,
-                    height: 48,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _sending
-                          ? null
-                          : _hasText
-                              ? _sendMessage
-                              : () => setState(() => _videoNoteMode = !_videoNoteMode),
-                      child: Center(
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOutBack,
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: et.accent,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            _hasText
-                                ? Icons.send_rounded
-                                : _videoNoteMode
-                                    ? Icons.videocam_rounded
-                                    : Icons.mic_rounded,
-                            color: et.paper,
-                            size: 20,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
+          recordingBanner: _recording ? _recordingBanner(theme) : null,
+        ),
+      ),
+    );
+  }
+
+  /// The recording row that sits above the bar while a voice or video note is
+  /// being captured. Same controls as before: discard, lock, send.
+  Widget _recordingBanner(ThemeData theme) {
+    final et = EditorialTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: et.ink.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.fiber_manual_record_rounded, color: et.accent, size: 14),
+          const SizedBox(width: 8),
+          _WaveformBars(color: et.accent),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _recordLocked
+                  ? (_isArabic ? 'التسجيل مقفل — اضغط إرسال عند الانتهاء' : 'Recording locked — tap Send when done')
+                  : (_isArabic ? 'جارٍ التسجيل… حرّر للإرسال' : 'Recording… release to send'),
+              style: theme.textTheme.bodySmall,
             ),
           ),
-        ),
+          IconButton(
+            tooltip: _isArabic ? 'حذف' : 'Discard',
+            icon: const Icon(Icons.delete_outline_rounded, size: 20),
+            onPressed: () => _finishVoiceRecording(send: false),
+          ),
+          if (!_recordLocked)
+            IconButton(
+              tooltip: _isArabic ? 'قفل التسجيل' : 'Lock recording',
+              icon: const Icon(Icons.lock_open_rounded, size: 20),
+              onPressed: () => setState(() => _recordLocked = true),
+            )
+          else
+            IconButton.filled(
+              tooltip: _isArabic ? 'إرسال' : 'Send',
+              icon: const Icon(Icons.send_rounded, size: 20),
+              onPressed: () => _finishVoiceRecording(send: true),
+            ),
+        ],
       ),
     );
   }

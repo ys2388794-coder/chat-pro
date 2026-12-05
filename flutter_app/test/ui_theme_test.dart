@@ -1,10 +1,11 @@
 import 'package:chat_pro/core/theme/app_theme.dart';
+import 'package:chat_pro/core/theme/dark_trust.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// WCAG contrast ratio between two colours.
 ///
-/// The palette assertions below check that a colour is *legible*, not only that
+/// The palette assertions below check that a colour is legible, not only that
 /// it is a particular hex, so a future palette change that breaks readability
 /// fails here even if someone updates the constants.
 double _contrast(Color a, Color b) {
@@ -16,58 +17,83 @@ double _contrast(Color a, Color b) {
 }
 
 void main() {
-  group('brand palette consistency', () {
-    test('light outgoing bubble follows the rust brand (not WhatsApp green)', () {
-      final scheme = ColorScheme.fromSeed(
-        seedColor: AppTheme.primarySeed,
-        brightness: Brightness.light,
-      );
-      final bubbles = ChatBubbleColors.forBrightness(Brightness.light, scheme);
-      expect(bubbles.outgoingBg, AppTheme.rust);
-      expect(bubbles.outgoingFg, Colors.white);
-      expect(_contrast(bubbles.outgoingBg, bubbles.outgoingFg),
-          greaterThanOrEqualTo(4.5));
+  group('Dark Trust palette', () {
+    test('the five tokens are pinned', () {
+      expect(DarkTrust.canvas, const Color(0xFF0B1220));
+      expect(DarkTrust.surface, const Color(0xFF101418));
+      expect(DarkTrust.accent, const Color(0xFF00D1A9));
+      expect(DarkTrust.text, const Color(0xFFE6EAF2));
+      expect(DarkTrust.danger, const Color(0xFFFF5C5C));
     });
 
-    test('dark outgoing bubble keeps the deep rust tint', () {
-      final scheme = ColorScheme.fromSeed(
-        seedColor: AppTheme.primarySeed,
-        brightness: Brightness.dark,
-      );
+    test('no pure white or pure black anywhere in the palette', () {
+      const values = [
+        DarkTrust.canvas,
+        DarkTrust.surface,
+        DarkTrust.accent,
+        DarkTrust.text,
+        DarkTrust.danger,
+        DarkTrust.textSecondary,
+        DarkTrust.textTertiary,
+        DarkTrust.textMuted,
+        DarkTrust.hairline,
+      ];
+      for (final c in values) {
+        expect(c, isNot(const Color(0xFFFFFFFF)));
+        expect(c, isNot(const Color(0xFF000000)));
+      }
+    });
+
+    test('every app alias resolves onto a token, not a private hue', () {
+      expect(AppTheme.ink, DarkTrust.text);
+      expect(AppTheme.paper, DarkTrust.canvas);
+      expect(AppTheme.rust, DarkTrust.accent);
+      expect(AppTheme.sand, DarkTrust.accent);
+      expect(AppTheme.whatsappBg, DarkTrust.canvas);
+      expect(AppTheme.panelBg, DarkTrust.surface);
+      expect(AppTheme.elevatedCard, DarkTrust.surface);
+      expect(AppTheme.accentGreen, DarkTrust.accent);
+      expect(AppTheme.accentBlue, DarkTrust.accent);
+      expect(AppTheme.badgeCoral, DarkTrust.danger);
+      expect(AppTheme.tickBlue, DarkTrust.accent);
+      expect(AppTheme.streakOrange, DarkTrust.danger);
+      expect(AppTheme.darkHairline, DarkTrust.hairline);
+      expect(AppTheme.lightHairline, DarkTrust.hairline);
+      expect(AppTheme.primarySeed, DarkTrust.accent);
+    });
+
+    test('text, accent and danger are legible on the canvas', () {
+      expect(_contrast(DarkTrust.text, DarkTrust.canvas),
+          greaterThanOrEqualTo(7.0));
+      expect(_contrast(DarkTrust.accent, DarkTrust.canvas),
+          greaterThanOrEqualTo(4.5));
+      expect(_contrast(DarkTrust.danger, DarkTrust.canvas),
+          greaterThanOrEqualTo(4.5));
+      expect(_contrast(DarkTrust.text, DarkTrust.surface),
+          greaterThanOrEqualTo(7.0));
+    });
+
+    test('the theme resolves to the one dark identity', () {
+      final theme = AppTheme.dark();
+      expect(theme.colorScheme.surface, DarkTrust.canvas);
+      expect(theme.colorScheme.primary, DarkTrust.accent);
+      expect(theme.colorScheme.onSurface, DarkTrust.text);
+      expect(theme.colorScheme.error, DarkTrust.danger);
+      // The light entry point is the same identity, not a second palette.
+      expect(AppTheme.light().colorScheme.surface, DarkTrust.canvas);
+      expect(AppTheme.light().colorScheme.primary, DarkTrust.accent);
+    });
+
+    test('bubbles carry direction through the accent, not a second fill', () {
+      final scheme = AppTheme.dark().colorScheme;
       final bubbles = ChatBubbleColors.forBrightness(Brightness.dark, scheme);
-      expect(bubbles.outgoingBg, AppTheme.outgoingBubble);
-      expect(bubbles.outgoingFg, Colors.white);
+      expect(bubbles.outgoingBg, DarkTrust.surface);
+      expect(bubbles.incomingBg, DarkTrust.surface);
+      expect(bubbles.outgoingFg, DarkTrust.text);
+      expect(bubbles.replyBarColor, DarkTrust.accent);
+      expect(bubbles.ephemeralBadge, DarkTrust.danger);
       expect(_contrast(bubbles.outgoingBg, bubbles.outgoingFg),
-          greaterThanOrEqualTo(4.5));
-    });
-
-    test('brand constants stay pinned to the owner palette', () {
-      expect(AppTheme.rust, const Color(0xFF9A3412));
-      expect(AppTheme.sand, const Color(0xFFE8C07A));
-      expect(AppTheme.accentGreen, const Color(0xFF00C2A8));
-      expect(AppTheme.badgeCoral, const Color(0xFFFF6B5E));
-      expect(AppTheme.primarySeed, AppTheme.rust);
-    });
-
-    test('the seed tone-maps to a warm primary, never the old violet', () {
-      // fromSeed is what makes a sand accent legible on near-black and a rust
-      // accent legible on paper, so the theme deliberately does not override
-      // primary. This pins that decision: the derived primary is not violet.
-      final light = ColorScheme.fromSeed(
-        seedColor: AppTheme.rust,
-        brightness: Brightness.light,
-      );
-      final dark = ColorScheme.fromSeed(
-        seedColor: AppTheme.sand,
-        brightness: Brightness.dark,
-      );
-      const oldViolet = Color(0xFF5B4BDB);
-      expect(light.primary, isNot(oldViolet));
-      expect(dark.primary, isNot(oldViolet));
-      expect(light.primary.r, greaterThan(light.primary.b),
-          reason: 'a warm primary should carry more red than blue');
-      expect(dark.primary.r, greaterThan(dark.primary.b),
-          reason: 'a warm primary should carry more red than blue');
+          greaterThanOrEqualTo(7.0));
     });
   });
 }

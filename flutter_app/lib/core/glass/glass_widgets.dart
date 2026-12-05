@@ -397,6 +397,20 @@ class GlassInputBar extends StatelessWidget {
 /// Height of the dock's nav pill. The pill paints at exactly this height.
 const double kGlassNavPillHeight = 64;
 
+/// Vertical footprint of the bottom dock above the safe area: the nav pill, the
+/// 14pt gap this shell leaves under it, and the 8pt slot the fallback chip
+/// keeps when real glass is on. A screen that floats a control near the bottom
+/// insets by this much so the dock never paints over it.
+const double kGlassDockClearance = kGlassNavPillHeight + 14 + 8;
+
+/// Bottom safe-area inset in logical pixels, read from the view rather than
+/// MediaQuery: the shell strips bottom padding from the tab content so the dock
+/// can sample the page behind it, and a floating control still has to clear it.
+double viewBottomInset(BuildContext context) {
+  final view = View.of(context);
+  return view.padding.bottom / view.devicePixelRatio;
+}
+
 /// Floating bottom navigation pill. Items are laid out with directional
 /// semantics, so the order mirrors automatically in RTL.
 ///

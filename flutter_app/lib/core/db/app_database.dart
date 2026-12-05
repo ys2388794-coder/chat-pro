@@ -6,6 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'local_db_cipher.dart';
+import 'local_db_key_store.dart';
+import 'local_db_security.dart';
+
 part 'app_database.g.dart';
 
 // ─────────────────────────── TABLES ───────────────────────────
@@ -59,7 +63,15 @@ class Conversations extends Table {
   IntColumn get unreadCount => integer().withDefault(const Constant(0))();
   BoolColumn get isPinned => boolean().withDefault(const Constant(false))();
   BoolColumn get isLocked => boolean().withDefault(const Constant(false))();
+  /// Deprecated and never written: mute state lives in [mutedUntil] only, so
+  /// there is one source of truth and a chat cannot be muted in one field
+  /// while it rings in the other.
   BoolColumn get isMuted => boolean().withDefault(const Constant(false))();
+
+  /// When the mute ends, in the same shape as the server's
+  /// conversation_members.muted_until (timestamptz, nullable).
+  /// Null means not muted.
+  DateTimeColumn get mutedUntil => dateTime().nullable()();
   TextColumn get pinnedMessageId => text().nullable()();
   TextColumn get metadataJson => text().withDefault(const Constant('{}'))();
 
@@ -194,10 +206,17 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
+        onUpgrade: (m, from, to) async {
+          // v2 adds a nullable column, so an existing database keeps every row
+          // and gains an empty mute state rather than being recreated.
+          if (from < 2) {
+            await m.addColumn(conversations, conversations.mutedUntil);
+          }
+        },
         onCreate: (m) async {
           await m.createAll();
           await customStatement(
@@ -210,11 +229,98 @@ class AppDatabase extends _$AppDatabase {
       );
 }
 
+/// What the opening sequence found, for anything that needs to tell the user.
+///
+/// Set while the database is being opened and read afterwards, so a screen can
+/// say plainly whether the database on this device is encrypted or was left in
+/// its old plaintext form.
+class LocalDbRuntime {
+  LocalDbRuntime._();
+
+  static LocalDbUnavailable? lastFailure;
+  static bool _plaintextFallback = false;
+
+  /// True when the database on disk is the original plaintext file, because no
+  /// key was available to encrypt it.
+  static bool get isPlaintextFallback => _plaintextFallback;
+
+  static void _note(LocalDbOpenMode mode) {
+    _plaintextFallback = mode == LocalDbOpenMode.openPlaintextFallback;
+    lastFailure = null;
+  }
+}
+
+/// File names, kept in one place so the opening sequence and the tests agree.
+const String kLocalDbPlaintextName = 'chat_pro_v41.sqlite';
+const String kLocalDbEncryptedName = 'chat_pro_v41_enc.sqlite';
+
 LazyDatabase _openConnection() {
   return LazyDatabase(() async {
     final dir = await getApplicationDocumentsDirectory();
-    final file = File(p.join(dir.path, 'chat_pro_v41.sqlite'));
-    return NativeDatabase.createInBackground(file);
+    final plaintext = File(p.join(dir.path, kLocalDbPlaintextName));
+    final encrypted = File(p.join(dir.path, kLocalDbEncryptedName));
+    final keyStore = LocalDbKeyStore();
+
+    final plaintextExists = await plaintext.exists();
+    final encryptedExists = await encrypted.exists();
+
+    // A new install has no history to protect, so the key is created here. An
+    // existing install only reads its key: a missing key is a fault to show,
+    // never a reason to hand back an empty database.
+    final String? key = (plaintextExists || encryptedExists)
+        ? await keyStore.read()
+        : await keyStore.ensure();
+
+    final LocalDbOpenMode mode;
+    try {
+      mode = LocalDbPlan.decide(LocalDbState(
+        plaintextExists: plaintextExists,
+        encryptedExists: encryptedExists,
+        keyAvailable: key != null,
+      ));
+    } on LocalDbUnavailable catch (error) {
+      LocalDbRuntime.lastFailure = error;
+      rethrow;
+    }
+    LocalDbRuntime._note(mode);
+
+    if (mode == LocalDbOpenMode.migratePlaintext) {
+      try {
+        await const LocalDbMigrator(
+          files: FileSystemLocalDbFiles(),
+          cipher: SqlCipherLocalDbCipher(),
+        ).migrate(
+          plaintextPath: plaintext.path,
+          encryptedPath: encrypted.path,
+          key: key!,
+        );
+      } on LocalDbUnavailable catch (error) {
+        // The plaintext file is still where it was, so the next launch opens
+        // it and tries again rather than losing anything.
+        LocalDbRuntime.lastFailure = error;
+        rethrow;
+      }
+    }
+
+    if (mode == LocalDbOpenMode.openPlaintextFallback) {
+      return NativeDatabase.createInBackground(plaintext);
+    }
+
+    return NativeDatabase.createInBackground(
+      encrypted,
+      setup: (db) {
+        db.execute('PRAGMA key = "$key";');
+        db.execute('PRAGMA cipher_memory_security = ON;');
+        // Reading the schema proves the key matches before drift touches a
+        // single row. A wrong key fails here instead of surfacing as an empty
+        // chat list.
+        try {
+          db.select('SELECT count(*) FROM sqlite_master;');
+        } on SqliteException catch (error) {
+          throw LocalDbUnavailable('wrong-key', detail: error.message);
+        }
+      },
+    );
   });
 }
 
@@ -306,7 +412,7 @@ class ContactsDao extends DatabaseAccessor<AppDatabase> with _$ContactsDaoMixin 
   }
 }
 
-@DriftAccessor(tables: [Conversations])
+@DriftAccessor(tables: [Conversations, Messages, ScheduledMessages])
 class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
   ChatsDao(super.db);
 
@@ -352,6 +458,68 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
 
   Future<void> deleteConversation(String ownerUid, String id) =>
       (delete(conversations)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(id))).go();
+
+  /// Removes one conversation and everything the device holds for it.
+  ///
+  /// History lives on this device now, so this is a real deletion, not a cache
+  /// clear: messages, queued sends and the conversation row go together in one
+  /// transaction, so a failure cannot leave messages behind with no
+  /// conversation to reach them, and a success cannot leave orphans either.
+  /// Returns the number of messages removed.
+  Future<int> deleteConversationWithHistory(String ownerUid, String id) {
+    return transaction(() async {
+      final removed = await (delete(messages)
+            ..where((t) => t.ownerUid.equals(ownerUid) & t.conversationId.equals(id)))
+          .go();
+      await (delete(scheduledMessages)
+            ..where((t) => t.ownerUid.equals(ownerUid) & t.conversationId.equals(id)))
+          .go();
+      await (delete(conversations)
+            ..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(id)))
+          .go();
+      return removed;
+    });
+  }
+
+  /// Mutes a conversation until [until]. Mute state is one column, so this
+  /// cannot disagree with itself: a chat is muted exactly while that timestamp
+  /// is in the future.
+  Future<void> muteConversation(String ownerUid, String id, DateTime until) =>
+      (update(conversations)
+            ..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(id)))
+          .write(ConversationsCompanion(mutedUntil: Value(until)));
+
+  /// Clears the mute.
+  Future<void> unmuteConversation(String ownerUid, String id) =>
+      (update(conversations)
+            ..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(id)))
+          .write(const ConversationsCompanion(mutedUntil: Value(null)));
+
+  /// Every conversation this account currently has muted, as id -> end time.
+  /// One query, so a screen can rebuild its mute state on launch instead of
+  /// guessing or keeping a copy in memory.
+  Future<Map<String, DateTime>> mutedConversations(String ownerUid) async {
+    final now = DateTime.now();
+    final rows = await (select(conversations)
+          ..where((t) =>
+              t.ownerUid.equals(ownerUid) & t.mutedUntil.isBiggerThanValue(now)))
+        .get();
+    return {for (final row in rows) row.id: row.mutedUntil!};
+  }
+
+  /// Removes every conversation and every message this account holds on this
+  /// device, in one transaction. This is the wipe path: after it returns there
+  /// is no local history left to read, whatever the server still has.
+  Future<int> wipeAccountHistory(String ownerUid) {
+    return transaction(() async {
+      final removed = await (delete(messages)
+            ..where((t) => t.ownerUid.equals(ownerUid)))
+          .go();
+      await (delete(scheduledMessages)..where((t) => t.ownerUid.equals(ownerUid))).go();
+      await (delete(conversations)..where((t) => t.ownerUid.equals(ownerUid))).go();
+      return removed;
+    });
+  }
 }
 
 @DriftAccessor(tables: [Messages, ScheduledMessages])

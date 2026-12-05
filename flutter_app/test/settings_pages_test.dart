@@ -160,20 +160,19 @@ void main() {
 
   testWidgets('every tappable row is at least 48 points tall', (tester) async {
     await pump(tester, const SettingsAppearancePage());
-    final rows = find.byType(InkWell);
+    final rows = find.byType(SettingsRow);
     expect(rows, findsWidgets);
     for (final e in rows.evaluate()) {
       expect(tester.getSize(find.byWidget(e.widget)).height, greaterThanOrEqualTo(kSettingsMinTarget));
     }
   });
 
-  testWidgets('the theme row writes theme_mode to the settings store', (tester) async {
+  testWidgets('the appearance page no longer offers a light or dark choice', (tester) async {
+    // The app ships one dark identity, so a Theme group would be a control
+    // that changes nothing.
     await pump(tester, const SettingsAppearancePage());
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Dark'));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      expect(await db.settingsDao.getString('theme_mode'), 'dark');
-    });
+    expect(find.text('Theme'), findsNothing);
+    expect(find.text('Light'), findsNothing);
   });
 
   testWidgets('the appearance page shows the live frame rate and the tier in force', (tester) async {

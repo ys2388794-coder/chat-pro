@@ -8,9 +8,9 @@ import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/supabase/supabase_service.dart';
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/dark_trust.dart';
 import '../../core/widgets/one_time_tip.dart';
-import '../../core/widgets/user_avatar.dart';
+import 'call_state_view.dart';
 
 /// Real voice/video call screen: WebRTC media signaled over Supabase
 /// `call_signals`, with mute, speaker, camera flip and screen sharing.
@@ -47,6 +47,8 @@ class _CallScreenState extends ConsumerState<CallScreen> {
   bool _muted = false;
   bool _speakerOn = false;
   bool _sharing = false;
+  bool _ended = false;
+  bool _finishing = false;
   int _seconds = 0;
   String? _error;
 
@@ -128,7 +130,10 @@ class _CallScreenState extends ConsumerState<CallScreen> {
   }
 
   Future<void> _finish({bool endedByPeer = false}) async {
+    if (_finishing) return;
+    _finishing = true;
     final me = _me;
+    final wasConnected = _connected;
     _timer?.cancel();
     if (me != null && _connected) {
       try {
@@ -149,6 +154,12 @@ class _CallScreenState extends ConsumerState<CallScreen> {
         await ref.read(webRtcP2pServiceProvider).endMediaCall(me.uid, widget.peerUid);
       } catch (_) {}
     }
+    if (!mounted) return;
+    if (wasConnected) {
+      // Show the ended state with the final duration, then leave.
+      setState(() => _ended = true);
+      await Future<void>.delayed(const Duration(milliseconds: 1600));
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -163,186 +174,132 @@ class _CallScreenState extends ConsumerState<CallScreen> {
     super.dispose();
   }
 
+  CallPhase get _phase {
+    if (_ended) return CallPhase.ended;
+    if (_error != null) return CallPhase.error;
+    if (_connected) return CallPhase.active;
+    if (widget.incoming && !_accepted) return CallPhase.incoming;
+    return CallPhase.calling;
+  }
+
+  String _statusFor(CallPhase phase) {
+    final ar = _isArabic;
+    return switch (phase) {
+      CallPhase.error => _error ?? '',
+      CallPhase.ended =>
+        '${ar ? 'انتهت المكالمة' : 'Call ended'}${_seconds > 0 ? ' · $_durationLabel' : ''}',
+      CallPhase.active => _durationLabel,
+      CallPhase.incoming =>
+        widget.video
+            ? (ar ? 'مكالمة فيديو واردة' : 'Incoming video call')
+            : (ar ? 'مكالمة واردة' : 'Incoming call'),
+      CallPhase.calling =>
+        !_ready ? (ar ? 'جارٍ التحضير' : 'Preparing') : (ar ? 'جارٍ الاتصال' : 'Calling'),
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final ringing = widget.incoming && !_accepted;
-
+    final ar = _isArabic;
+    final phase = _phase;
+    final controls = <CallControl>[
+      if (phase == CallPhase.incoming) ...[
+        CallControl(
+          icon: Icons.call_end_rounded,
+          label: ar ? 'رفض' : 'Decline',
+          tone: CallControlTone.danger,
+          onTap: () => _finish(),
+        ),
+        CallControl(
+          icon: widget.video ? Icons.videocam_rounded : Icons.call_rounded,
+          label: ar ? 'قبول' : 'Accept',
+          tone: CallControlTone.accept,
+          onTap: _accept,
+        ),
+      ] else if (phase == CallPhase.ended) ...const <CallControl>[]
+      else ...[
+        CallControl(
+          icon: _muted ? Icons.mic_off_rounded : Icons.mic_rounded,
+          label: ar ? 'كتم' : 'Mute',
+          selected: _muted,
+          onTap: () {
+            setState(() => _muted = !_muted);
+            ref.read(webRtcP2pServiceProvider).setMicrophoneEnabled(widget.peerUid, !_muted);
+          },
+        ),
+        CallControl(
+          icon: _speakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded,
+          label: ar ? 'مكبر الصوت' : 'Speaker',
+          selected: _speakerOn,
+          onTap: () async {
+            setState(() => _speakerOn = !_speakerOn);
+            await Helper.setSpeakerphoneOn(_speakerOn);
+          },
+        ),
+        if (widget.video)
+          CallControl(
+            icon: Icons.cameraswitch_rounded,
+            label: ar ? 'تبديل الكاميرا' : 'Flip',
+            onTap: () => ref.read(webRtcP2pServiceProvider).switchCamera(widget.peerUid),
+          ),
+        if (widget.video)
+          CallControl(
+            icon: _sharing ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded,
+            label: ar ? 'مشاركة الشاشة' : 'Share',
+            selected: _sharing,
+            onTap: _toggleShare,
+          ),
+        CallControl(
+          icon: Icons.call_end_rounded,
+          label: ar ? 'إنهاء' : 'End',
+          tone: CallControlTone.danger,
+          onTap: () => _finish(),
+        ),
+      ],
+    ];
     return Scaffold(
-      backgroundColor: const Color(0xFF0B141A),
-      body: SafeArea(
-        child: Stack(
-          children: [
-            // Remote video fills the screen for video calls.
-            if (widget.video && _connected)
-              Positioned.fill(child: RTCVideoView(_remoteRenderer, mirror: false)),
-            Column(
-              children: [
-                const SizedBox(height: 24),
-                UserAvatar(
-                  avatar: widget.avatar ?? '🦊',
-                  radius: 44,
-                  backgroundColor: AppTheme.elevatedCard,
-                  emojiSize: 40,
-                ),
-                const SizedBox(height: 14),
-                Text(_name,
-                    style: theme.textTheme.headlineSmall
-                        ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Text(
-                  _error ??
-                      (!_ready
-                          ? (_isArabic ? 'جارٍ التحضير…' : 'Preparing…')
-                          : _connected
-                          ? _durationLabel
-                          : ringing
-                              ? (_isArabic ? 'مكالمة واردة…' : 'Incoming call…')
-                              : (_isArabic ? 'جارٍ الاتصال…' : 'Calling…')),
-                  style: TextStyle(
-                    color: _error != null ? AppTheme.badgeCoral : AppTheme.accentGreen,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const OneTimeTip(
-                  tipKey: 'tip_screen_share',
-                  icon: Icons.screen_share_rounded,
-                  message: 'Tip: during a call you can share your screen with the button below.',
-                ),
-                const Spacer(),
-                if (ringing)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      _callButton(
-                        icon: Icons.call_end_rounded,
-                        color: AppTheme.badgeCoral,
-                        label: _isArabic ? 'رفض' : 'Decline',
-                        onTap: () => _finish(),
-                      ),
-                      _callButton(
-                        icon: widget.video ? Icons.videocam_rounded : Icons.call_rounded,
-                        color: AppTheme.accentGreen,
-                        label: _isArabic ? 'قبول' : 'Accept',
-                        onTap: _accept,
-                      ),
-                    ],
-                  )
-                else
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: [
-                      _callButton(
-                        icon: _muted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                        color: _muted ? AppTheme.badgeCoral : AppTheme.elevatedCard,
-                        label: _isArabic ? 'كتم' : 'Mute',
-                        onTap: () {
-                          setState(() => _muted = !_muted);
-                          ref
-                              .read(webRtcP2pServiceProvider)
-                              .setMicrophoneEnabled(widget.peerUid, !_muted);
-                        },
-                      ),
-                      _callButton(
-                        icon: _speakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded,
-                        color: _speakerOn ? AppTheme.accentBlue : AppTheme.elevatedCard,
-                        label: _isArabic ? 'مكبر الصوت' : 'Speaker',
-                        onTap: () async {
-                          setState(() => _speakerOn = !_speakerOn);
-                          await Helper.setSpeakerphoneOn(_speakerOn);
-                        },
-                      ),
-                      if (widget.video)
-                        _callButton(
-                          icon: Icons.cameraswitch_rounded,
-                          color: AppTheme.elevatedCard,
-                          label: _isArabic ? 'تبديل الكاميرا' : 'Flip',
-                          onTap: () => ref
-                              .read(webRtcP2pServiceProvider)
-                              .switchCamera(widget.peerUid),
-                        ),
-                      if (widget.video)
-                        _callButton(
-                          icon: _sharing ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded,
-                          color: _sharing ? AppTheme.accentBlue : AppTheme.elevatedCard,
-                          label: _isArabic ? 'مشاركة الشاشة' : 'Share',
-                          onTap: () async {
-                            final me = _me;
-                            if (me == null) return;
-                            final p2p = ref.read(webRtcP2pServiceProvider);
-                            try {
-                              if (_sharing) {
-                                await p2p.stopScreenShare(me.uid, widget.peerUid);
-                              } else {
-                                await p2p.startScreenShare(me.uid, widget.peerUid);
-                              }
-                              if (mounted) setState(() => _sharing = !_sharing);
-                            } catch (e) {
-                              if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                                  content: Text(friendlyErrorMessage(e, isArabic: _isArabic)),
-                                ));
-                              }
-                            }
-                          },
-                        ),
-                      _callButton(
-                        icon: Icons.call_end_rounded,
-                        color: AppTheme.badgeCoral,
-                        label: _isArabic ? 'إنهاء' : 'End',
-                        onTap: () => _finish(),
-                      ),
-                    ],
-                  ),
-                const SizedBox(height: 36),
-              ],
-            ),
-            // Local preview PiP.
-            if (widget.video && !_ringingPreviewHidden)
-              PositionedDirectional(
-                top: 16,
-                end: 16,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: SizedBox(
-                    width: 96,
-                    height: 132,
-                    child: RTCVideoView(_localRenderer, mirror: true),
-                  ),
-                ),
-              ),
-          ],
+      backgroundColor: DarkTrust.canvas,
+      body: CallStateView(
+        phase: phase,
+        name: _name,
+        avatar: widget.avatar,
+        video: widget.video,
+        statusText: _statusFor(phase),
+        controls: controls,
+        background: widget.video && _connected && !_ended
+            ? RTCVideoView(_remoteRenderer, mirror: false)
+            : null,
+        pip: widget.video && !_ringingPreviewHidden && !_ended
+            ? RTCVideoView(_localRenderer, mirror: true)
+            : null,
+        tip: const OneTimeTip(
+          tipKey: 'tip_screen_share',
+          icon: Icons.screen_share_rounded,
+          message: 'Tip: during a call you can share your screen with the button below.',
         ),
       ),
     );
   }
 
-  bool get _ringingPreviewHidden => widget.incoming && !_accepted;
-
-  Widget _callButton({
-    required IconData icon,
-    required Color color,
-    required String label,
-    required VoidCallback onTap,
-  }) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Material(
-          color: color,
-          shape: const CircleBorder(),
-          child: InkWell(
-            customBorder: const CircleBorder(),
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(15),
-              child: Icon(icon, color: Colors.white, size: 24),
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
-      ],
-    );
+  Future<void> _toggleShare() async {
+    final me = _me;
+    if (me == null) return;
+    final p2p = ref.read(webRtcP2pServiceProvider);
+    try {
+      if (_sharing) {
+        await p2p.stopScreenShare(me.uid, widget.peerUid);
+      } else {
+        await p2p.startScreenShare(me.uid, widget.peerUid);
+      }
+      if (mounted) setState(() => _sharing = !_sharing);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(friendlyErrorMessage(e, isArabic: _isArabic)),
+        ));
+      }
+    }
   }
+
+  bool get _ringingPreviewHidden => widget.incoming && !_accepted;
 }

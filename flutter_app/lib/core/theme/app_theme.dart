@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../glass/glass_tokens.dart';
+import 'dark_trust.dart';
+import 'dark_trust_type.dart';
 import 'editorial_tokens.dart';
 
 /// Chat Pro design system: print identity — ink on paper, one rust accent —
@@ -15,34 +17,79 @@ class AppTheme {
   // pill, focus rings — follows them from here. The seed is the accent, not a
   // brand violet, so a new surface inherits the identity instead of needing a
   // patch of its own.
-  static const Color ink = Color(0xFF1A1714); // warm black
-  static const Color paper = Color(0xFFFAF8F4); // warm paper
-  static const Color rust = Color(0xFF9A3412); // accent, light theme
-  static const Color sand = Color(0xFFE8C07A); // accent, dark theme
+  static const Color ink = DarkTrust.text; // text, never pure white
+  static const Color paper = DarkTrust.canvas; // canvas
+  static const Color rust = DarkTrust.accent; // primary accent
+  static const Color sand = DarkTrust.accent; // primary accent
 
   // ── Surfaces ────────────────────────────────────────────────────────────
-  // One warm neutral ramp for both brightnesses. The ramp used to be cool
-  // slate, which is what tinted avatars, cards and hairlines blue-violet
-  // beside the warm chat list and read as a leftover brand colour.
-  static const Color whatsappBg = Color(0xFF121212); // canvas (dark)
-  static const Color panelBg = Color(0xFF171614); // app bars / composer
-  static const Color elevatedCard = Color(0xFF1C1A17); // cards, incoming bubbles
-  static const Color darkHairline = Color(0xFF2A2620); // dividers, borders (dark)
-  static const Color lightHairline = Color(0xFFE4DFD6); // dividers, borders (light)
+  // Names are kept so the rest of the app keeps compiling; every value is now
+  // one of the five tokens or an alpha step of one.
+  static const Color whatsappBg = DarkTrust.canvas; // canvas
+  static const Color panelBg = DarkTrust.surface; // bars / composer
+  static const Color elevatedCard = DarkTrust.surface; // cards, bubbles
+  static const Color darkHairline = DarkTrust.hairline; // 12% text
+  static const Color lightHairline = DarkTrust.hairline; // 12% text
 
   // Secondary accents, kept for meaning rather than decoration.
-  static const Color accentGreen = Color(0xFF00C2A8); // presence, close friends
-  static const Color accentBlue = Color(0xFF3390EC); // links inside AI chat
-  static const Color badgeCoral = Color(0xFFFF6B5E); // warm coral badges
-  static const Color outgoingBubble = Color(0xFF7A2E10); // own-message tint
-  static const Color tickBlue = Color(0xFF53BDEB); // read receipts
-  static const Color streakOrange = Color(0xFFFF6D00);
+  static const Color accentGreen = DarkTrust.accent; // presence
+  static const Color accentBlue = DarkTrust.accent; // links
+  static const Color badgeCoral = DarkTrust.danger; // danger only
+  static const Color outgoingBubble = DarkTrust.surface; // own-message fill
+  static const Color tickBlue = DarkTrust.accent; // read receipts
+  static const Color streakOrange = DarkTrust.danger;
 
-  static const Color primarySeed = rust;
-  static const Color secondaryAccent = accentGreen;
+  static const Color primarySeed = DarkTrust.accent;
+  static const Color secondaryAccent = DarkTrust.accent;
 
-  static ThemeData light() => _buildTheme(Brightness.light);
+  // One identity, dark. Both entry points resolve to the same scheme so a
+  // system light setting cannot bring back a second palette.
+  static ThemeData light() => _buildTheme(Brightness.dark);
   static ThemeData dark() => _buildTheme(Brightness.dark);
+
+  /// Pressed, hovered and focused wash for every interactive Material control.
+  static final WidgetStateProperty<Color?> _wash = WidgetStateProperty.resolveWith((s) {
+    if (s.contains(WidgetState.pressed)) return DarkTrust.accentGlow;
+    if (s.contains(WidgetState.hovered) || s.contains(WidgetState.focused)) return DarkTrust.hairlineSoft;
+    return null;
+  });
+
+  static final WidgetStateProperty<BorderSide?> _focusRing = WidgetStateProperty.resolveWith(
+    (s) => s.contains(WidgetState.focused) ? const BorderSide(color: DarkTrust.accent, width: 2) : null,
+  );
+
+  /// The Dark Trust scale ([DarkTrustType]) applied to Material's slots, with
+  /// every weight capped at w500: that is the heaviest face the app bundles, so
+  /// anything above it is a synthesised fake bold.
+  static TextTheme _scale(TextTheme t) {
+    TextStyle? cap(TextStyle? s, {double? size, double? height}) {
+      if (s == null) return null;
+      final w = s.fontWeight;
+      return s.copyWith(
+        fontSize: size,
+        height: height,
+        fontWeight: (w != null && w.value > 500) ? FontWeight.w500 : w,
+      );
+    }
+
+    return t.copyWith(
+      displayLarge: cap(t.displayLarge),
+      displayMedium: cap(t.displayMedium),
+      displaySmall: cap(t.displaySmall, size: DarkTrustType.displaySize, height: 1.15),
+      headlineLarge: cap(t.headlineLarge),
+      headlineMedium: cap(t.headlineMedium),
+      headlineSmall: cap(t.headlineSmall),
+      titleLarge: cap(t.titleLarge, size: DarkTrustType.titleSize, height: 1.25),
+      titleMedium: cap(t.titleMedium, size: DarkTrustType.bodySize, height: 1.4),
+      titleSmall: cap(t.titleSmall, size: DarkTrustType.secondarySize, height: 1.4),
+      bodyLarge: cap(t.bodyLarge, size: DarkTrustType.bodySize, height: 1.4),
+      bodyMedium: cap(t.bodyMedium, size: DarkTrustType.secondarySize, height: 1.4),
+      bodySmall: cap(t.bodySmall, size: DarkTrustType.captionSize, height: 1.3),
+      labelLarge: cap(t.labelLarge, size: DarkTrustType.secondarySize, height: 1.3),
+      labelMedium: cap(t.labelMedium, size: DarkTrustType.captionSize, height: 1.3),
+      labelSmall: cap(t.labelSmall, size: DarkTrustType.captionSize, height: 1.3),
+    );
+  }
 
   static ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
@@ -51,13 +98,26 @@ class AppTheme {
     // paper. Overriding primary is exactly what kept every chip, link and pill
     // violet while the rest of the app was already warm.
     final scheme = ColorScheme.fromSeed(
-      seedColor: isDark ? sand : rust,
-      brightness: brightness,
-      surface: isDark ? whatsappBg : paper,
-      surfaceContainerLowest: isDark ? panelBg : const Color(0xFFFFFFFF),
-      surfaceContainerLow: isDark ? elevatedCard : const Color(0xFFF1EDE6),
-      surfaceContainer: isDark ? const Color(0xFF232019) : const Color(0xFFE7E2D9),
-      surfaceContainerHigh: isDark ? const Color(0xFF2B2721) : const Color(0xFFDCD6CB),
+      seedColor: DarkTrust.accent,
+      brightness: Brightness.dark,
+      primary: DarkTrust.accent,
+      onPrimary: DarkTrust.canvas,
+      secondary: DarkTrust.accent,
+      onSecondary: DarkTrust.canvas,
+      surface: DarkTrust.canvas,
+      onSurface: DarkTrust.text,
+      onSurfaceVariant: DarkTrust.textSecondary,
+      surfaceContainerLowest: DarkTrust.surface,
+      surfaceContainerLow: DarkTrust.surface,
+      surfaceContainer: DarkTrust.surface,
+      surfaceContainerHigh: DarkTrust.surface,
+      surfaceContainerHighest: DarkTrust.surface,
+      error: DarkTrust.danger,
+      onError: DarkTrust.canvas,
+      outline: DarkTrust.hairline,
+      outlineVariant: DarkTrust.hairlineSoft,
+      inverseSurface: DarkTrust.text,
+      onInverseSurface: DarkTrust.canvas,
     );
 
     final base = ThemeData(
@@ -68,15 +128,21 @@ class AppTheme {
       fontFamilyFallback: const ['NotoSansArabic'],
       scaffoldBackgroundColor: scheme.surface,
       dividerColor: isDark ? darkHairline : lightHairline,
-      splashFactory: InkSparkle.splashFactory,
+      splashFactory: InkRipple.splashFactory,
+      splashColor: DarkTrust.accentGlow,
+      highlightColor: DarkTrust.hairlineSoft,
+      hoverColor: DarkTrust.hairlineSoft,
+      focusColor: DarkTrust.hairline,
+      disabledColor: DarkTrust.textMuted,
     );
 
-    final textTheme = base.textTheme.apply(
+    final applied = base.textTheme.apply(
       fontFamily: 'Inter',
       fontFamilyFallback: const ['NotoSansArabic'],
       bodyColor: scheme.onSurface,
       displayColor: scheme.onSurface,
     );
+    final textTheme = _scale(applied);
 
     return base.copyWith(
       textTheme: textTheme,
@@ -87,8 +153,7 @@ class AppTheme {
         scrolledUnderElevation: 0.5,
         centerTitle: false,
         titleTextStyle: textTheme.titleLarge?.copyWith(
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.3,
+          fontWeight: FontWeight.w500,
         ),
       ),
       cardTheme: CardThemeData(
@@ -119,23 +184,123 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(24),
-          borderSide: BorderSide(color: scheme.primary, width: 1.5),
+          borderSide: BorderSide(color: scheme.primary, width: 2),
+        ),
+        disabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+          borderSide: const BorderSide(color: DarkTrust.hairlineSoft),
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+          borderSide: const BorderSide(color: DarkTrust.danger),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(24),
+          borderSide: const BorderSide(color: DarkTrust.danger, width: 2),
+        ),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(DarkTrust.minTapTarget, DarkTrust.minTapTarget)),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.disabled) ? DarkTrust.textMuted : DarkTrust.text,
+          ),
+          overlayColor: _wash,
+          side: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.focused) ? const BorderSide(color: DarkTrust.accent, width: 2) : null,
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(DarkTrust.minTapTarget, DarkTrust.minTapTarget)),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (s) => s.contains(WidgetState.disabled) ? DarkTrust.textMuted : DarkTrust.accent,
+          ),
+          overlayColor: _wash,
+          side: _focusRing,
+        ),
+      ),
+      switchTheme: SwitchThemeData(
+        trackColor: WidgetStateProperty.resolveWith((s) {
+          if (s.contains(WidgetState.disabled)) {
+            return s.contains(WidgetState.selected) ? DarkTrust.accentGlow : DarkTrust.hairlineSoft;
+          }
+          return s.contains(WidgetState.selected) ? DarkTrust.accent : DarkTrust.hairline;
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.focused)
+              ? DarkTrust.accent
+              : s.contains(WidgetState.selected)
+                  ? const Color(0x00000000)
+                  : DarkTrust.hairline,
+        ),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.disabled)
+              ? DarkTrust.textMuted
+              : s.contains(WidgetState.selected)
+                  ? DarkTrust.canvas
+                  : DarkTrust.textSecondary,
+        ),
+        overlayColor: _wash,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.disabled)
+              ? DarkTrust.hairlineSoft
+              : s.contains(WidgetState.selected)
+                  ? DarkTrust.accent
+                  : null,
+        ),
+        checkColor: const WidgetStatePropertyAll(DarkTrust.canvas),
+        side: const BorderSide(color: DarkTrust.hairline, width: 1.5),
+        overlayColor: _wash,
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.disabled)
+              ? DarkTrust.textMuted
+              : s.contains(WidgetState.selected)
+                  ? DarkTrust.accent
+                  : DarkTrust.textTertiary,
+        ),
+        overlayColor: _wash,
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: DarkTrust.accent,
+        circularTrackColor: DarkTrust.hairlineSoft,
+        linearTrackColor: DarkTrust.hairlineSoft,
+        strokeCap: StrokeCap.round,
+      ),
+      dividerTheme: const DividerThemeData(color: DarkTrust.hairlineSoft, thickness: 1, space: 1),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: DarkTrust.surface,
+        contentTextStyle: textTheme.bodyMedium,
+        behavior: SnackBarBehavior.floating,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: DarkTrust.hairline),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
+          minimumSize: const Size(DarkTrust.minTapTarget, DarkTrust.minTapTarget),
+          disabledBackgroundColor: DarkTrust.hairlineSoft,
+          disabledForegroundColor: DarkTrust.textMuted,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          textStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+          textStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w500),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          minimumSize: const Size(DarkTrust.minTapTarget, DarkTrust.minTapTarget),
           side: BorderSide(color: isDark ? darkHairline : lightHairline),
-        ),
+        ).copyWith(overlayColor: _wash),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: scheme.surfaceContainerLow,
@@ -192,14 +357,15 @@ class ChatBubbleColors extends ThemeExtension<ChatBubbleColors> {
   final Color ephemeralBadge;
 
   factory ChatBubbleColors.forBrightness(Brightness b, ColorScheme scheme) {
-    final isDark = b == Brightness.dark;
+    // Both bubbles share the surface token; direction is carried by the accent
+    // border and glow that the bubble widget draws, not by a second fill.
     return ChatBubbleColors(
-      outgoingBg: isDark ? AppTheme.outgoingBubble : AppTheme.rust,
-      outgoingFg: Colors.white,
-      incomingBg: isDark ? AppTheme.elevatedCard : const Color(0xFFFFFFFF),
-      incomingFg: scheme.onSurface,
-      replyBarColor: AppTheme.accentGreen,
-      ephemeralBadge: const Color(0xFFE53935),
+      outgoingBg: DarkTrust.surface,
+      outgoingFg: DarkTrust.text,
+      incomingBg: DarkTrust.surface,
+      incomingFg: DarkTrust.text,
+      replyBarColor: DarkTrust.accent,
+      ephemeralBadge: DarkTrust.danger,
     );
   }
 

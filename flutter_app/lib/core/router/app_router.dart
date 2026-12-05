@@ -17,22 +17,22 @@ import '../db/app_database.dart';
 import '../glass/glass_backdrop.dart';
 import '../glass/glass_settings.dart';
 import '../glass/glass_widgets.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import '../push/one_signal_service.dart';
 import '../network/relay_repository.dart';
 import '../network/webrtc_p2p_service.dart';
 import '../security/security_service.dart';
 import '../supabase/supabase_service.dart';
 import '../theme/app_theme.dart';
+import '../theme/dark_trust.dart';
+import '../../features/chats/widgets/chat_list/chat_list_dock.dart';
 import '../widgets/startup_screen.dart';
+
+// kGlassDockClearance and viewBottomInset live in glass/glass_widgets.dart.
+// Re-exported so existing imports of app_router keep working.
+export '../glass/glass_widgets.dart' show kGlassDockClearance, viewBottomInset;
 
 final themeModeProvider = StateProvider<ThemeMode>((_) => ThemeMode.system);
 
-/// Vertical footprint of the bottom dock above the safe area: the nav pill, the
-/// 14pt gap this shell leaves under it, and the 8pt slot the fallback chip
-/// keeps when real glass is on. A screen that floats a control near the bottom
-/// insets by this much so the dock never paints over it.
-const double kGlassDockClearance = kGlassNavPillHeight + 14 + 8;
 
 final localeProvider = StateProvider<Locale?>((_) => null);
 
@@ -440,39 +440,20 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                     // A downgraded device says so instead of quietly painting
                     // FakeGlass. The chip is flat, so it sits above the layer.
                     GlassFallbackChip(controller: glass),
-                    GlassDockLayer(
-                      brightness: Theme.of(context).brightness,
-                      child: LiquidGlassBlendGroup(
-                        blend: 8,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 24),
-                          // The drop shadow lives under the glass, not inside
-                          // it, so the refraction stays clean.
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(28),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.18),
-                                  blurRadius: 18,
-                                  offset: const Offset(0, 6),
-                                ),
-                              ],
-                            ),
-                            child: GlassNavPill(
-                              grouped: glass.glassActive,
-                              items: const [
-                                (icon: Icons.chat_bubble_outlined, label: 'Chats'),
-                                (icon: Icons.play_circle_outlined, label: 'Instants'),
-                                (icon: Icons.call_outlined, label: 'Calls'),
-                                (icon: Icons.person_outlined, label: 'Profile'),
-                              ],
-                              selectedIndex: _tabIndex,
-                              onSelected: (i) => setState(() => _tabIndex = i),
-                            ),
-                          ),
-                        ),
-                      ),
+                    // Dark Trust dock: 56 high, 28 radius, 4px active dot. Its
+                    // footprint (56 + 14 below) is inside kGlassDockClearance,
+                    // so floating buttons keep their offset above it.
+                    ChatListDock(
+                      sideMargin: 24,
+                      bottomMargin: 0,
+                      items: [
+                        Semantics(label: 'Chats', child: Icon(Icons.chat_bubble_outlined)),
+                        Semantics(label: 'Instants', child: Icon(Icons.play_circle_outlined)),
+                        Semantics(label: 'Calls', child: Icon(Icons.call_outlined)),
+                        Semantics(label: 'Profile', child: Icon(Icons.person_outlined)),
+                      ],
+                      index: _tabIndex,
+                      onChanged: (i) => setState(() => _tabIndex = i),
                     ),
                   ],
                 ),
@@ -495,11 +476,27 @@ class CommunitiesHubScreen extends StatelessWidget {
     return DefaultTabController(
       length: 2,
       child: Scaffold(
+        backgroundColor: DarkTrust.canvas,
         appBar: AppBar(
-          title: const Text('Communities & Updates'),
-          bottom: const TabBar(
+          backgroundColor: DarkTrust.canvas,
+          foregroundColor: DarkTrust.text,
+          surfaceTintColor: Colors.transparent,
+          elevation: 0,
+          title: const Text(
+            'Communities & Updates',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+          ),
+          bottom: TabBar(
             isScrollable: true,
-            tabs: [
+            tabAlignment: TabAlignment.start,
+            dividerColor: DarkTrust.hairline,
+            indicatorColor: DarkTrust.accent,
+            labelColor: DarkTrust.accent,
+            unselectedLabelColor: DarkTrust.textSecondary,
+            labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            unselectedLabelStyle:
+                const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
+            tabs: const [
               Tab(text: 'Communities'),
               Tab(text: 'Stories'),
             ],
@@ -514,13 +511,6 @@ class CommunitiesHubScreen extends StatelessWidget {
       ),
     );
   }
-}
-/// Bottom safe-area inset in logical pixels, read from the view rather than
-/// MediaQuery: the shell strips bottom padding from the tab content so the dock
-/// can sample the page behind it, and a floating control still has to clear it.
-double viewBottomInset(BuildContext context) {
-  final view = View.of(context);
-  return view.padding.bottom / view.devicePixelRatio;
 }
 
 /// Wraps a floating action button so it sits clear of the shell's glass dock.

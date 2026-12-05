@@ -7,9 +7,10 @@ import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/security/security_service.dart';
+import '../../core/design/dark_trust_components.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/dark_trust.dart';
 import '../../core/glass/starter_prompts.dart';
-import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../auth/account_switcher.dart';
@@ -21,7 +22,12 @@ import '../ai/gemini_chat_screen.dart';
 import '../social/notes_widget.dart';
 import '../social/stories_screen.dart';
 import 'chat_screen.dart';
-import 'editorial_chat_list.dart';
+import 'widgets/chat_list/chat_list_empty.dart';
+import 'widgets/chat_list/chat_list_filters.dart';
+import 'widgets/chat_list/chat_list_new_chat_button.dart';
+import 'widgets/chat_list/chat_list_row.dart';
+import 'widgets/chat_list/chat_list_search_pill.dart';
+import 'widgets/chat_list/chat_list_view.dart';
 import 'message_requests_screen.dart';
 import 'find_friends_screen.dart';
 
@@ -106,6 +112,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   bool _showLockedVault = false;
   String _filter = 'all'; // all | unread | favorites | groups
   bool _showArchived = false;
+  final Set<String> _selected = {};
+  List<Conversation> _visible = const [];
   final Set<String> _archivedIds = {};
   final Map<String, DateTime> _mutedUntil = {};
   List<Map<String, dynamic>> _remoteUsers = [];
@@ -143,6 +151,14 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     }
     return _openConversationsStream ??=
         db.chatsDao.watchConversations(uid, includeLocked: false);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // Archive state lives in settings; without this the swipe-archive would
+    // look lost after a restart.
+    _loadArchiveMuteState();
   }
 
   @override
@@ -506,11 +522,195 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     );
   }
 
+  // ---- Selection mode and row actions --------------------------------------
+
+  bool get _selecting => _selected.isNotEmpty;
+
+  void _exitSelection() => setState(_selected.clear);
+
+  void _toggleSelected(String id) {
+    setState(() {
+      if (!_selected.remove(id)) _selected.add(id);
+    });
+  }
+
+  List<Conversation> _selectedConversations() =>
+      _visible.where((c) => _selected.contains(c.id)).toList();
+
+  Future<void> _pinConversations(LocalAccount me, List<Conversation> convs) async {
+    if (convs.isEmpty) return;
+    // One action for the set: unpin only when every chat is already pinned.
+    final pin = !convs.every((c) => c.isPinned);
+    final dao = ref.read(appDatabaseProvider).chatsDao;
+    for (final c in convs) {
+      await dao.togglePinChat(me.uid, c.id, pin);
+    }
+  }
+
+  Future<void> _archiveConversations(LocalAccount me, List<Conversation> convs) async {
+    for (final c in convs) {
+      await _setArchived(me, c, !_showArchived);
+    }
+  }
+
+  Future<void> _deleteConversations(LocalAccount me, List<Conversation> convs) async {
+    if (convs.isEmpty) return;
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final n = convs.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: DarkTrust.surface,
+        title: Text(
+          ar ? 'حذف المحادثة؟' : (n == 1 ? 'Delete this chat?' : 'Delete $n chats?'),
+          style: const TextStyle(color: DarkTrust.text),
+        ),
+        content: Text(
+          ar
+              ? 'ستُزال من قائمتك على هذا الجهاز.'
+              : 'It is removed from your list on this device.',
+          style: const TextStyle(color: DarkTrust.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(ar ? 'إلغاء' : 'Cancel',
+                style: const TextStyle(color: DarkTrust.textSecondary)),
+          ),
+          TextButton(
+            key: const Key('chat-list-confirm-delete'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(ar ? 'حذف' : 'Delete',
+                style: const TextStyle(color: DarkTrust.danger)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final dao = ref.read(appDatabaseProvider).chatsDao;
+    for (final c in convs) {
+      await dao.deleteConversation(me.uid, c.id);
+    }
+    if (mounted) setState(() => _selected.removeAll(convs.map((c) => c.id)));
+  }
+
+  PreferredSizeWidget _selectionBar(LocalAccount me) {
+    final convs = _selectedConversations();
+    final allPinned = convs.isNotEmpty && convs.every((c) => c.isPinned);
+    return AppBar(
+      backgroundColor: DarkTrust.canvas,
+      foregroundColor: DarkTrust.text,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      leading: IconButton(
+        tooltip: 'Cancel selection',
+        icon: const Icon(Icons.close_rounded),
+        onPressed: _exitSelection,
+      ),
+      title: Text('${_selected.length} selected',
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+      actions: [
+        IconButton(
+          key: const Key('chat-list-select-pin'),
+          tooltip: allPinned ? 'Unpin' : 'Pin',
+          icon: Icon(allPinned ? Icons.push_pin_rounded : Icons.push_pin_outlined),
+          onPressed: () async {
+            await _pinConversations(me, convs);
+            _exitSelection();
+          },
+        ),
+        IconButton(
+          key: const Key('chat-list-select-archive'),
+          tooltip: _showArchived ? 'Unarchive' : 'Archive',
+          icon: Icon(_showArchived ? Icons.unarchive_outlined : Icons.archive_outlined),
+          onPressed: () async {
+            await _archiveConversations(me, convs);
+            _exitSelection();
+          },
+        ),
+        IconButton(
+          key: const Key('chat-list-select-delete'),
+          tooltip: 'Delete',
+          icon: const Icon(Icons.delete_outline_rounded, color: DarkTrust.danger),
+          onPressed: () => _deleteConversations(me, convs),
+        ),
+        if (convs.length == 1)
+          IconButton(
+            tooltip: 'More',
+            icon: const Icon(Icons.more_vert_rounded),
+            onPressed: () => _showChatActions(me, convs.first),
+          ),
+      ],
+    );
+  }
+
+  Widget _emptyFor(bool isAr, bool firstRun) {
+    if (firstRun) {
+      return ChatListEmpty(
+        message: isAr ? 'ابدأ بشخص واحد.' : 'Start with one person.',
+        actionLabel: isAr ? 'محادثة جديدة' : 'New chat',
+        onAction: () => _startChat(context),
+        children: [
+          for (final prompt in starterPrompts)
+            ChatListPromptRow(
+              label: prompt.label(isAr),
+              onTap: () => _fillComposer(prompt.fill(isAr)),
+            ),
+        ],
+      );
+    }
+    final icon = _showLockedVault
+        ? Icons.lock_outline_rounded
+        : _showArchived
+            ? Icons.archive_outlined
+            : switch (_filter) {
+                'unread' => Icons.mark_chat_read_outlined,
+                'favorites' => Icons.star_outline_rounded,
+                'groups' => Icons.groups_outlined,
+                _ => Icons.forum_outlined,
+              };
+    final message = _showLockedVault
+        ? (isAr ? 'لا توجد محادثات مقفلة في الخزنة.' : 'No locked chats in your vault.')
+        : _showArchived
+            ? (isAr
+                ? 'لا توجد محادثات مؤرشفة بعد. مرّر أي محادثة لأرشفتها.'
+                : 'No archived chats yet. Swipe any chat to archive it.')
+            : switch (_filter) {
+                'unread' => isAr
+                    ? 'أنت على اطلاع بكل شيء — لا رسائل غير مقروءة.'
+                    : 'You are all caught up — no unread chats.',
+                'favorites' => isAr
+                    ? 'لا مفضلة بعد. حدّد الأصدقاء المقربين بنجمة لتراهم هنا.'
+                    : 'No favorites yet. Star close friends to pin them here.',
+                'groups' => isAr ? 'لا توجد مجموعات بعد.' : 'No groups yet.',
+                _ => isAr
+                    ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة.'
+                    : 'Search a @username above to start a conversation.',
+              };
+    return ChatListEmpty(message: message, icon: icon);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final base = Theme.of(context);
+    // Local palette: Dark Trust values for everything this screen draws,
+    // including the parts that read the ambient theme (header title, menus).
+    final theme = base.copyWith(
+      colorScheme: base.colorScheme.copyWith(
+        primary: DarkTrust.accent,
+        onSurface: DarkTrust.text,
+        onSurfaceVariant: DarkTrust.textSecondary,
+        surface: DarkTrust.canvas,
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: DarkTrust.surface,
+        textStyle: const TextStyle(color: DarkTrust.text),
+      ),
+    );
 
-    return StreamBuilder<List<LocalAccount>>(
+    return Theme(
+      data: theme,
+      child: StreamBuilder<List<LocalAccount>>(
       stream: _accountStream,
       builder: (context, accSnap) {
         final accounts = accSnap.data ?? [];
@@ -519,12 +719,22 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
 
-        final editorial = EditorialTokens.of(context);
-        return Scaffold(
-          // The paper is the page the glass samples: the dock's refraction has
-          // a surface to bend instead of a flat white sheet.
-          backgroundColor: editorial.paper,
-          appBar: AppBar(
+        final isAr = Localizations.localeOf(context).languageCode == 'ar';
+        final clearance = kGlassDockClearance + viewBottomInset(context);
+        return PopScope(
+          canPop: !_selecting,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && _selecting) _exitSelection();
+          },
+          child: Scaffold(
+          backgroundColor: DarkTrust.canvas,
+          appBar: _selecting
+              ? _selectionBar(me)
+              : AppBar(
+            backgroundColor: DarkTrust.canvas,
+            foregroundColor: DarkTrust.text,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
             titleSpacing: 16,
             title: ChatListHeaderTitle(
               avatar: me.avatar,
@@ -546,10 +756,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                   MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
                 ),
               ),
-              // Starred, the locked vault and Settings moved behind one menu.
-              // Five 48pt actions plus the avatar left the title about 100pt,
-              // which is why "Chat Pro" truncated to "Chat ..." and the handle
-              // was cut off under it.
+              // Starred, the locked vault and Settings live behind one menu so
+              // the title keeps room for the handle.
               PopupMenuButton<String>(
                 tooltip: 'More',
                 icon: const Icon(Icons.more_vert_rounded),
@@ -582,23 +790,18 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               ),
             ],
           ),
-          floatingActionButton: DockClearFab(
-            child: FloatingActionButton(
-              backgroundColor: theme.colorScheme.primary,
-              foregroundColor: theme.colorScheme.onPrimary,
-              tooltip: 'New Chat / Find Friends',
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
-              ),
-              child: const Icon(Icons.person_add_alt_1_rounded),
+          // New Chat floats above the shell's dock.
+          floatingActionButton: ChatListNewChatButton(
+            bottomClearance: clearance,
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
             ),
           ),
           body: Column(
             children: [
-              // Search Bar
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                child: TextField(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                child: ChatListSearchPill(
                   controller: _searchCtrl,
                   onChanged: (q) => _onSearchChanged(q, me.uid),
                   onSubmitted: (q) {
@@ -611,38 +814,35 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                       );
                     }
                   },
-                  decoration: InputDecoration(
-                    hintText: 'Search or ask anything',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: _searchCtrl.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.close_rounded),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              _onSearchChanged('', me.uid);
-                            },
-                          )
-                        : null,
-                  ),
+                  onClear: () {
+                    _searchCtrl.clear();
+                    _onSearchChanged('', me.uid);
+                  },
                 ),
               ),
 
-              // Prominent Instagram-Style 24h Notes Tray ("Your note" + Friends' active notes)
               if (!_searchingUsers) ...[
                 NotesTray(me: me),
-                const Divider(height: 8),
+                const Divider(height: 8, color: DarkTrust.hairlineSoft),
               ],
 
-              // Global @username Search Results
               if (_searchingUsers) ...[
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                   child: Row(
                     children: [
-                      Text('Global @username Directory', style: theme.textTheme.labelMedium),
+                      const Text(
+                        'Global @username Directory',
+                        style: TextStyle(fontSize: 12, color: DarkTrust.textSecondary),
+                      ),
                       if (_loadingRemote) ...[
                         const SizedBox(width: 8),
-                        const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
+                        const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: DarkTrust.accent),
+                        ),
                       ],
                     ],
                   ),
@@ -657,8 +857,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                       separatorBuilder: (_, __) => const SizedBox(width: 10),
                       itemBuilder: (_, i) {
                         final u = _remoteUsers[i];
-                        return FlatSurfaceCard(
+                        return DarkTrustCard(
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          radius: 14,
                           onTap: () => _startDirectChatWithUser(me, u),
                           child: Row(
                             children: [
@@ -670,18 +871,19 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                                 children: [
                                   Text(
                                     u['displayName'] as String? ?? 'User',
-                                    style: const TextStyle(fontWeight: FontWeight.w700),
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700, color: DarkTrust.text),
                                   ),
                                   Text(
                                     '@${u['username']}',
-                                    style: TextStyle(fontSize: 12, color: theme.colorScheme.primary),
+                                    style: const TextStyle(fontSize: 12, color: DarkTrust.accent),
                                   ),
                                 ],
                               ),
                               IconButton(
                                 tooltip: 'Add Friend',
-                                icon: Icon(Icons.person_add_alt_1_rounded,
-                                    size: 20, color: AppTheme.accentBlue),
+                                icon: const Icon(Icons.person_add_alt_1_rounded,
+                                    size: 20, color: DarkTrust.accent),
                                 onPressed: () async {
                                   try {
                                     await ref.read(friendServiceProvider).sendRequest(
@@ -708,59 +910,43 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                       },
                     ),
                   ),
-                const Divider(height: 16),
+                const Divider(height: 16, color: DarkTrust.hairlineSoft),
               ],
 
-              // WhatsApp-style filter chips + Archived row
               if (!_searchingUsers) ...[
-                SizedBox(
-                  height: 40,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    children: [
-                      for (final chip in const [
-                        ('all', 'All'),
-                        ('unread', 'Unread'),
-                        ('favorites', 'Favorites'),
-                        ('groups', 'Groups'),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            // No colour override: the chips take the seed, so
-                            // they match the profile's chips instead of being
-                            // teal here and violet there.
-                            label: Text(chip.$2),
-                            selected: _filter == chip.$1 && !_showArchived,
-                            onSelected: (_) => setState(() {
-                              _filter = chip.$1;
-                              _showArchived = false;
-                            }),
-                          ),
-                        ),
-                      ActionChip(
-                        avatar: const Icon(Icons.add_rounded, size: 16),
-                        label: const Text('New'),
-                        onPressed: () => _searchCtrl.text = '',
-                      ),
-                    ],
-                  ),
+                ChatListFilters(
+                  labels: const ['All', 'Unread', 'Favorites', 'Groups'],
+                  selected: _showArchived
+                      ? -1
+                      : const ['all', 'unread', 'favorites', 'groups'].indexOf(_filter),
+                  onSelected: (i) => setState(() {
+                    _filter = const ['all', 'unread', 'favorites', 'groups'][i];
+                    _showArchived = false;
+                  }),
                 ),
-                ListTile(
-                  dense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-                  leading: Icon(
-                    _showArchived ? Icons.unarchive_rounded : Icons.archive_outlined,
-                    size: 20,
-                    color: AppTheme.accentGreen,
-                  ),
-                  title: Text(_showArchived ? 'Archived (tap to go back)' : 'Archived'),
+                InkWell(
                   onTap: () => setState(() => _showArchived = !_showArchived),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _showArchived ? Icons.unarchive_outlined : Icons.archive_outlined,
+                          size: 20,
+                          color: DarkTrust.textSecondary,
+                        ),
+                        const SizedBox(width: 16),
+                        Text(
+                          _showArchived ? 'Archived (tap to go back)' : 'Archived',
+                          style: const TextStyle(fontSize: 14, color: DarkTrust.text),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
 
-              // Active / Pinned / Locked Conversations List
               Expanded(
                 child: StreamBuilder<List<Contact>>(
                   stream: _contactStream(me.uid),
@@ -784,99 +970,51 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                             _ => true,
                           };
                         }).toList();
-                        if (chats.isEmpty) {
-                          final isAr =
-                              Localizations.localeOf(context).languageCode == 'ar';
-                          // The first-run state is a quiet editorial page with
-                          // one real action. Filtered/archived/vault states
-                          // keep their explanatory copy.
-                          final firstRun = !_showLockedVault &&
-                              !_showArchived &&
-                              _filter == 'all' &&
-                              allChats.isEmpty;
-                          return EditorialChatList(
-                            rows: const [],
-                            title: isAr ? 'المحادثات' : 'Chats',
-                            dateline: DateFormat('EEEE · d MMMM')
-                                .format(DateTime.now())
-                                .toUpperCase(),
-                            countLine: '',
-                            onTap: (_) {},
-                            onLongPress: (_) {},
-                            empty: firstRun
-                                ? _FirstRunEmpty(
-                                    onStart: () => _startChat(context),
-                                    onPrompt: _fillComposer,
-                                  )
-                                : _EmptyNote(
-                                    icon: _showLockedVault
-                                        ? Icons.lock_rounded
-                                        : _showArchived
-                                            ? Icons.archive_outlined
-                                            : switch (_filter) {
-                                                'unread' => Icons.mark_chat_read_rounded,
-                                                'favorites' => Icons.star_outlined,
-                                                'groups' => Icons.groups_outlined,
-                                                _ => Icons.forum_outlined,
-                                              },
-                                    message: _showLockedVault
-                                        ? (isAr
-                                            ? 'لا توجد محادثات مقفلة في الخزنة.'
-                                            : 'No locked chats in your vault.')
-                                        : _showArchived
-                                            ? (isAr
-                                                ? 'لا توجد محادثات مؤرشفة بعد. اضغط مطولاً على أي محادثة لأرشفتها.'
-                                                : 'No archived chats yet. Long-press any chat to archive it.')
-                                            : switch (_filter) {
-                                                'unread' => isAr
-                                                    ? 'أنت على اطلاع بكل شيء — لا رسائل غير مقروءة.'
-                                                    : 'You are all caught up — no unread chats.',
-                                                'favorites' => isAr
-                                                    ? 'لا مفضلة بعد. حدّد الأصدقاء المقربين بنجمة لتراهم هنا.'
-                                                    : 'No favorites yet. Star close friends to pin them here.',
-                                                'groups' => isAr
-                                                    ? 'لا توجد مجموعات بعد.'
-                                                    : 'No groups yet.',
-                                                _ => isAr
-                                                    ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة.'
-                                                    : 'Search a @username above to start a conversation.',
-                                              },
-                                  ),
-                          );
-                        }
-
-                        final isArabic = Localizations.localeOf(context).languageCode == 'ar';
+                        _visible = chats;
+                        final firstRun = !_showLockedVault &&
+                            !_showArchived &&
+                            _filter == 'all' &&
+                            allChats.isEmpty;
                         final rows = [
                           for (final conv in chats)
-                            EditorialChatRow(
+                            ChatListRowData(
                               id: conv.id,
                               name: contactMap[conv.id]?.privateNickname ?? conv.title,
                               preview: conv.lastMessagePreview.isEmpty
-                                  ? (isArabic ? 'لا توجد رسائل بعد' : 'No messages yet')
+                                  ? (isAr ? 'لا توجد رسائل بعد' : 'No messages yet')
                                   : conv.lastMessagePreview,
                               timestamp: conv.lastMessageAt,
+                              avatar: conv.avatar,
                               unreadCount: conv.unreadCount,
+                              isPinned: conv.isPinned,
+                              isMuted: conv.isMuted || _isMutedNow(conv.id),
                             ),
                         ];
-                        final unread = chats.where((c) => c.unreadCount > 0).length;
-                        return EditorialChatList(
+                        Conversation byId(ChatListRowData r) =>
+                            chats.firstWhere((c) => c.id == r.id);
+                        return ChatListView(
                           rows: rows,
-                          title: isArabic ? 'المحادثات' : 'Chats',
-                          dateline: DateFormat('EEEE · d MMMM')
-                              .format(DateTime.now())
-                              .toUpperCase(),
-                          countLine: isArabic
-                              ? '${chats.length} محادثة · $unread غير مقروءة'
-                              : '${chats.length} ${chats.length == 1 ? 'conversation' : 'conversations'} · $unread unread',
-                          onTap: (i) => _openConversation(me, chats[i]),
-                          onLongPress: (i) => _showChatActions(me, chats[i]),
-                          scrollController: null,
-                          onNewChat: () => _startChat(context),
+                          selectedIds: _selected,
+                          archivedView: _showArchived,
+                          bottomPadding: clearance + 88,
+                          empty: _emptyFor(isAr, firstRun),
+                          onTap: (r) {
+                            if (_selecting) {
+                              _toggleSelected(r.id);
+                            } else {
+                              _openConversation(me, byId(r));
+                            }
+                          },
+                          onLongPress: (r) => _toggleSelected(r.id),
+                          onPin: (r) => _pinConversations(me, [byId(r)]),
+                          onArchive: (r) => _archiveConversations(me, [byId(r)]),
+                          onDelete: (r) => _deleteConversations(me, [byId(r)]),
                           onRequests: () => Navigator.of(context).push(
                             MaterialPageRoute<void>(
                               builder: (_) => MessageRequestsScreen(meUid: me.uid),
                             ),
                           ),
+                          requestsLabel: isAr ? 'الطلبات' : 'Requests',
                         );
                       },
                     );
@@ -885,108 +1023,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               ),
             ],
           ),
+          ),
         );
       },
-    );
-  }
-}
-
-/// First run: quiet editorial type, one line, then starter prompts, then the
-/// same New chat action the list header carries.
-///
-/// Ported from the harness design rather than copied: the harness hard-coded
-/// "FRIDAY, 4 DECEMBER" and its prompt rows only filled a dummy composer. Here
-/// the date comes from the clock, and a prompt opens a real thread with the
-/// sentence already in the composer, focused and unsent.
-class _FirstRunEmpty extends StatelessWidget {
-  const _FirstRunEmpty({required this.onStart, required this.onPrompt});
-
-  final VoidCallback onStart;
-
-  /// Called with the fuller sentence a prompt row fills the composer with.
-  final void Function(String fill) onPrompt;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EditorialTokens.of(context);
-    final ar = Localizations.localeOf(context).languageCode == 'ar';
-    final soft = t.ink.withValues(alpha: EditorialTokens.previewOpacity);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(
-            EditorialTokens.rowPaddingH,
-            20,
-            EditorialTokens.rowPaddingH,
-            18,
-          ),
-          child: Text(
-            ar ? 'ابدأ بشخص واحد.' : 'Start with one person.',
-            style: TextStyle(fontSize: 16, color: soft),
-          ),
-        ),
-        for (final prompt in starterPrompts)
-          StarterPromptRow(
-            label: prompt.label(ar),
-            tokens: t,
-            onTap: () => onPrompt(prompt.fill(ar)),
-          ),
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(
-            EditorialTokens.rowPaddingH - 4,
-            22,
-            EditorialTokens.rowPaddingH,
-            18,
-          ),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: NewChatAction(
-              onTap: onStart,
-              accent: t.accent,
-              underlined: true,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// A filtered, archived or locked list with nothing in it: the reason, no CTA.
-class _EmptyNote extends StatelessWidget {
-  const _EmptyNote({required this.icon, required this.message});
-
-  final IconData icon;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = EditorialTokens.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        EditorialTokens.rowPaddingH,
-        28,
-        EditorialTokens.rowPaddingH,
-        0,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 28, color: t.ink.withValues(alpha: 0.35)),
-          const SizedBox(height: 12),
-          Text(
-            message,
-            style: TextStyle(
-              fontSize: 15.5,
-              height: 1.4,
-              color: t.ink.withValues(alpha: EditorialTokens.previewOpacity),
-            ),
-          ),
-        ],
-      ),
+    ),
     );
   }
 }

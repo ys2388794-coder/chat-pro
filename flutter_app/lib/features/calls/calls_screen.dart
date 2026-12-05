@@ -4,15 +4,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
-import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
-import '../../core/glass/liquid_glass_surface.dart';
+import '../../core/design/dark_trust_components.dart';
 import '../../core/network/relay_repository.dart';
-import '../../core/network/webrtc_p2p_service.dart';
-import '../../core/router/app_router.dart';
 import '../../core/supabase/supabase_service.dart';
-import '../../core/theme/app_theme.dart';
-import '../../core/widgets/editorial_states.dart';
+import '../../core/theme/dark_trust.dart';
+import 'call_screen.dart';
+import 'new_call_button.dart';
 
 @visibleForTesting
 class CallsPreview {
@@ -46,14 +44,22 @@ class CallsPreviewPeer {
 /// Start a call with a Hide pill, and a green phone-plus FAB. Weights stay at
 /// w500 or below, targets are 48dp or more, strings are bilingual.
 class CallsScreen extends ConsumerStatefulWidget {
-  const CallsScreen({super.key}) : _preview = null;
+  const CallsScreen({super.key})
+    : _preview = null,
+      _callBuilder = null;
 
   /// Renders fixed rows without touching the database or Supabase. Used by the
   /// render test only.
   @visibleForTesting
-  const CallsScreen.preview({super.key, required CallsPreview preview}) : _preview = preview;
+  const CallsScreen.preview({
+    super.key,
+    required CallsPreview preview,
+    Widget Function(String peerUid, String name, String avatar, bool video)? callBuilder,
+  }) : _preview = preview,
+       _callBuilder = callBuilder;
 
   final CallsPreview? _preview;
+  final Widget Function(String peerUid, String name, String avatar, bool video)? _callBuilder;
 
   @override
   ConsumerState<CallsScreen> createState() => _CallsScreenState();
@@ -164,32 +170,21 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     await _load();
   }
 
-  Future<void> _startCall(String peerUid, String kind) async {
-    final meUid = _meUid;
-    if (meUid == null) return;
-    try {
-      await ref.read(webRtcP2pServiceProvider).connectToPeer(meUid, peerUid);
-      final supabase = ref.read(supabaseServiceProvider);
-      await supabase.ensureInitialized();
-      await supabase.client.from('calls').insert({
-        'caller_id': meUid,
-        'callee_id': peerUid,
-        'kind': kind,
-        'direction': 'outgoing',
-        'status': 'completed',
-      });
-      unawaited(_load());
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_isArabic ? 'جارٍ الاتصال الآمن…' : 'Connecting securely…')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))));
-      }
-    }
+  /// Opens the real call screen. It places the call, shows ringing, active and
+  /// ended states, and writes the call log row itself when the call connected.
+  Future<void> _startCall(String peerUid, String kind, {String? name, String avatar = ''}) async {
+    if (_meUid == null) return;
+    final video = kind == 'video';
+    final title = name ?? _nameFor(peerUid);
+    final custom = widget._callBuilder;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => custom != null
+            ? custom(peerUid, title, avatar, video)
+            : CallScreen(peerUid: peerUid, title: title, avatar: avatar, video: video),
+      ),
+    );
+    if (mounted && widget._preview == null) unawaited(_load());
   }
 
   /// Contact sheet. [favoritesOnly] lists close friends, longest streak first;
@@ -208,6 +203,10 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     final picked = await showModalBottomSheet<_Peer>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: DarkTrust.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (ctx) {
         var query = '';
         return StatefulBuilder(
@@ -234,7 +233,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                             ? (ar ? 'المفضلة' : 'Favorites')
                             : (ar ? 'اختر جهة اتصال' : 'Choose a contact'),
                         style: Theme.of(ctx).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w500),
+                            ?.copyWith(fontWeight: FontWeight.w500, color: DarkTrust.text),
                       ),
                     ),
                     if (searchable)
@@ -242,12 +241,28 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                         child: TextField(
                           autofocus: true,
+                          style: const TextStyle(color: DarkTrust.text),
                           onChanged: (v) => setSheet(() => query = v.trim().toLowerCase()),
                           decoration: InputDecoration(
                             hintText: ar
                                 ? 'ابحث بالاسم أو اسم المستخدم'
                                 : 'Search name or username',
-                            prefixIcon: const Icon(Icons.search_rounded),
+                            hintStyle: const TextStyle(color: DarkTrust.textTertiary),
+                            prefixIcon: const Icon(Icons.search_rounded, color: DarkTrust.textSecondary),
+                            filled: true,
+                            fillColor: DarkTrust.canvas,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: const BorderSide(color: DarkTrust.hairline),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: const BorderSide(color: DarkTrust.hairline),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: const BorderSide(color: DarkTrust.accent),
+                            ),
                           ),
                         ),
                       ),
@@ -262,7 +277,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                                           : 'No favorites yet. Add close friends from a contact\'s info.')
                                     : (ar ? 'لا توجد جهات اتصال' : 'No contacts found'),
                                 style: Theme.of(ctx).textTheme.bodyMedium
-                                    ?.copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                                    ?.copyWith(color: DarkTrust.textSecondary),
                               ),
                             )
                           : ListView(
@@ -272,8 +287,13 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                                   ListTile(
                                     minVerticalPadding: 8,
                                     leading: _avatar(ctx, c.name, c.avatar, 44),
-                                    title: Text(c.name),
-                                    subtitle: c.username.isEmpty ? null : Text('@${c.username}'),
+                                    title: Text(c.name, style: const TextStyle(color: DarkTrust.text)),
+                                    subtitle: c.username.isEmpty
+                                        ? null
+                                        : Text(
+                                            '@${c.username}',
+                                            style: const TextStyle(color: DarkTrust.textSecondary),
+                                          ),
                                     onTap: () => Navigator.of(ctx).pop(c),
                                   ),
                               ],
@@ -287,23 +307,24 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
         );
       },
     );
-    if (picked != null) await _startCall(picked.peerUid, kind);
+    if (picked != null) {
+      await _startCall(picked.peerUid, kind, name: picked.name, avatar: picked.avatar);
+    }
   }
 
   /// Round avatar. TODO(avatars): swap for the shared UserAvatar once it is in
   /// the tree; this is the only call site on this screen. Until then an http(s)
   /// value falls back to the initial rather than printing the URL.
   Widget _avatar(BuildContext context, String name, String value, double size) {
-    final scheme = Theme.of(context).colorScheme;
     final isUrl = value.startsWith('http://') || value.startsWith('https://');
     final Widget child;
     if (value.isEmpty) {
-      child = Icon(Icons.person_rounded, size: size * 0.5, color: scheme.onSurfaceVariant);
+      child = Icon(Icons.person_rounded, size: size * 0.5, color: DarkTrust.textSecondary);
     } else if (isUrl) {
       final initial = name.trim().isEmpty ? '?' : name.trim().characters.first.toUpperCase();
       child = Text(
         initial,
-        style: TextStyle(fontSize: size * 0.4, color: scheme.onSurface),
+        style: TextStyle(fontSize: size * 0.4, color: DarkTrust.text),
       );
     } else {
       child = Text(value, style: TextStyle(fontSize: size * 0.45));
@@ -312,7 +333,11 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
       width: size,
       height: size,
       alignment: Alignment.center,
-      decoration: BoxDecoration(color: scheme.surfaceContainerHigh, shape: BoxShape.circle),
+      decoration: BoxDecoration(
+        color: DarkTrust.surface,
+        shape: BoxShape.circle,
+        border: Border.all(color: DarkTrust.hairline),
+      ),
       child: child,
     );
   }
@@ -337,140 +362,241 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final ar = _isArabic;
-    final sectionStyle = theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w500);
+    final sectionStyle = theme.textTheme.titleMedium?.copyWith(
+      fontWeight: FontWeight.w500,
+      color: DarkTrust.text,
+    );
+    final empty = _calls.isEmpty;
     return Scaffold(
+      backgroundColor: DarkTrust.canvas,
       appBar: AppBar(
+        backgroundColor: DarkTrust.canvas,
+        surfaceTintColor: Colors.transparent,
+        foregroundColor: DarkTrust.text,
         title: Text(
           ar ? 'المكالمات' : 'Calls',
-          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w500),
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w500,
+            color: DarkTrust.text,
+          ),
         ),
         actions: [
           PopupMenuButton<String>(
             tooltip: ar ? 'المزيد' : 'More',
-            child: const SizedBox(width: 48, height: 48, child: Icon(Icons.more_vert_rounded)),
+            color: DarkTrust.surface,
+            child: const SizedBox(
+              width: 48,
+              height: 48,
+              child: Icon(Icons.more_vert_rounded, color: DarkTrust.text),
+            ),
             onSelected: (_) => _load(),
             itemBuilder: (_) => [
-              PopupMenuItem<String>(value: 'refresh', child: Text(ar ? 'تحديث' : 'Refresh')),
+              PopupMenuItem<String>(
+                value: 'refresh',
+                child: Text(ar ? 'تحديث' : 'Refresh', style: const TextStyle(color: DarkTrust.text)),
+              ),
             ],
           ),
         ],
       ),
-      floatingActionButton: DockClearFab(
-        child: FloatingActionButton(
-          backgroundColor: AppTheme.accentGreen,
-          tooltip: ar ? 'مكالمة جديدة' : 'New call',
-          onPressed: () => _pickContactAndCall(),
-          child: const Icon(Icons.add_call, color: Colors.white),
-        ),
-      ),
-      body: ListView(
-        // Clears the floating glass navigation pill.
-        padding: const EdgeInsets.only(bottom: 116),
+      // The button lives in the body, not in Scaffold.floatingActionButton: the
+      // shell's dock paints above the tab, so it is positioned from the dock's
+      // own footprint (see callsNewCallButtonBottom).
+      body: Stack(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                _action(context, Icons.call_rounded, ar ? 'اتصال' : 'Call', _pickContactAndCall),
-                _action(
-                  context,
-                  Icons.search_rounded,
-                  ar ? 'بحث' : 'Search',
-                  () => _pickContactAndCall(searchable: true),
+          ListView(
+            padding: const EdgeInsets.only(bottom: 116),
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                child: Row(
+                  children: [
+                    _action(Icons.call_rounded, ar ? 'اتصال' : 'Call', 'calls-action-call',
+                        _pickContactAndCall),
+                    _action(
+                      Icons.videocam_rounded,
+                      ar ? 'فيديو' : 'Video',
+                      'calls-action-video',
+                      () => _pickContactAndCall(kind: 'video'),
+                    ),
+                    _action(
+                      Icons.search_rounded,
+                      ar ? 'بحث' : 'Search',
+                      'calls-action-search',
+                      () => _pickContactAndCall(searchable: true),
+                    ),
+                    _action(
+                      Icons.favorite_rounded,
+                      ar ? 'المفضلة' : 'Favorites',
+                      'calls-action-favorites',
+                      () => _pickContactAndCall(favoritesOnly: true),
+                    ),
+                  ],
                 ),
-                _action(
-                  context,
-                  Icons.favorite_rounded,
-                  ar ? 'المفضلة' : 'Favorites',
-                  () => _pickContactAndCall(favoritesOnly: true),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(20, 16, 20, 4),
-            child: Text(ar ? 'الأخيرة' : 'Recent', style: sectionStyle),
-          ),
-          if (_loading || _error != null || _calls.isEmpty)
-            EditorialStateView(
-              phase: resolveEditorialPhase(loading: _loading, empty: _calls.isEmpty, error: _error),
-              headline: ar ? 'لا مكالمات بعد' : 'No calls yet',
-              body: ar
-                  ? 'المكالمات التي تجريها وتستقبلها ستظهر هنا.'
-                  : 'Calls you make and receive will appear here.',
-              failureHeadline: ar ? 'تعذّر تحميل المكالمات' : "Couldn't load calls",
-              failureBody: ar
-                  ? 'تحقّق من الاتصال وحاول مرة أخرى.'
-                  : 'Check your connection and try again.',
-              actionLabel: ar ? 'إعادة المحاولة' : 'Retry',
-              onAction: _retry,
-              populated: const SizedBox.shrink(),
-            )
-          else
-            for (final call in _calls) _callTile(context, call),
-          if (_peers.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 12, 4),
-              child: Row(
-                children: [
-                  Expanded(child: Text(ar ? 'ابدأ مكالمة' : 'Start a call', style: sectionStyle)),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => setState(() => _hideContacts = !_hideContacts),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 48, minWidth: 64),
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(24),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(20, 16, 20, 8),
+                child: Text(ar ? 'الأخيرة' : 'Recent', style: sectionStyle),
+              ),
+              if (_loading && empty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 48),
+                  child: Center(child: DarkTrustProgressRing(size: 32)),
+                )
+              else if (_error != null && empty)
+                _failure(ar)
+              else if (empty)
+                _emptyState(ar)
+              else
+                for (final call in _calls) _callTile(context, call),
+              if (_peers.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 12, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(ar ? 'ابدأ مكالمة' : 'Start a call', style: sectionStyle),
                       ),
-                      child: Text(
-                        _hideContacts ? (ar ? 'إظهار' : 'Show') : (ar ? 'إخفاء' : 'Hide'),
-                        style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w500),
+                      DarkTrustPressScale(
+                        onTap: () => setState(() => _hideContacts = !_hideContacts),
+                        child: Container(
+                          constraints: const BoxConstraints(minHeight: 48, minWidth: 64),
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: DarkTrust.surface,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: DarkTrust.hairline),
+                          ),
+                          child: Text(
+                            _hideContacts ? (ar ? 'إظهار' : 'Show') : (ar ? 'إخفاء' : 'Hide'),
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              fontWeight: FontWeight.w500,
+                              color: DarkTrust.text,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!_hideContacts)
+                  for (final p in _peers)
+                    ListTile(
+                      minVerticalPadding: 8,
+                      leading: _avatar(context, p.name, p.avatar, 44),
+                      title: Text(
+                        p.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: DarkTrust.text),
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                            tooltip: ar ? 'مكالمة فيديو' : 'Video call',
+                            icon: const Icon(Icons.videocam_rounded, color: DarkTrust.accent),
+                            onPressed: () =>
+                                _startCall(p.peerUid, 'video', name: p.name, avatar: p.avatar),
+                          ),
+                          IconButton(
+                            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                            tooltip: ar ? 'اتصال' : 'Call',
+                            icon: const Icon(Icons.call_rounded, color: DarkTrust.accent),
+                            onPressed: () =>
+                                _startCall(p.peerUid, 'voice', name: p.name, avatar: p.avatar),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            if (!_hideContacts)
-              for (final p in _peers)
-                ListTile(
-                  minVerticalPadding: 8,
-                  leading: _avatar(context, p.name, p.avatar, 44),
-                  title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: IconButton(
-                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                    tooltip: ar ? 'اتصال' : 'Call',
-                    icon: const Icon(Icons.call_rounded),
-                    onPressed: () => _startCall(p.peerUid, 'voice'),
-                  ),
-                ),
-          ],
+              ],
+            ],
+          ),
+          CallsNewCallButton(
+            tooltip: ar ? 'مكالمة جديدة' : 'New call',
+            onPressed: () => _pickContactAndCall(),
+          ),
         ],
       ),
     );
   }
 
-  Widget _action(BuildContext context, IconData icon, String label, VoidCallback onTap) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+  Widget _emptyState(bool ar) => Padding(
+    key: const ValueKey('calls-empty'),
+    padding: const EdgeInsets.fromLTRB(32, 24, 32, 24),
+    child: Column(
+      children: [
+        const DarkTrustOrbitalEmpty(size: 200, icon: Icons.call_outlined),
+        const SizedBox(height: 16),
+        Text(
+          ar ? 'لا مكالمات بعد' : 'No calls yet',
+          style: const TextStyle(
+            color: DarkTrust.text,
+            fontSize: 18,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          ar
+              ? 'المكالمات التي تجريها وتستقبلها ستظهر هنا.'
+              : 'Calls you make and receive will appear here.',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: DarkTrust.textSecondary, fontSize: 14),
+        ),
+      ],
+    ),
+  );
+
+  Widget _failure(bool ar) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+    child: Column(
+      children: [
+        DarkTrustBanner(
+          message: ar ? 'تعذّر تحميل المكالمات' : "Couldn't load calls",
+        ),
+        const SizedBox(height: 12),
+        DarkTrustPressScale(
+          onTap: _retry,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48, minWidth: 120),
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: DarkTrust.accent,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Text(
+              ar ? 'إعادة المحاولة' : 'Retry',
+              style: const TextStyle(color: DarkTrust.canvas, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _action(IconData icon, String label, String key, VoidCallback onTap) {
     return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+      child: DarkTrustPressScale(
         onTap: onTap,
         child: Padding(
+          key: ValueKey(key),
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Column(
             children: [
-              LiquidGlassSurface(
-                borderRadius: 32,
-                width: 64,
-                height: 64,
-                child: Icon(icon, color: scheme.onSurface, size: 26),
+              Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  color: DarkTrust.surface,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: DarkTrust.hairline),
+                ),
+                child: Icon(icon, color: DarkTrust.accent, size: 26),
               ),
               const SizedBox(height: 8),
               Text(
@@ -478,8 +604,9 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
+                style: const TextStyle(
+                  color: DarkTrust.textSecondary,
+                  fontSize: 12,
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -492,7 +619,6 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
 
   Widget _callTile(BuildContext context, Map<String, dynamic> call) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final ar = _isArabic;
     final meUid = _meUid ?? '';
     final outgoing = call['caller_id'] == meUid;
@@ -502,7 +628,6 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     final created = DateTime.tryParse(call['created_at'] as String? ?? '')?.toLocal();
     final missed = status == 'missed' || status == 'declined';
     final sec = call['duration_sec'] as int? ?? 0;
-    // A duration only when the call has one; otherwise the status stands alone.
     final statusWord = switch (status) {
       'failed' => ar ? 'فشلت' : 'Failed',
       'cancelled' || 'canceled' => ar ? 'أُلغيت' : 'Cancelled',
@@ -514,6 +639,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     ].join(' · ');
     final name = _nameFor(other);
     final avatar = _profiles[other]?['avatar'] as String? ?? '';
+    final bad = missed || status == 'failed';
 
     return ListTile(
       minVerticalPadding: 8,
@@ -524,7 +650,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontWeight: FontWeight.w500,
-          color: missed && !outgoing ? scheme.error : null,
+          color: missed && !outgoing ? DarkTrust.danger : DarkTrust.text,
         ),
       ),
       subtitle: Row(
@@ -532,7 +658,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
           Icon(
             outgoing ? Icons.call_made_rounded : Icons.call_received_rounded,
             size: 15,
-            color: missed ? scheme.error : AppTheme.accentGreen,
+            color: bad ? DarkTrust.danger : DarkTrust.accent,
           ),
           const SizedBox(width: 5),
           Flexible(
@@ -540,7 +666,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
               detail,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall,
+              style: theme.textTheme.bodySmall?.copyWith(color: DarkTrust.textSecondary),
             ),
           ),
         ],
@@ -548,8 +674,11 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
       trailing: IconButton(
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         tooltip: kind == 'video' ? (ar ? 'مكالمة فيديو' : 'Video call') : (ar ? 'اتصال' : 'Call'),
-        icon: Icon(kind == 'video' ? Icons.videocam_rounded : Icons.call_rounded),
-        onPressed: () => _startCall(other, kind),
+        icon: Icon(
+          kind == 'video' ? Icons.videocam_rounded : Icons.call_rounded,
+          color: DarkTrust.accent,
+        ),
+        onPressed: () => _startCall(other, kind, name: name, avatar: avatar),
       ),
     );
   }

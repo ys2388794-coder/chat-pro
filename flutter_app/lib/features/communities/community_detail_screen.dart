@@ -3,39 +3,30 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
-import '../../core/supabase/supabase_service.dart';
-import '../../core/theme/editorial_tokens.dart';
+import '../../core/design/dark_trust_components.dart';
+import '../../core/theme/dark_trust.dart';
 import '../chats/chat_screen.dart';
-
-const double _kTouch = 48;
-
-/// In-code bilingual strings, the app's pattern until ARB lands.
-String _t(BuildContext context, String en, String ar) =>
-    Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
-
-TextStyle _metaStyle(EditorialTokens t) =>
-    TextStyle(fontSize: EditorialTokens.previewSize, fontWeight: FontWeight.w400, color: t.inkFaint);
-
-TextStyle _datelineStyle(EditorialTokens t) => TextStyle(
-      fontSize: EditorialTokens.datelineSize,
-      fontWeight: FontWeight.w500,
-      letterSpacing: EditorialTokens.datelineTracking,
-      color: t.inkFaint,
-    );
-
-Color _rule(EditorialTokens t) => t.ruleInk.withValues(alpha: EditorialTokens.dividerOpacity);
+import 'communities_repository.dart';
+import 'communities_widgets.dart';
 
 /// One community, WhatsApp-community style: the community is the container and
-/// its groups live inside it. Backed by `community_channels`, which already
-/// holds any number of rows per community, so this is a screen change only.
+/// its groups (channels) live inside it. Backed by `community_channels`.
 ///
 /// A channel still opens the chat on the synthetic id `com_<community>_<channel>`
-/// it has always used, so existing channel history is not orphaned.
+/// it has always used, so existing channel history is not orphaned. Those chats
+/// are plaintext; this screen never shows a lock or a disappearing-message mark.
 class CommunityDetailScreen extends ConsumerStatefulWidget {
-  const CommunityDetailScreen({super.key, required this.community});
+  const CommunityDetailScreen({
+    super.key,
+    required this.community,
+    this.repository = const SupabaseCommunitiesRepository(),
+  });
 
   /// The `communities` row this page was opened from.
   final Map<String, dynamic> community;
+
+  /// Data source. Tests pass a fake; the app uses Supabase.
+  final CommunitiesRepository repository;
 
   @override
   ConsumerState<CommunityDetailScreen> createState() => _CommunityDetailScreenState();
@@ -44,6 +35,7 @@ class CommunityDetailScreen extends ConsumerStatefulWidget {
 class _CommunityDetailScreenState extends ConsumerState<CommunityDetailScreen> {
   List<Map<String, dynamic>> _groups = [];
   bool _loading = true;
+  bool _failed = false;
   bool _joined = false;
   bool _busy = false;
 
@@ -57,58 +49,37 @@ class _CommunityDetailScreenState extends ConsumerState<CommunityDetailScreen> {
   }
 
   Future<void> _load() async {
+    if (mounted) setState(() => _failed = false);
     try {
-      await supabaseService.ensureInitialized();
       final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
-      final rows = await supabaseService.client
-          .from('community_channels')
-          .select()
-          .eq('community_id', _communityId)
-          .order('created_at');
-      var joined = false;
-      if (me != null) {
-        final mine = await supabaseService.client
-            .from('community_members')
-            .select('user_id')
-            .eq('community_id', _communityId)
-            .eq('user_id', me.uid)
-            .maybeSingle();
-        joined = mine != null;
-      }
+      final rows = await widget.repository.listChannels(_communityId);
+      final joined = me == null ? false : await widget.repository.isMember(_communityId, me.uid);
       if (!mounted) return;
       setState(() {
-        _groups = (rows as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+        _groups = rows;
         _joined = joined;
         _loading = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
     }
   }
 
   Future<void> _join() async {
     setState(() => _busy = true);
     try {
-      await supabaseService.ensureInitialized();
       final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
       if (me == null) return;
-      final existing = await supabaseService.client
-          .from('community_members')
-          .select('user_id')
-          .eq('community_id', _communityId)
-          .eq('user_id', me.uid)
-          .maybeSingle();
-      if (existing == null) {
-        await supabaseService.client.from('community_members').insert({
-          'community_id': _communityId,
-          'user_id': me.uid,
-          'role': 'member',
-        });
-        final count = (widget.community['member_count'] as int? ?? 1) + 1;
-        await supabaseService.client
-            .from('communities')
-            .update({'member_count': count}).eq('id', _communityId);
-      }
+      await widget.repository.join(
+        communityId: _communityId,
+        userId: me.uid,
+        newMemberCount: (widget.community['member_count'] as int? ?? 1) + 1,
+      );
       if (mounted) setState(() => _joined = true);
     } catch (_) {
       // Reading the groups still works for public communities.
@@ -119,52 +90,34 @@ class _CommunityDetailScreenState extends ConsumerState<CommunityDetailScreen> {
 
   Future<void> _createGroup() async {
     final nameCtrl = TextEditingController();
-    final t = EditorialTokens.of(context);
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(_t(ctx, 'New group in $_name', 'مجموعة جديدة في $_name')),
-        content: TextField(
+    await showComDialog(
+      context,
+      title: comT(context, 'New group in $_name', 'مجموعة جديدة في $_name'),
+      confirmLabel: comT(context, 'Create', 'إنشاء'),
+      fields: [
+        TextField(
           controller: nameCtrl,
           autofocus: true,
+          style: const TextStyle(color: DarkTrust.text),
           textCapitalization: TextCapitalization.sentences,
-          decoration: InputDecoration(labelText: _t(ctx, 'Group name', 'اسم المجموعة')),
+          decoration: comField(comT(context, 'Group name', 'اسم المجموعة')),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text(_t(ctx, 'Cancel', 'إلغاء')),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: t.ink,
-              foregroundColor: t.paper,
-              shape: const RoundedRectangleBorder(),
-            ),
-            onPressed: () async {
-              final name = nameCtrl.text.trim();
-              if (name.isEmpty) return;
-              try {
-                await supabaseService.ensureInitialized();
-                await supabaseService.client.from('community_channels').insert({
-                  'community_id': _communityId,
-                  'name': name,
-                  'kind': 'discussion',
-                });
-                if (ctx.mounted) Navigator.of(ctx).pop();
-                await _load();
-              } catch (e) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(content: Text(friendlyErrorMessage(e, isArabic: false))),
-                  );
-                }
-              }
-            },
-            child: Text(_t(ctx, 'Create', 'إنشاء')),
-          ),
-        ],
-      ),
+      ],
+      onConfirm: (ctx) async {
+        final name = nameCtrl.text.trim();
+        if (name.isEmpty) return;
+        try {
+          await widget.repository.createChannel(_communityId, name);
+          if (ctx.mounted) Navigator.of(ctx).pop();
+          await _load();
+        } catch (e) {
+          if (ctx.mounted) {
+            ScaffoldMessenger.of(ctx).showSnackBar(
+              SnackBar(content: Text(friendlyErrorMessage(e, isArabic: false))),
+            );
+          }
+        }
+      },
     );
     nameCtrl.dispose();
   }
@@ -186,33 +139,29 @@ class _CommunityDetailScreenState extends ConsumerState<CommunityDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final t = EditorialTokens.of(context);
     final count = widget.community['member_count'] as int? ?? 1;
     final description = (widget.community['description'] as String? ?? '').trim();
 
     return Scaffold(
-      backgroundColor: t.paper,
+      backgroundColor: DarkTrust.canvas,
       body: SafeArea(
         bottom: false,
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(
-                    EditorialTokens.rowPaddingH - 12, 4, EditorialTokens.rowPaddingH - 12, 0),
+                padding: const EdgeInsetsDirectional.fromSTEB(8, 4, 8, 0),
                 child: Row(
                   children: [
-                    IconButton(
-                      tooltip: _t(context, 'Back', 'رجوع'),
-                      constraints: const BoxConstraints(minWidth: _kTouch, minHeight: _kTouch),
-                      icon: Icon(Icons.arrow_back_outlined, color: t.ink),
+                    ComIconButton(
+                      tooltip: comT(context, 'Back', 'رجوع'),
+                      icon: Icons.arrow_back_outlined,
                       onPressed: () => Navigator.of(context).maybePop(),
                     ),
                     const Spacer(),
-                    IconButton(
-                      tooltip: _t(context, 'New group', 'مجموعة جديدة'),
-                      constraints: const BoxConstraints(minWidth: _kTouch, minHeight: _kTouch),
-                      icon: Icon(Icons.group_add_outlined, color: t.ink),
+                    ComIconButton(
+                      tooltip: comT(context, 'New group', 'مجموعة جديدة'),
+                      icon: Icons.group_add_outlined,
                       onPressed: _createGroup,
                     ),
                   ],
@@ -221,8 +170,7 @@ class _CommunityDetailScreenState extends ConsumerState<CommunityDetailScreen> {
             ),
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(
-                    EditorialTokens.rowPaddingH, 0, EditorialTokens.rowPaddingH, 18),
+                padding: const EdgeInsetsDirectional.fromSTEB(20, 0, 20, 18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -232,35 +180,28 @@ class _CommunityDetailScreenState extends ConsumerState<CommunityDetailScreen> {
                         _name,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 34,
-                          fontWeight: FontWeight.w300,
-                          letterSpacing: -0.8,
-                          height: 1.1,
-                          color: t.ink,
+                        style: const TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w600,
+                          height: 1.15,
+                          color: DarkTrust.text,
                         ),
                       ),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      _t(context, '$count / 5,000 members', '$count / 5,000 عضو'),
-                      style: _datelineStyle(t),
+                      comT(context, '$count / 5,000 members', '$count / 5,000 عضو'),
+                      style: comLabelStyle,
                     ),
                     if (description.isNotEmpty) ...[
                       const SizedBox(height: 10),
-                      Text(description, style: _metaStyle(t)),
+                      Text(description, style: comMetaStyle),
                     ],
                     if (!_joined) ...[
                       const SizedBox(height: 16),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: t.ink,
-                          foregroundColor: t.paper,
-                          minimumSize: const Size(_kTouch, _kTouch),
-                          shape: const RoundedRectangleBorder(),
-                        ),
+                      ComPrimaryButton(
+                        label: comT(context, 'Join community', 'انضم إلى المجتمع'),
                         onPressed: _busy ? null : _join,
-                        child: Text(_t(context, 'Join community', 'انضم إلى المجتمع')),
                       ),
                     ],
                   ],
@@ -268,131 +209,76 @@ class _CommunityDetailScreenState extends ConsumerState<CommunityDetailScreen> {
               ),
             ),
             SliverToBoxAdapter(
-              child: Divider(
-                height: EditorialTokens.dividerThickness,
-                thickness: EditorialTokens.dividerThickness,
-                indent: EditorialTokens.rowPaddingH,
-                endIndent: EditorialTokens.rowPaddingH,
-                color: _rule(t),
-              ),
-            ),
-            SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(
-                    EditorialTokens.rowPaddingH, 18, EditorialTokens.rowPaddingH, 8),
-                child: Text(_t(context, 'GROUPS', 'المجموعات'), style: _datelineStyle(t)),
+                padding: const EdgeInsetsDirectional.fromSTEB(20, 0, 20, 8),
+                child: Text(comT(context, 'GROUPS', 'المجموعات'), style: comLabelStyle),
               ),
             ),
             if (_loading)
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.symmetric(vertical: 32),
-                  child: Center(child: CircularProgressIndicator()),
+                  child: Center(child: DarkTrustProgressRing()),
                 ),
               )
+            else if (_failed)
+              SliverToBoxAdapter(child: ComLoadError(onRetry: _load))
             else if (_groups.isEmpty)
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(
-                      EditorialTokens.rowPaddingH, 8, EditorialTokens.rowPaddingH, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _t(context, 'No groups yet', 'لا مجموعات بعد'),
-                        style: TextStyle(
-                          fontSize: EditorialTokens.nameSize,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: EditorialTokens.nameTracking,
-                          color: t.ink,
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: DarkTrustCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(comT(context, 'No groups yet', 'لا مجموعات بعد'), style: comNameStyle),
+                        const SizedBox(height: 6),
+                        Text(
+                          comT(context, 'Groups you add to this community live here.',
+                              'المجموعات التي تضيفها إلى هذا المجتمع تظهر هنا.'),
+                          style: comMetaStyle,
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        _t(context, 'Groups you add to this community live here.',
-                            'المجموعات التي تضيفها إلى هذا المجتمع تظهر هنا.'),
-                        style: _metaStyle(t),
-                      ),
-                      const SizedBox(height: 8),
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          foregroundColor: t.accent,
-                          minimumSize: const Size(_kTouch, _kTouch),
+                        const SizedBox(height: 8),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: DarkTrust.accent,
+                            minimumSize: const Size(DarkTrust.minTapTarget, DarkTrust.minTapTarget),
+                          ),
+                          onPressed: _createGroup,
+                          child: Text(comT(context, 'Create the first group', 'أنشئ أول مجموعة')),
                         ),
-                        onPressed: _createGroup,
-                        child: Text(_t(context, 'Create the first group', 'أنشئ أول مجموعة')),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               )
             else
               SliverList.builder(
                 itemCount: _groups.length,
-                itemBuilder: (_, i) => _groupRow(context, t, _groups[i]),
+                itemBuilder: (_, i) => _groupRow(context, _groups[i]),
               ),
-            const SliverToBoxAdapter(
-              child: SizedBox(height: EditorialTokens.listBottomPadding),
-            ),
+            const SliverToBoxAdapter(child: PlaintextNote()),
+            const SliverToBoxAdapter(child: SizedBox(height: 96)),
           ],
         ),
       ),
     );
   }
 
-  Widget _groupRow(BuildContext context, EditorialTokens t, Map<String, dynamic> group) {
+  Widget _groupRow(BuildContext context, Map<String, dynamic> group) {
     final isAnnouncement = (group['kind'] as String? ?? 'discussion') == 'announcement';
     final subtitle = isAnnouncement
-        ? _t(context, 'Announcements · admins post', 'إعلانات · النشر للمشرفين')
-        : _t(context, 'Group · open to members', 'مجموعة · مفتوحة للأعضاء');
-    return Column(
-      children: [
-        InkWell(
-          onTap: () => _openGroup(group),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(
-                EditorialTokens.rowPaddingH, 14, EditorialTokens.rowPaddingH / 2, 14),
-            child: Row(
-              children: [
-                Icon(
-                  isAnnouncement ? Icons.campaign_outlined : Icons.tag_outlined,
-                  size: 20,
-                  color: t.ink,
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        group['name'] as String? ?? 'Group',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: EditorialTokens.nameSize,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: EditorialTokens.nameTracking,
-                          color: t.ink,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: _metaStyle(t)),
-                    ],
-                  ),
-                ),
-                Icon(Icons.chevron_right_outlined, color: t.inkFaint),
-              ],
-            ),
-          ),
-        ),
-        Divider(
-          height: EditorialTokens.dividerThickness,
-          thickness: EditorialTokens.dividerThickness,
-          indent: EditorialTokens.rowPaddingH,
-          endIndent: EditorialTokens.rowPaddingH,
-          color: _rule(t),
-        ),
-      ],
+        ? comT(context, 'Announcements · admins post', 'إعلانات · النشر للمشرفين')
+        : comT(context, 'Group · open to members', 'مجموعة · مفتوحة للأعضاء');
+    return ComRow(
+      leading: Icon(
+        isAnnouncement ? Icons.campaign_outlined : Icons.tag_outlined,
+        size: 22,
+        color: DarkTrust.accent,
+      ),
+      title: group['name'] as String? ?? 'Group',
+      subtitle: subtitle,
+      onTap: () => _openGroup(group),
     );
   }
 }
