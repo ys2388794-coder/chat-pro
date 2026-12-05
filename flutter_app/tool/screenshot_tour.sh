@@ -12,19 +12,15 @@ Q=/sdcard/Android/data/com.example.chat_pro/files/shotqueue
 
 adb -s $DEV wait-for-device
 
-# Optional proof shot: the released build-113 arm64 APK installing and
-# launching on this x86_64 emulator (API 33+ images translate arm64).
-APK="$WS/app-arm64-v8a-release.apk"
-if [ -f "$APK" ]; then
-  if adb -s $DEV install -r "$APK"; then
-    adb -s $DEV shell monkey -p com.example.chat_pro -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
-    sleep 20
-    adb -s $DEV exec-out screencap -p > "$SHOTS/00_release_apk_launch.png" || true
-    adb -s $DEV uninstall com.example.chat_pro >/dev/null 2>&1 || true
-  else
-    echo "release APK install failed on this emulator; harness tour continues"
-  fi
-fi
+# Native 1080x2400 frames, as asked for. The default AVD profile comes up
+# smaller, so the size is forced before the tour starts.
+adb -s $DEV shell wm size 1080x2400 || true
+adb -s $DEV shell wm density 440 || true
+adb -s $DEV shell settings put global window_animation_scale 0 || true
+adb -s $DEV shell settings put global transition_animation_scale 0 || true
+adb -s $DEV shell settings put global animator_duration_scale 0 || true
+LABEL="${BUILD_LABEL:-}"
+echo "build label: '$LABEL'"
 
 # Pre-create the app's external files queue dir as shell so the app can use it.
 adb -s $DEV root || true
@@ -39,9 +35,11 @@ adb -s $DEV shell "ls -ld $Q" || true
     READY=$(adb -s $DEV shell "ls /data/local/tmp/shotqueue/*.ready $Q/*.ready 2>/dev/null" | tr -d '\r')
     for f in $READY; do
       base=$(basename "$f" .ready)
-      adb -s $DEV exec-out screencap -p > "$SHOTS/$base.png" 2>/dev/null
+      OUT="$SHOTS/$base.png"
+      if [ -n "$LABEL" ]; then OUT="$SHOTS/${LABEL}_$base.png"; fi
+      adb -s $DEV exec-out screencap -p > "$OUT" 2>/dev/null
       adb -s $DEV shell "touch $(dirname $f)/$base.done; chmod 666 $(dirname $f)/$base.done; rm -f $(dirname $f)/$base.ready" >/dev/null 2>&1
-      echo "[poller] captured $base.png"
+      echo "[poller] captured $OUT"
     done
     sleep 1
   done
