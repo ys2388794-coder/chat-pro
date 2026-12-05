@@ -1,0 +1,89 @@
+name: Auth branch analyze and tests (warnings non-fatal)
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: Ref to check out
+        required: false
+        default: auth/supabase-auth
+        type: string
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.target_ref }}
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Prepare Flutter asset directories
+        working-directory: ./flutter_app
+        run: mkdir -p assets/images assets/stickers assets/avatars
+      - name: Install dependencies
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          if ! flutter pub get > /tmp/pub.log 2>&1; then tail -n 30 /tmp/pub.log; exit 1; fi
+          tail -n 5 /tmp/pub.log
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Analyze
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings > /tmp/an.log 2>&1
+          st=$?
+          set -e
+          cat /tmp/an.log
+          {
+            echo "## analyze exit ${st}"
+            echo '### error lines'
+            echo '```'
+            grep -nE '^[[:space:]]*error[[:space:]]*•' /tmp/an.log | head -120 || true
+            echo '```'
+            echo '### warning lines'
+            echo '```'
+            grep -nE '^[[:space:]]*warning[[:space:]]*•' /tmp/an.log | head -300 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if grep -qE '^[[:space:]]*error[[:space:]]*•' /tmp/an.log; then echo "::error::analyze reported errors"; exit 1; fi
+      - name: Run unit tests
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          flutter test --reporter expanded > /tmp/tests.log 2>&1
+          code=$?
+          set -e
+          {
+            echo "## unit tests exit ${code}"
+            echo '### failure blocks'
+            echo '```'
+            grep -n -A 22 '\[E\]' /tmp/tests.log | head -400 || true
+            echo '```'
+            echo '### expected/actual'
+            echo '```'
+            grep -n -B 4 -A 6 'Expected:' /tmp/tests.log | head -300 || true
+            echo '```'
+            echo '### failing tests'
+            echo '```'
+            grep -A 40 'Failing tests:' /tmp/tests.log | head -50 || true
+            echo '```'
+            echo '### last lines'
+            echo '```'
+            tail -12 /tmp/tests.log || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          tail -40 /tmp/tests.log
+          exit ${code}
