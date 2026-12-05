@@ -53,6 +53,14 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
   StreamSubscription<P2pEvent>? _callEventSub;
   bool _callScreenOpen = false;
 
+  // Two-step verification gate. The check is per account and re-runs whenever
+  // the active account changes, and a lock throws the pass away so the code is
+  // asked for again after the app is unlocked.
+  String? _totpUid;
+  bool _totpCheckDone = false;
+  bool _totpRequired = false;
+  String? _totpVerifiedUid;
+
   @override
   void initState() {
     super.initState();
@@ -101,6 +109,30 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
     });
   }
 
+  /// Reads whether the active account has an authenticator secret stored.
+  /// Claiming the uid first keeps the shell from painting for a frame before
+  /// the answer lands; a storage failure fails open (no challenge) because a
+  /// broken secure storage already has its own error screen.
+  void _ensureTotpChecked(String uid) {
+    if (_totpUid == uid) return;
+    _totpUid = uid;
+    _totpCheckDone = false;
+    _totpRequired = false;
+    unawaited(() async {
+      var required = false;
+      try {
+        required = await ref.read(securityServiceProvider).hasTotp(uid);
+      } catch (_) {
+        required = false;
+      }
+      if (!mounted || _totpUid != uid) return;
+      setState(() {
+        _totpCheckDone = true;
+        _totpRequired = required;
+      });
+    }());
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_onboardingPending) {
@@ -117,6 +149,18 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
     }
     final lockState = ref.watch(sessionLockProvider);
     final db = ref.watch(appDatabaseProvider);
+
+    // A lock invalidates the two-step pass, so unlocking asks for the code
+    // again instead of trusting the one entered before the screen locked.
+    ref.listen<SessionLockState>(sessionLockProvider, (previous, next) {
+      if (next.isAppLocked && previous?.isAppLocked != true) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _totpVerifiedUid != null) {
+            setState(() => _totpVerifiedUid = null);
+          }
+        });
+      }
+    });
 
     if (lockState.isChecking) {
       return const StartupSplashScreen(message: 'Checking secure storage');
@@ -167,6 +211,22 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
         if (active == null) {
           _listenersStartedUid = null;
           return const AuthScreen();
+        }
+
+        // Second gate, after the master PIN and before any listener starts:
+        // when this account has two-step verification on, the shell is not
+        // built until the authenticator code (or a recovery code) is in.
+        _ensureTotpChecked(active.uid);
+        if (!_totpCheckDone) {
+          return const StartupSplashScreen(message: 'Checking two-step verification');
+        }
+        if (_totpRequired && _totpVerifiedUid != active.uid) {
+          return _TwoStepChallengeScreen(
+            uid: active.uid,
+            onVerified: () {
+              if (mounted) setState(() => _totpVerifiedUid = active.uid);
+            },
+          );
         }
 
         if (_listenersStartedUid != active.uid) {
@@ -482,6 +542,214 @@ class DockClearFab extends StatelessWidget {
         bottom: kGlassDockClearance + viewBottomInset(context),
       ),
       child: child,
+    );
+  }
+}
+/// Second unlock gate for accounts with two-step verification on.
+///
+/// Three ways through, so the app can never brick its owner:
+///   1. the 6-digit code from the authenticator app,
+///   2. one of the recovery codes issued when two-step was switched on,
+///   3. the app master PIN, which turns two-step off from here. That is the
+///      same PIN that unlocks the app, so it is not a weaker credential than
+///      the lock it sits behind, and it is the reason setup now refuses to
+///      store a secret until a PIN exists.
+class _TwoStepChallengeScreen extends ConsumerStatefulWidget {
+  const _TwoStepChallengeScreen({required this.uid, required this.onVerified});
+
+  final String uid;
+  final VoidCallback onVerified;
+
+  @override
+  ConsumerState<_TwoStepChallengeScreen> createState() => _TwoStepChallengeScreenState();
+}
+
+class _TwoStepChallengeScreenState extends ConsumerState<_TwoStepChallengeScreen> {
+  final _codeCtrl = TextEditingController();
+  bool _checking = false;
+  bool _recovery = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final code = _codeCtrl.text.trim();
+    if (code.isEmpty) {
+      setState(() => _error = 'Enter the code');
+      return;
+    }
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    var ok = false;
+    try {
+      ok = await ref.read(securityServiceProvider).verifySecondFactor(widget.uid, code);
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    if (ok) {
+      widget.onVerified();
+      return;
+    }
+    setState(() {
+      _checking = false;
+      _error = _recovery ? 'That recovery code did not match' : 'That code did not match';
+      _codeCtrl.clear();
+    });
+  }
+
+  /// The way back in when the authenticator is gone.
+  Future<void> _turnOffWithPin() async {
+    final sec = ref.read(securityServiceProvider);
+    final hasPin = await sec.hasMasterPin();
+    if (!mounted) return;
+
+    if (!hasPin) {
+      // Only reachable for a secret stored before setup required a PIN.
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Turn off two-step verification?'),
+          content: const Text(
+            'No app PIN is set on this device, so there is nothing left to check you with. '
+            'Turning two-step off is the only way back into this install. '
+            'Set an app PIN in Settings > Security straight after, then switch two-step back on.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.of(ctx).pop(true), child: const Text('Turn off')),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      await sec.disableTotp(widget.uid);
+      if (mounted) widget.onVerified();
+      return;
+    }
+
+    final pinCtrl = TextEditingController();
+    String? err;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Turn off two-step verification'),
+          content: TextField(
+            controller: pinCtrl,
+            obscureText: true,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: 'App master PIN or password',
+              errorText: err,
+            ),
+            onSubmitted: (_) async {
+              if (await sec.verifyMasterPin(pinCtrl.text)) {
+                if (ctx.mounted) Navigator.of(ctx).pop(true);
+              } else {
+                setDialogState(() => err = 'Incorrect PIN');
+              }
+            },
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                if (await sec.verifyMasterPin(pinCtrl.text)) {
+                  if (ctx.mounted) Navigator.of(ctx).pop(true);
+                } else {
+                  setDialogState(() => err = 'Incorrect PIN');
+                }
+              },
+              child: const Text('Turn off'),
+            ),
+          ],
+        ),
+      ),
+    );
+    pinCtrl.dispose();
+    if (approved != true) return;
+    await sec.disableTotp(widget.uid);
+    if (mounted) widget.onVerified();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.verified_user_outlined, size: 56, color: theme.colorScheme.primary),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Two-step verification',
+                    style: theme.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _recovery
+                        ? 'Enter one of the recovery codes you saved when you turned two-step on.'
+                        : 'Enter the 6-digit code from your authenticator app.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  TextField(
+                    controller: _codeCtrl,
+                    autofocus: true,
+                    textAlign: TextAlign.center,
+                    keyboardType: _recovery ? TextInputType.text : TextInputType.number,
+                    textCapitalization: TextCapitalization.characters,
+                    maxLength: _recovery ? 12 : 6,
+                    decoration: InputDecoration(
+                      labelText: _recovery ? 'Recovery code' : '6-digit code',
+                      errorText: _error,
+                    ),
+                    onSubmitted: (_) => _submit(),
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _checking ? null : _submit,
+                      child: Text(_checking ? 'Checking…' : 'Verify'),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  TextButton(
+                    onPressed: _checking
+                        ? null
+                        : () => setState(() {
+                              _recovery = !_recovery;
+                              _error = null;
+                              _codeCtrl.clear();
+                            }),
+                    child: Text(_recovery ? 'Use the authenticator code' : 'Use a recovery code'),
+                  ),
+                  TextButton(
+                    onPressed: _checking ? null : _turnOffWithPin,
+                    child: const Text("Can't use your authenticator?"),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

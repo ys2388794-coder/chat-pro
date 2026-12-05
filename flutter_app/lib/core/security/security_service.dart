@@ -25,6 +25,7 @@ class SecurityService {
   static const _pinSaltKey = 'chatpro_master_pin_salt_v1';
   static const _biometricEnabledKey = 'chatpro_biometric_enabled_v1';
   static const _totpSecretPrefix = 'chatpro_totp_secret_';
+  static const _totpRecoveryPrefix = 'chatpro_totp_recovery_';
 
   // ─────────────────────────── MASTER PIN / PASSWORD ───────────────────────────
 
@@ -157,8 +158,84 @@ class SecurityService {
   Future<String?> getTotpSecret(String uid) =>
       _storage.read(key: '$_totpSecretPrefix$uid');
 
-  Future<void> disableTotp(String uid) =>
-      _storage.delete(key: '$_totpSecretPrefix$uid');
+  Future<bool> hasTotp(String uid) async {
+    final secret = await getTotpSecret(uid);
+    return secret != null && secret.isNotEmpty;
+  }
+
+  Future<void> disableTotp(String uid) async {
+    await _storage.delete(key: '$_totpSecretPrefix$uid');
+    await _storage.delete(key: '$_totpRecoveryPrefix$uid');
+  }
+
+  // ──────────────────────── TOTP RECOVERY CODES ────────────────────────
+  //
+  // Two-step verification that can lock someone out of their own account is
+  // worse than none, so a secret is only worth storing next to a way back in.
+  // Two exist: the app master PIN (Security page) can switch two-step off from
+  // the unlock challenge, and these one-time codes are accepted in place of
+  // the authenticator. Only hashes are kept — the plaintext is shown once.
+
+  Future<List<String>> createTotpRecoveryCodes(String uid, {int count = 8}) async {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final rng = Random.secure();
+    final codes = <String>[];
+    for (var i = 0; i < count; i++) {
+      final raw = List.generate(8, (_) => alphabet[rng.nextInt(alphabet.length)]).join();
+      codes.add('${raw.substring(0, 4)}-${raw.substring(4)}');
+    }
+    final hashes = codes.map(_hashRecoveryCode).toList();
+    await _storage.write(key: '$_totpRecoveryPrefix$uid', value: jsonEncode(hashes));
+    return codes;
+  }
+
+  Future<List<String>> _recoveryHashes(String uid) async {
+    final raw = await _storage.read(key: '$_totpRecoveryPrefix$uid');
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded.map((e) => '$e').toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<int> totpRecoveryCodesRemaining(String uid) async =>
+      (await _recoveryHashes(uid)).length;
+
+  /// Accepts one saved recovery code and burns it: each code works once.
+  Future<bool> verifyTotpRecoveryCode(String uid, String code) async {
+    final hashes = await _recoveryHashes(uid);
+    if (hashes.isEmpty) return false;
+    final target = _hashRecoveryCode(code);
+    var matched = -1;
+    for (var i = 0; i < hashes.length; i++) {
+      if (_constantTimeEquals(hashes[i], target)) matched = i;
+    }
+    if (matched < 0) return false;
+    final remaining = [...hashes]..removeAt(matched);
+    await _storage.write(key: '$_totpRecoveryPrefix$uid', value: jsonEncode(remaining));
+    return true;
+  }
+
+  /// The single entry point the unlock challenge uses: a 6-digit authenticator
+  /// code checked against the stored secret, or a saved recovery code.
+  Future<bool> verifySecondFactor(String uid, String code) async {
+    final clean = code.replaceAll(RegExp(r'[\s-]+'), '');
+    if (clean.isEmpty) return false;
+    final secret = await getTotpSecret(uid);
+    if (secret != null && secret.isNotEmpty && RegExp(r'^\d{6}$').hasMatch(clean)) {
+      if (verifyTotpCode(secret, clean)) return true;
+    }
+    if (clean.length < 8) return false;
+    return verifyTotpRecoveryCode(uid, clean);
+  }
+
+  String _hashRecoveryCode(String code) {
+    final clean = code.replaceAll(RegExp(r'[\s-]+'), '').toUpperCase();
+    return base64Encode(sha256.convert(utf8.encode('chatpro-recovery:$clean')).bytes);
+  }
 }
 
 /// Tracks unlocked state for the app and individual locked conversations during the session.

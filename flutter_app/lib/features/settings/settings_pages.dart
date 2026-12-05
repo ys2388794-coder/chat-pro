@@ -196,6 +196,7 @@ class _SettingsSecurityPageState extends ConsumerState<SettingsSecurityPage> {
   bool _biometricEnabled = false;
   bool _biometricAvailable = false;
   String? _totpSecret;
+  int _recoveryRemaining = 0;
   LocalAccount? _me;
 
   @override
@@ -212,6 +213,9 @@ class _SettingsSecurityPageState extends ConsumerState<SettingsSecurityPage> {
     final bioAvail = await sec.isBiometricAvailable();
     final bioEn = await sec.isBiometricEnabled();
     final totp = me != null ? await sec.getTotpSecret(me.uid) : null;
+    final recovery = me != null && totp != null
+        ? await sec.totpRecoveryCodesRemaining(me.uid)
+        : 0;
     if (!mounted) return;
     setState(() {
       _me = me;
@@ -219,6 +223,7 @@ class _SettingsSecurityPageState extends ConsumerState<SettingsSecurityPage> {
       _biometricAvailable = bioAvail;
       _biometricEnabled = bioEn;
       _totpSecret = totp;
+      _recoveryRemaining = recovery;
     });
   }
 
@@ -262,8 +267,90 @@ class _SettingsSecurityPageState extends ConsumerState<SettingsSecurityPage> {
     ctrl.dispose();
   }
 
+  /// Two-step is only allowed to exist behind an app PIN. The PIN is what
+  /// turns it off from the unlock challenge if the authenticator is lost, so
+  /// asking for it here is what keeps a lost phone from becoming a locked-out
+  /// account.
+  Future<bool> _ensurePinBeforeTotp() async {
+    final sec = ref.read(securityServiceProvider);
+    if (await sec.hasMasterPin()) return true;
+    if (!mounted) return false;
+    final proceed = await showSettingsDialog<bool>(
+      context,
+      title: tr(context, ar: 'أولاً رمز القفل الرئيسي', en: 'Set an app PIN first'),
+      content: Text(
+        tr(
+          context,
+          ar: 'التحقق بخطوتين يحتاج طريقاً للعودة. رمز القفل الرئيسي يفتح التطبيق ويمكنه إيقاف التحقق بخطوتين إذا فقدت تطبيق المصادقة، لذا اضبطه أولاً.',
+          en: 'Two-step verification needs a way back in. The app master PIN unlocks the app and can switch two-step off if you lose the authenticator, so set one first.',
+        ),
+        style: TextStyle(
+          fontSize: EditorialTokens.previewSize,
+          height: 1.4,
+          color: EditorialTokens.of(context).ink,
+        ),
+      ),
+      actions: [
+        SettingsDialogAction(
+          label: tr(context, ar: 'إلغاء', en: 'Cancel'),
+          onPressed: () => Navigator.of(context).pop(false),
+        ),
+        SettingsDialogAction(
+          label: tr(context, ar: 'متابعة', en: 'Continue'),
+          onPressed: () => Navigator.of(context).pop(true),
+        ),
+      ],
+    );
+    if (proceed != true) return false;
+    await _configurePin();
+    if (!mounted) return false;
+    return sec.hasMasterPin();
+  }
+
+  Future<void> _showRecoveryCodes(List<String> codes) async {
+    if (!mounted) return;
+    final t = EditorialTokens.of(context);
+    await showSettingsDialog<void>(
+      context,
+      title: tr(context, ar: 'رموز الاستعادة', en: 'Recovery codes'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            tr(
+              context,
+              ar: 'احفظ هذه الرموز في مكان آمن. كل رمز يفتح التطبيق مرة واحدة إذا فقدت تطبيق المصادقة. لن تُعرض مرة أخرى.',
+              en: 'Save these somewhere safe. Each code opens the app once if you lose the authenticator. They are not shown again.',
+            ),
+            style: TextStyle(fontSize: EditorialTokens.previewSize, height: 1.4, color: t.ink),
+          ),
+          const SizedBox(height: 12),
+          SelectableText(
+            codes.join('\n'),
+            style: TextStyle(
+              fontSize: EditorialTokens.timeSize,
+              letterSpacing: EditorialTokens.timeTracking,
+              fontWeight: FontWeight.w500,
+              height: 1.6,
+              color: t.ink,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        SettingsDialogAction(
+          label: tr(context, ar: 'حفظتها', en: 'I saved them'),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+    );
+  }
+
   Future<void> _setupTotp(LocalAccount me) async {
     final sec = ref.read(securityServiceProvider);
+    if (!await _ensurePinBeforeTotp()) return;
+    if (!mounted) return;
     final newSecret = sec.generateTotpSecret();
     final uri = sec.buildOtpAuthUri(secret: newSecret, accountLabel: me.email.isNotEmpty ? me.email : me.username);
     final codeCtrl = TextEditingController();
@@ -319,9 +406,15 @@ class _SettingsSecurityPageState extends ConsumerState<SettingsSecurityPage> {
                 label: tr(ctx, ar: 'تفعيل', en: 'Enable'),
                 onPressed: () async {
                   if (sec.verifyTotpCode(newSecret, codeCtrl.text)) {
+                    // Codes first: the secret is not stored until a way back
+                    // in exists, so a crash between the two leaves two-step
+                    // off rather than a secret with no recovery.
+                    final codes = await sec.createTotpRecoveryCodes(me.uid);
                     await sec.saveTotpSecret(me.uid, newSecret);
-                    await _load();
                     if (ctx.mounted) Navigator.of(ctx).pop();
+                    if (!mounted) return;
+                    await _load();
+                    await _showRecoveryCodes(codes);
                   } else {
                     setDialogState(() => err = tr(ctx, ar: 'الرمز غير صحيح', en: 'Invalid code'));
                   }
@@ -375,6 +468,52 @@ class _SettingsSecurityPageState extends ConsumerState<SettingsSecurityPage> {
                 )
               : null,
         ),
+        if (_totpSecret != null && me != null)
+          SettingsRow(
+            title: tr(context, ar: 'رموز الاستعادة', en: 'Recovery codes'),
+            subtitle: _recoveryRemaining > 0
+                ? tr(
+                    context,
+                    ar: '$_recoveryRemaining رموز متبقية، كل رمز يعمل مرة واحدة',
+                    en: '$_recoveryRemaining left, each works once',
+                  )
+                : tr(
+                    context,
+                    ar: 'لا توجد رموز متبقية — أنشئ رموزاً جديدة',
+                    en: 'None left — create new codes',
+                  ),
+            onTap: () async {
+              final t = EditorialTokens.of(context);
+              final replace = _recoveryRemaining == 0
+                  ? true
+                  : await showSettingsDialog<bool>(
+                      context,
+                      title: tr(context, ar: 'رموز استعادة جديدة', en: 'New recovery codes'),
+                      content: Text(
+                        tr(
+                          context,
+                          ar: 'الرموز الحالية ستتوقف عن العمل فوراً.',
+                          en: 'The codes you have now stop working straight away.',
+                        ),
+                        style: TextStyle(fontSize: EditorialTokens.previewSize, height: 1.4, color: t.ink),
+                      ),
+                      actions: [
+                        SettingsDialogAction(
+                          label: tr(context, ar: 'إلغاء', en: 'Cancel'),
+                          onPressed: () => Navigator.of(context).pop(false),
+                        ),
+                        SettingsDialogAction(
+                          label: tr(context, ar: 'إنشاء', en: 'Create'),
+                          onPressed: () => Navigator.of(context).pop(true),
+                        ),
+                      ],
+                    );
+              if (replace != true) return;
+              final codes = await ref.read(securityServiceProvider).createTotpRecoveryCodes(me.uid);
+              await _load();
+              await _showRecoveryCodes(codes);
+            },
+          ),
       ],
     );
   }
