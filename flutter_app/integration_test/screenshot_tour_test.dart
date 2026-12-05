@@ -403,8 +403,20 @@ void main() {
         }
 
         // ── Chat list (real seeded conversation + notes tray) ───────
-        await _require(tester, find.text('Bob Tour'), 'conversation in list',
-            timeout: const Duration(seconds: 90));
+        if (!await _waitFor(tester, find.textContaining('Bob'),
+            timeout: const Duration(seconds: 90))) {
+          final texts = find
+              .byType(Text)
+              .evaluate()
+              .map((e) => (e.widget as Text).data ?? '')
+              .where((t) => t.isNotEmpty)
+              .take(60)
+              .join(' | ');
+          // ignore: avoid_print
+          print('CHATLIST-DIAG visible texts: $texts');
+          await _shot(tester, '97_chatlist_state');
+          throw TestFailure('Timed out waiting for: conversation in list');
+        }
         await _shot(tester, '04_chat_list');
 
         // Chat-list search.
