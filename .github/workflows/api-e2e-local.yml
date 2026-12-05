@@ -74,10 +74,22 @@ jobs:
         run: |
           set -euo pipefail
           flutter pub get
+          set +e
           flutter test test/supabase_e2e_test.dart \
             --dart-define=E2E_RUN=1 \
             --dart-define=SUPABASE_URL="${SUPABASE_URL}" \
-            --dart-define=SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}"
+            --dart-define=SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}" 2>&1 | tee /tmp/api-e2e.log
+          code=${PIPESTATUS[0]}
+          set -e
+          # The log viewer is not readable from every client, so the tail goes
+          # into the run summary where it can actually be read.
+          {
+            echo "### API e2e log (last 100 lines)"
+            echo '```'
+            tail -n 100 /tmp/api-e2e.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
 
       - name: Stop the local stack
         if: always()
