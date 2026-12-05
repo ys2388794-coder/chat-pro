@@ -1,6 +1,8 @@
+import 'dart:io' show Platform;
+
 import 'package:chat_pro/core/config/app_config.dart';
-import 'package:flutter_test/flutter_test.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:supabase/supabase.dart';
+import 'package:test/test.dart';
 
 /// End-to-end check of the auth + friends-only backend, against a real
 /// Supabase project.
@@ -13,25 +15,37 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 /// It writes rows and creates accounts, so it must point at a disposable
 /// project, and it refuses to run unless told to:
 ///
-///   flutter test test/supabase_e2e_test.dart \
-///     --dart-define=SUPABASE_URL=https://<ref>.supabase.co \
-///     --dart-define=SUPABASE_ANON_KEY=<anon key> \
-///     --dart-define=E2E_RUN=1
+///   SUPABASE_URL=https://<ref>.supabase.co \
+///   SUPABASE_ANON_KEY=<anon key> E2E_RUN=1 \
+///   dart test test/supabase_e2e_test.dart
+///
+/// This is a plain `dart test` suite on purpose: under flutter_test the
+/// binding installs an HttpClient stub that answers every request with 400 and
+/// never opens a socket, so a real-backend suite cannot run there. Nothing in
+/// this file needs a widget binding. The --dart-define form still works if the
+/// file is ever run through flutter test.
 ///
 /// The project needs: the auth migrations applied, email confirmation off
 /// (otherwise signUp returns no session), and the profiles trigger in place.
 /// Accounts are not deleted at the end (the anon key cannot delete users), so
 /// use a project you can throw away.
-void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+/// Reads a setting from a compile-time define first (flutter test
+/// --dart-define) and then from the process environment (dart test).
+String _setting(String key, {String compiled = ''}) {
+  if (compiled.isNotEmpty) return compiled;
+  return Platform.environment[key] ?? '';
+}
 
+void main() {
   // E2E_RUN is read as text on purpose: bool.fromEnvironment only understands
-  // the literals true/false, so `--dart-define=E2E_RUN=1` would silently read
-  // as false and skip a suite someone believed was running.
-  const e2eFlag = String.fromEnvironment('E2E_RUN');
+  // the literals true/false, so `E2E_RUN=1` would silently read as false and
+  // skip a suite someone believed was running.
+  final e2eFlag = _setting('E2E_RUN');
   final e2eOn = e2eFlag == '1' || e2eFlag.toLowerCase() == 'true';
-  final configured =
-      AppConfig.supabaseUrl.isNotEmpty && AppConfig.supabaseAnonKey.isNotEmpty;
+  final supabaseUrl = _setting('SUPABASE_URL', compiled: AppConfig.supabaseUrl);
+  final supabaseAnonKey =
+      _setting('SUPABASE_ANON_KEY', compiled: AppConfig.supabaseAnonKey);
+  final configured = supabaseUrl.isNotEmpty && supabaseAnonKey.isNotEmpty;
   // Not asked to run: skip, with the reason. Asked to run but misconfigured:
   // the body fails below, because that is a broken preflight, not a pass.
   final skip = e2eOn
@@ -51,8 +65,15 @@ void main() {
     final bobEmail = 'e2e+bob+$stamp@example.com';
     final carolEmail = 'e2e+carol+$stamp@example.com';
 
-    SupabaseClient client() =>
-        SupabaseClient(AppConfig.supabaseUrl, AppConfig.supabaseAnonKey);
+    // PKCE stays on, as in production. Session and code-verifier storage is
+    // in memory (persistSession: false makes the client keep an in-memory
+    // AuthAsyncStorage) because a plain Dart test has no plugin storage.
+    SupabaseClient client() => SupabaseClient(
+          supabaseUrl,
+          supabaseAnonKey,
+          allowInsecureHttp: supabaseUrl.startsWith('http://'),
+          authOptions: const AuthClientOptions(persistSession: false),
+        );
 
     final alice = client();
     final bob = client();
