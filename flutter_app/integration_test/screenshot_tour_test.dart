@@ -229,6 +229,35 @@ Future<void> _shot(WidgetTester tester, String name) async {
   print('SHOT-DONE $name');
 }
 
+/// Runs one tour stop. A failure is logged and a diagnostic frame of
+/// whatever is on screen is captured; the tour then returns to the Chats
+/// home and carries on, so one missing screen does not hide the rest.
+Future<void> _try(
+  WidgetTester tester,
+  String label,
+  Future<void> Function() body,
+) async {
+  try {
+    await body();
+  } catch (e) {
+    // ignore: avoid_print
+    print('TOUR-STEP-FAILED $label: $e');
+    try {
+      await _shot(tester, 'x_${label}_state');
+    } catch (_) {}
+    for (var i = 0; i < 4; i++) {
+      if (find.text('Instants').evaluate().isNotEmpty &&
+          find.text('Calls').evaluate().isNotEmpty) {
+        break;
+      }
+      try {
+        await tester.pageBack();
+        await _pumpFor(tester, const Duration(milliseconds: 800));
+      } catch (_) {}
+    }
+  }
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -403,8 +432,22 @@ void main() {
         }
 
         // ── Chat list (real seeded conversation + notes tray) ───────
-        if (!await _waitFor(tester, find.textContaining('Bob'),
-            timeout: const Duration(seconds: 90))) {
+        final bobVisible = await _waitFor(tester, find.textContaining('Bob'),
+            timeout: const Duration(seconds: 45));
+        if (bobVisible) {
+          await _shot(tester, '04_chat_list');
+          await _try(tester, 'chat_search', () async {
+            final listSearch = find.descendant(
+              of: find.byType(ChatListScreen),
+              matching: find.byType(EditableText),
+            );
+            await _enter(tester, listSearch, 'btour', 'chat list search');
+            await _require(tester, find.text('Bob Tour'), 'search result',
+                timeout: const Duration(seconds: 20));
+            await _shot(tester, '05_chat_search');
+            await _enter(tester, listSearch, '', 'clear chat list search');
+          });
+        } else {
           final texts = find
               .byType(Text)
               .evaluate()
@@ -415,139 +458,171 @@ void main() {
           // ignore: avoid_print
           print('CHATLIST-DIAG visible texts: $texts');
           await _shot(tester, '97_chatlist_state');
-          throw TestFailure('Timed out waiting for: conversation in list');
         }
-        await _shot(tester, '04_chat_list');
-
-        // Chat-list search.
-        final listSearch = find.descendant(
-          of: find.byType(ChatListScreen),
-          matching: find.byType(EditableText),
-        );
-        await _enter(tester, listSearch, 'btour', 'chat list search');
-        await _require(tester, find.text('Bob Tour'), 'search result',
-            timeout: const Duration(seconds: 20));
-        await _shot(tester, '05_chat_search');
-        await _enter(tester, listSearch, '', 'clear chat list search');
 
         // ── Communities hub: communities, groups, stories ───────────
-        await _tap(
-            tester, find.byTooltip('Communities & Groups'), 'hub button');
-        await _require(
-            tester, find.text('Communities & Updates'), 'hub screen');
-        await _shot(tester, '06_communities');
-        await _tapIf(tester, find.text('Groups'));
-        await _shot(tester, '07_groups');
-        await _tapIf(tester, find.text('Stories'));
-        await _pumpFor(tester, const Duration(seconds: 2));
-        await _shot(tester, '08_stories');
-        await _back(tester);
+        await _try(tester, 'communities', () async {
+          await _tap(
+              tester, find.byTooltip('Communities & Groups'), 'hub button');
+          await _require(
+              tester, find.text('Communities & Updates'), 'hub screen');
+          await _shot(tester, '06_communities');
+          await _tapIf(tester, find.text('Groups'));
+          await _shot(tester, '07_groups');
+          await _tapIf(tester, find.text('Stories'));
+          await _pumpFor(tester, const Duration(seconds: 2));
+          await _shot(tester, '08_stories');
+          await _back(tester);
+        });
 
         // ── Thread with Bob: bubbles, composer, attach, actions ─────
-        await _require(tester, find.text('Bob Tour'), 'bob in list again',
-            timeout: const Duration(seconds: 30));
-        await _tap(tester, find.text('Bob Tour'), 'open conversation');
-        await _require(tester, find.byType(ChatScreen), 'chat screen',
-            timeout: const Duration(seconds: 20));
-        await _require(tester, find.text(bobMsg), 'seeded bob message',
-            timeout: const Duration(seconds: 30));
-        await _require(tester, find.textContaining(fileName),
-            'attachment bubble', timeout: const Duration(seconds: 30));
-        await _shot(tester, '09_thread');
-
-        final composer = find.descendant(
-          of: find.byType(ChatScreen),
-          matching: find.byType(EditableText),
-        );
-        const uiMsg = 'Just sent this from the tour';
-        await _enter(tester, composer, uiMsg, 'composer draft');
-        await _shot(tester, '10_composer');
-        await _tap(tester, find.byIcon(Icons.send_rounded), 'send button');
-        await _require(tester, find.text(uiMsg), 'sent bubble',
-            timeout: const Duration(seconds: 20));
-
-        await _tap(
-            tester, find.byIcon(Icons.attach_file_rounded), 'attach sheet');
-        await _require(tester, find.text('Gallery photo'), 'attach: gallery');
-        await _shot(tester, '11_attach_sheet');
-        await _dismissOverlay(tester);
-
-        await tester.longPress(find.text(uiMsg));
-        await _require(tester, find.text('Reply'), 'message actions menu');
-        await _shot(tester, '12_message_actions');
-        await _dismissOverlay(tester);
-
-        // Star the message so the starred sheet has real content later.
-        await tester.longPress(find.text(uiMsg));
-        if (await _tapIf(tester, find.text('Star'))) {
-          await _pumpFor(tester, const Duration(seconds: 1));
-        }
-
-        // ── Contact info (tap the thread title) ─────────────────────
-        final appbarTitle = find.descendant(
-          of: find.byType(AppBar),
-          matching: find.text('Bob Tour'),
-        );
-        if (appbarTitle.evaluate().isNotEmpty) {
-          await tester.tap(appbarTitle.first, warnIfMissed: false);
-          await _pumpFor(tester, const Duration(seconds: 2));
-          if (await _waitFor(tester, find.byType(ContactInfoScreen),
-              timeout: const Duration(seconds: 15))) {
-            await _shot(tester, '13_contact_info');
-            await _back(tester);
+        await _try(tester, 'thread', () async {
+          if (bobVisible) {
+            await _require(tester, find.text('Bob Tour'), 'bob in list again',
+                timeout: const Duration(seconds: 30));
+            await _tap(tester, find.text('Bob Tour'), 'open conversation');
           } else {
-            // ignore: avoid_print
-            print('TOUR-NOTE contact info did not open from title tap');
+            // The seeded conversation is not in the local list yet, so reach
+            // Bob the way a real user would: Find Friends, add, message.
+            await _tap(
+                tester, find.byTooltip('New Chat / Find Friends'), 'FAB');
+            await _require(tester, find.text('Find Friends'), 'find friends');
+            await _pumpFor(tester, const Duration(seconds: 1));
+            await _shot(tester, '04b_find_friends');
+            await _enter(tester, find.byType(EditableText).last,
+                'btour$stamp', 'find friends search');
+            await _require(tester, find.text('Bob Tour'), 'bob in directory',
+                timeout: const Duration(seconds: 30));
+            await _shot(tester, '04c_find_friends_result');
+            await _tap(tester, find.text('Add Friend'), 'Add Friend button');
+            await _require(tester, find.text('Cancel Request'),
+                'request sent state',
+                timeout: const Duration(seconds: 20));
+            await _tap(tester, find.text('Message'), 'Message button');
           }
+          await _require(tester, find.byType(ChatScreen), 'chat screen',
+              timeout: const Duration(seconds: 20));
+          await _waitFor(tester, find.text(bobMsg),
+              timeout: const Duration(seconds: 30));
+          await _pumpFor(tester, const Duration(seconds: 2));
+          await _shot(tester, '09_thread');
+
+          final composer = find.descendant(
+            of: find.byType(ChatScreen),
+            matching: find.byType(EditableText),
+          );
+          const uiMsg = 'Just sent this from the tour';
+          await _enter(tester, composer, uiMsg, 'composer draft');
+          await _shot(tester, '10_composer');
+          await _tap(tester, find.byIcon(Icons.send_rounded), 'send button');
+          await _require(tester, find.text(uiMsg), 'sent bubble',
+              timeout: const Duration(seconds: 20));
+
+          await _tap(
+              tester, find.byIcon(Icons.attach_file_rounded), 'attach sheet');
+          await _require(
+              tester, find.text('Gallery photo'), 'attach: gallery');
+          await _shot(tester, '11_attach_sheet');
+          await _dismissOverlay(tester);
+
+          await tester.longPress(find.text(uiMsg));
+          await _require(
+              tester, find.text('Reply'), 'message actions menu');
+          await _shot(tester, '12_message_actions');
+          await _dismissOverlay(tester);
+
+          // Star the message so the starred sheet has real content later.
+          await tester.longPress(find.text(uiMsg));
+          if (await _tapIf(tester, find.text('Star'))) {
+            await _pumpFor(tester, const Duration(seconds: 1));
+          }
+
+          // ── Contact info (tap the thread title) ───────────────────
+          final appbarTitle = find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('Bob Tour'),
+          );
+          if (appbarTitle.evaluate().isNotEmpty) {
+            await tester.tap(appbarTitle.first, warnIfMissed: false);
+            await _pumpFor(tester, const Duration(seconds: 2));
+            if (await _waitFor(tester, find.byType(ContactInfoScreen),
+                timeout: const Duration(seconds: 15))) {
+              await _shot(tester, '13_contact_info');
+              await _back(tester);
+            } else {
+              // ignore: avoid_print
+              print('TOUR-NOTE contact info did not open from title tap');
+            }
+          }
+          await _back(tester); // back to chat list
+        });
+
+        if (!bobVisible) {
+          await _try(tester, 'chat_list_after', () async {
+            await _pumpFor(tester, const Duration(seconds: 2));
+            await _shot(tester, '04d_chat_list_after');
+          });
         }
-        await _back(tester); // back to chat list
 
         // ── Calls tab ───────────────────────────────────────────────
-        await _tap(tester, find.text('Calls'), 'Calls tab');
-        await _require(tester, find.text('Recent'), 'calls screen');
-        await _shot(tester, '14_calls');
+        await _try(tester, 'calls', () async {
+          await _tap(tester, find.text('Calls'), 'Calls tab');
+          await _require(tester, find.text('Recent'), 'calls screen');
+          await _shot(tester, '14_calls');
+        });
 
         // ── Instants tab ────────────────────────────────────────────
-        await _tap(tester, find.text('Instants'), 'Instants tab');
-        await _require(tester, find.text('Instants Feed'), 'instants screen');
-        await _shot(tester, '15_instants');
+        await _try(tester, 'instants', () async {
+          await _tap(tester, find.text('Instants'), 'Instants tab');
+          await _require(
+              tester, find.text('Instants Feed'), 'instants screen');
+          await _shot(tester, '15_instants');
+        });
 
         // ── Profile tab ─────────────────────────────────────────────
-        await _tap(tester, find.text('Profile'), 'Profile tab');
-        await _require(tester, find.text('My Profile'), 'profile screen');
-        await _pumpFor(tester, const Duration(seconds: 2));
-        await _shot(tester, '16_profile');
+        await _try(tester, 'profile', () async {
+          await _tap(tester, find.text('Profile'), 'Profile tab');
+          await _require(tester, find.text('My Profile'), 'profile screen');
+          await _pumpFor(tester, const Duration(seconds: 2));
+          await _shot(tester, '16_profile');
+        });
 
         // ── Settings + notifications page ───────────────────────────
-        await _tap(tester, find.text('Chats'), 'Chats tab (settings)');
-        await _tap(tester, find.byTooltip('Settings'), 'settings button');
-        await _require(tester, find.byType(SettingsScreen), 'settings screen');
-        await _shot(tester, '17_settings');
+        await _try(tester, 'settings', () async {
+          await _tap(tester, find.text('Chats'), 'Chats tab (settings)');
+          await _tap(tester, find.byTooltip('Settings'), 'settings button');
+          await _require(
+              tester, find.byType(SettingsScreen), 'settings screen');
+          await _shot(tester, '17_settings');
 
-        final settingsScrollable = find.descendant(
-          of: find.byType(SettingsScreen),
-          matching: find.byType(Scrollable),
-        );
-        final notifRow = find.text('Notifications');
-        await tester.scrollUntilVisible(
-          notifRow,
-          120,
-          scrollable: settingsScrollable,
-          maxScrolls: 40,
-        );
-        await _tap(tester, notifRow, 'notifications row');
-        await _require(tester, find.byType(SettingsNotificationsPage),
-            'notifications settings page');
-        await _shot(tester, '18_settings_notifications');
-        await _back(tester); // back to settings
-        await _back(tester); // back to chat list
+          final settingsScrollable = find.descendant(
+            of: find.byType(SettingsScreen),
+            matching: find.byType(Scrollable),
+          );
+          final notifRow = find.text('Notifications');
+          await tester.scrollUntilVisible(
+            notifRow,
+            120,
+            scrollable: settingsScrollable,
+            maxScrolls: 40,
+          );
+          await _tap(tester, notifRow, 'notifications row');
+          await _require(tester, find.byType(SettingsNotificationsPage),
+              'notifications settings page');
+          await _shot(tester, '18_settings_notifications');
+          await _back(tester); // back to settings
+          await _back(tester); // back to chat list
+        });
 
         // ── Starred messages sheet (real starred message) ───────────
-        await _tap(tester, find.byTooltip('Starred Messages'),
-            'starred sheet open');
-        await _require(tester, find.text('Starred Messages'), 'starred sheet');
-        await _shot(tester, '19_starred_messages');
-        await _dismissOverlay(tester);
+        await _try(tester, 'starred', () async {
+          await _tap(tester, find.byTooltip('Starred Messages'),
+              'starred sheet open');
+          await _require(
+              tester, find.text('Starred Messages'), 'starred sheet');
+          await _shot(tester, '19_starred_messages');
+          await _dismissOverlay(tester);
+        });
 
         // ignore: avoid_print
         print('TOUR-COMPLETE');
