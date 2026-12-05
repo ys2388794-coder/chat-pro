@@ -79,6 +79,53 @@ jobs:
               print('Inserted EnableImpeller + EnableFlutterGPU')
           PY
           grep -nE 'EnableImpeller|EnableFlutterGPU' android/app/src/main/AndroidManifest.xml
+      # Browser OAuth comes back through a custom scheme. The Android project
+      # is generated at build time, so the filter is added here rather than
+      # committed. The scheme below must match AppConfig.oauthRedirectUrl in
+      # flutter_app/lib/core/config/app_config.dart and the project's
+      # Authentication -> URL Configuration -> Redirect URLs exactly.
+      - name: Add the OAuth deep-link intent filter
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          # Drift guard: the Dart constant and this step must carry the same
+          # literal. If one changes without the other, fail the build here
+          # instead of shipping an app whose sign-in silently never returns.
+          grep -q "oauthRedirectUrl = 'chatpro://login-callback'" \
+            lib/core/config/app_config.dart || {
+              echo "::error title=oauth redirect::AppConfig.oauthRedirectUrl does not match chatpro://login-callback"
+              grep -n 'oauthRedirectUrl' lib/core/config/app_config.dart || true
+              exit 1
+            }
+          python3 - <<'PY'
+          from pathlib import Path
+          SCHEME = 'chatpro'
+          HOST = 'login-callback'
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          xml = manifest.read_text()
+          if 'android:scheme="' + SCHEME + '"' in xml:
+              print('OAuth intent filter already present')
+              raise SystemExit(0)
+          marker = 'android:name=".MainActivity"'
+          if marker not in xml:
+              raise SystemExit('generated manifest has no .MainActivity')
+          start = xml.index(marker)
+          end = xml.index('</activity>', start)
+          intent = (
+              '            <intent-filter>\n'
+              '                <action android:name="android.intent.action.VIEW" />\n'
+              '                <category android:name="android.intent.category.DEFAULT" />\n'
+              '                <category android:name="android.intent.category.BROWSABLE" />\n'
+              '                <data android:scheme="' + SCHEME + '" android:host="' + HOST + '" />\n'
+              '            </intent-filter>\n'
+          )
+          xml = xml[:end] + intent + '        ' + xml[end:]
+          if 'android:launchMode' not in xml[start:end]:
+              xml = xml[:start] + 'android:launchMode="singleTop" ' + xml[start:]
+          manifest.write_text(xml)
+          print('Inserted OAuth intent filter for ' + SCHEME + '://' + HOST)
+          PY
+          grep -n 'chatpro' android/app/src/main/AndroidManifest.xml
       - name: Report backend configuration (Clerk / Supabase / Sentry)
         shell: bash
         env:
