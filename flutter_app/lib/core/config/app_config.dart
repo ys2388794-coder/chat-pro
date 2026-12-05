@@ -27,6 +27,13 @@ class AppConfig {
   static const emailCodeEnabled =
       bool.fromEnvironment('EMAIL_CODE_ENABLED', defaultValue: false);
 
+  /// The deep link Supabase Auth sends the browser back to. This exact
+  /// string lives in three places and they must never drift: here, the
+  /// intent-filter in the generated AndroidManifest (added by
+  /// .github/workflows/build_apk.yml), and Authentication -> URL
+  /// Configuration -> Redirect URLs in the project.
+  static const oauthRedirectUrl = 'chatpro://login-callback';
+
   static bool get isOneSignalConfigured => oneSignalAppId.isNotEmpty;
 
   static bool get isSupabaseConfigured =>
