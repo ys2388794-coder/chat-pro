@@ -538,12 +538,15 @@ void main() {
           } else {
             // The seeded conversation is not in the local list yet, so reach
             // Bob the way a real user would: Find Friends, add, message.
-            // The empty state's own NEW CHAT button pushes the same
-            // FindFriendsScreen as the FAB, and it is always hit-testable.
-            if (!await _tapIf(tester, find.text('NEW CHAT'))) {
-              await _tap(tester, find.byTooltip('New Chat / Find Friends'),
-                  'FAB');
-            }
+            // The New Chat FAB sits under the glass dock on this build and
+            // cannot be tapped, so reach the directory through the hub.
+            await _tap(tester, find.byTooltip('Communities & Groups'),
+                'hub button');
+            await _require(
+                tester, find.text('Communities & Updates'), 'hub screen');
+            await _tapIf(tester, find.text('Groups'));
+            await _pumpFor(tester, const Duration(seconds: 1));
+            await _tap(tester, find.text('Find friends'), 'Find friends row');
             await _require(tester, find.text('Find Friends'), 'find friends');
             await _pumpFor(tester, const Duration(seconds: 1));
             await _shot(tester, '04b_find_friends');
