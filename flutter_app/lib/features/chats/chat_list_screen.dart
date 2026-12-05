@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/db/app_database.dart';
@@ -8,7 +9,6 @@ import '../../core/network/relay_repository.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/glass/starter_prompts.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../../core/widgets/user_avatar.dart';
@@ -44,19 +44,26 @@ class ChatListHeaderTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final t = EditorialTokens.of(context);
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          UserAvatar(
-            avatar: avatar,
-            radius: 17,
-            backgroundColor: theme.colorScheme.primaryContainer,
-            emojiSize: 18,
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(14)),
+            clipBehavior: Clip.antiAlias,
+            alignment: Alignment.center,
+            child: isPhotoAvatar(avatar)
+                ? CachedNetworkImage(imageUrl: avatar.trim(), width: 44, height: 44, fit: BoxFit.cover)
+                : (avatar.trim().isNotEmpty
+                    ? Text(avatar, style: const TextStyle(fontSize: 22))
+                    : Icon(Icons.person_outline_rounded, color: t.inkFaint)),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           Flexible(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -70,17 +77,18 @@ class ChatListHeaderTitle extends StatelessWidget {
                         'Chat Pro',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                        style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
                       ),
                     ),
-                    const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+                    const SizedBox(width: 6),
+                    Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: t.inkFaint),
                   ],
                 ),
                 Text(
                   '@$username',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                  style: theme.textTheme.bodySmall?.copyWith(color: t.inkFaint),
                 ),
               ],
             ),
@@ -556,29 +564,36 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                   MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
                 ),
               ),
-              IconButton(
-                tooltip: 'Starred Messages',
-                icon: const Icon(Icons.star_outline_rounded),
-                onPressed: () => _openStarredMessages(me),
-              ),
-              IconButton(
-                tooltip: _showLockedVault ? 'Hide Locked Chats' : 'Locked Chats Vault',
-                icon: Icon(_showLockedVault ? Icons.lock_open_rounded : Icons.lock_outline_rounded),
-                onPressed: () async {
-                  if (!_showLockedVault) {
-                    final ok = await _promptUnlockChat('__vault__');
-                    if (!ok) return;
+              PopupMenuButton<String>(
+                tooltip: 'More',
+                icon: const Icon(Icons.more_vert_rounded),
+                onSelected: (v) async {
+                  switch (v) {
+                    case 'starred':
+                      _openStarredMessages(me);
+                    case 'archived':
+                      setState(() => _showArchived = !_showArchived);
+                    case 'vault':
+                      if (!_showLockedVault) {
+                        final ok = await _promptUnlockChat('__vault__');
+                        if (!ok) return;
+                      }
+                      setState(() => _showLockedVault = !_showLockedVault);
+                    case 'settings':
+                      if (!context.mounted) return;
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                      );
                   }
-                  setState(() => _showLockedVault = !_showLockedVault);
                 },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'starred', child: Text('Starred messages')),
+                  PopupMenuItem(value: 'archived', child: Text(_showArchived ? 'Back to chats' : 'Archived')),
+                  PopupMenuItem(value: 'vault', child: Text(_showLockedVault ? 'Hide locked chats' : 'Locked chats')),
+                  const PopupMenuItem(value: 'settings', child: Text('Settings')),
+                ],
               ),
-              IconButton(
-                tooltip: 'Settings',
-                icon: const Icon(Icons.settings_outlined),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-                ),
-              ),
+              const SizedBox(width: 4),
             ],
           ),
           floatingActionButton: Padding(
@@ -589,13 +604,15 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
             padding: EdgeInsets.only(
               bottom: kGlassDockClearance + _viewBottomInset(context),
             ),
-            child: FloatingActionButton(
-              backgroundColor: AppTheme.accentGreen,
+            child: FloatingActionButton.extended(
+              backgroundColor: editorial.accent,
+              foregroundColor: editorial.paper,
               tooltip: 'New Chat / Find Friends',
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
               ),
-              child: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white),
+              icon: const Icon(Icons.add_rounded),
+              label: const Text('New chat', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
             ),
           ),
           body: Column(
@@ -617,7 +634,12 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                     }
                   },
                   decoration: InputDecoration(
-                    hintText: 'Search or ask Gemini...',
+                    hintText: 'Search or ask anything',
+                    filled: true,
+                    fillColor: editorial.surface,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
                     prefixIcon: const Icon(Icons.search_rounded),
                     suffixIcon: _searchCtrl.text.isNotEmpty
                         ? IconButton(
@@ -631,41 +653,6 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                   ),
                 ),
               ),
-
-              // Pinned Gemini assistant entry (single built-in AI).
-              if (!_searchingUsers) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(builder: (_) => const GeminiChatScreen()),
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFF3390EC), Color(0xFF9B72F2)],
-                        ),
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(Icons.auto_awesome_rounded, color: Colors.white, size: 20),
-                          SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              'Ask Gemini — search or ask anything',
-                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          Icon(Icons.arrow_outward_rounded, color: Colors.white70, size: 18),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
 
               // Prominent Instagram-Style 24h Notes Tray ("Your note" + Friends' active notes)
               if (!_searchingUsers) ...[
@@ -751,13 +738,16 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                 const Divider(height: 16),
               ],
 
-              // WhatsApp-style filter chips + Archived row
-              if (!_searchingUsers) ...[
-                SizedBox(
-                  height: 40,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+              // One rounded container, the active filter in accent text.
+              if (!_searchingUsers)
+                Container(
+                  margin: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: editorial.surface,
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Row(
                     children: [
                       for (final chip in const [
                         ('all', 'All'),
@@ -765,42 +755,38 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                         ('favorites', 'Favorites'),
                         ('groups', 'Groups'),
                       ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(chip.$2),
-                            selected: _filter == chip.$1 && !_showArchived,
-                            selectedColor: AppTheme.accentGreen,
-                            labelStyle: TextStyle(
-                              color: _filter == chip.$1 && !_showArchived ? Colors.white : null,
-                              fontWeight: FontWeight.w600,
-                            ),
-                            onSelected: (_) => setState(() {
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => setState(() {
                               _filter = chip.$1;
                               _showArchived = false;
                             }),
+                            child: Container(
+                              height: 44,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: _filter == chip.$1 && !_showArchived
+                                    ? editorial.paper.withValues(alpha: 0.55)
+                                    : Colors.transparent,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Text(
+                                chip.$2,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w500,
+                                  color: _filter == chip.$1 && !_showArchived
+                                      ? editorial.accent
+                                      : editorial.inkFaint,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ActionChip(
-                        avatar: const Icon(Icons.add_rounded, size: 16),
-                        label: const Text('New'),
-                        onPressed: () => _searchCtrl.text = '',
-                      ),
                     ],
                   ),
                 ),
-                ListTile(
-                  dense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-                  leading: Icon(
-                    _showArchived ? Icons.unarchive_rounded : Icons.archive_outlined,
-                    size: 20,
-                    color: AppTheme.accentGreen,
-                  ),
-                  title: Text(_showArchived ? 'Archived (tap to go back)' : 'Archived'),
-                  onTap: () => setState(() => _showArchived = !_showArchived),
-                ),
-              ],
 
               // Active / Pinned / Locked Conversations List
               Expanded(
@@ -838,10 +824,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                               allChats.isEmpty;
                           return EditorialChatList(
                             rows: const [],
-                            title: isAr ? 'المحادثات' : 'Chats',
-                            dateline: DateFormat('EEEE · d MMMM')
-                                .format(DateTime.now())
-                                .toUpperCase(),
+                            title: '',
+                            dateline: '',
                             countLine: '',
                             onTap: (_) {},
                             onLongPress: (_) {},
@@ -903,17 +887,15 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                         final unread = chats.where((c) => c.unreadCount > 0).length;
                         return EditorialChatList(
                           rows: rows,
-                          title: isArabic ? 'المحادثات' : 'Chats',
-                          dateline: DateFormat('EEEE · d MMMM')
-                              .format(DateTime.now())
-                              .toUpperCase(),
+                          title: '',
+                          dateline: '',
                           countLine: isArabic
                               ? '${chats.length} محادثة · $unread غير مقروءة'
                               : '${chats.length} ${chats.length == 1 ? 'conversation' : 'conversations'} · $unread unread',
                           onTap: (i) => _openConversation(me, chats[i]),
                           onLongPress: (i) => _showChatActions(me, chats[i]),
                           scrollController: null,
-                          onNewChat: () => _startChat(context),
+                          onNewChat: null,
                           // No message-requests inbox: chats are friends-only,
                           // so a non-friend cannot open a conversation to be
                           // requested. Friend requests live in Find Friends.
@@ -943,54 +925,19 @@ class _FirstRunEmpty extends StatelessWidget {
   const _FirstRunEmpty({required this.onStart, required this.onPrompt});
 
   final VoidCallback onStart;
-
-  /// Called with the fuller sentence a prompt row fills the composer with.
   final void Function(String fill) onPrompt;
 
   @override
   Widget build(BuildContext context) {
     final t = EditorialTokens.of(context);
     final ar = Localizations.localeOf(context).languageCode == 'ar';
-    final soft = t.ink.withValues(alpha: EditorialTokens.previewOpacity);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(
-            EditorialTokens.rowPaddingH,
-            20,
-            EditorialTokens.rowPaddingH,
-            18,
-          ),
-          child: Text(
-            ar ? 'ابدأ بشخص واحد.' : 'Start with one person.',
-            style: TextStyle(fontSize: 16, color: soft),
-          ),
-        ),
-        for (final prompt in starterPrompts)
-          StarterPromptRow(
-            label: prompt.label(ar),
-            tokens: t,
-            onTap: () => onPrompt(prompt.fill(ar)),
-          ),
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(
-            EditorialTokens.rowPaddingH - 4,
-            22,
-            EditorialTokens.rowPaddingH,
-            18,
-          ),
-          child: Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: NewChatAction(
-              onTap: onStart,
-              accent: t.accent,
-              underlined: true,
-            ),
-          ),
-        ),
-      ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 40, 28, 0),
+      child: Text(
+        ar ? 'لا توجد محادثات بعد.' : 'No chats yet. Tap New chat to start one.',
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 16, color: t.inkFaint),
+      ),
     );
   }
 }

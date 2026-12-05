@@ -32,50 +32,58 @@ class SettingsScreen extends ConsumerWidget {
         return SettingsPage(
           showBack: Navigator.of(context).canPop(),
           bottomPadding: EditorialTokens.listBottomPadding,
-          eyebrow: tr(context, ar: 'شات برو', en: 'CHAT PRO'),
           title: tr(context, ar: 'الإعدادات', en: 'Settings'),
           children: [
             SettingsRow(
+              icon: Icons.person_outline_rounded,
               title: tr(context, ar: 'الحساب', en: 'Account'),
               subtitle: tr(context, ar: 'تبديل الحساب، مفاتيح الخدمات', en: 'Switch account, service keys'),
               onTap: () => _push(context, const SettingsAccountPage()),
             ),
             SettingsRow(
+              icon: Icons.lock_outline_rounded,
               title: tr(context, ar: 'الخصوصية', en: 'Privacy'),
               subtitle: tr(context, ar: 'الأصدقاء المقرّبون', en: 'Close friends'),
               onTap: () => _push(context, const SettingsPrivacyPage()),
             ),
             SettingsRow(
+              icon: Icons.shield_outlined,
               title: tr(context, ar: 'الأمان', en: 'Security'),
               subtitle: tr(context, ar: 'رمز القفل، البصمة، التحقق بخطوتين', en: 'Master PIN, biometrics, two-step verification'),
               onTap: () => _push(context, const SettingsSecurityPage()),
             ),
             SettingsRow(
+              icon: Icons.badge_outlined,
               title: tr(context, ar: 'الملف الشخصي', en: 'Profile'),
               subtitle: me == null ? null : '${me.displayName} · @${me.username}',
               onTap: () => _push(context, const ProfileScreen()),
             ),
             SettingsRow(
+              icon: Icons.chat_bubble_outline_rounded,
               title: tr(context, ar: 'المحادثات', en: 'Chats'),
               subtitle: tr(context, ar: 'المظهر، الزجاج، الودجات', en: 'Appearance, glass, widgets'),
               onTap: () => _push(context, const SettingsChatsPage()),
             ),
             SettingsRow(
+              icon: Icons.notifications_none_rounded,
               title: tr(context, ar: 'الإشعارات', en: 'Notifications'),
               subtitle: tr(context, ar: 'المكالمات', en: 'Calls'),
               onTap: () => _push(context, const SettingsNotificationsPage()),
             ),
             SettingsRow(
+              icon: Icons.storage_rounded,
               title: tr(context, ar: 'التخزين والبيانات', en: 'Storage and data'),
               subtitle: tr(context, ar: 'الذاكرة المؤقتة، النسخ الاحتياطي، النقل، استيراد واتساب', en: 'Cache, backup, migration, WhatsApp import'),
               onTap: () => _push(context, const SettingsStoragePage()),
             ),
             SettingsRow(
+              icon: Icons.language_rounded,
               title: tr(context, ar: 'لغة التطبيق', en: 'App language'),
               meta: locale == 'ar' ? 'العربية' : 'English',
               onTap: () => _push(context, const SettingsLanguagePage()),
             ),
             SettingsRow(
+              icon: Icons.help_outline_rounded,
               title: tr(context, ar: 'المساعدة والملاحظات', en: 'Help and feedback'),
               onTap: () => _push(context, const SettingsHelpPage()),
             ),

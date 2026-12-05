@@ -72,7 +72,7 @@ class SettingsPage extends StatelessWidget {
                 ),
               ),
             SettingsHeader(
-              eyebrow: eyebrow ?? tr(context, ar: 'الإعدادات', en: 'SETTINGS'),
+              eyebrow: eyebrow,
               title: title,
               subtitle: subtitle,
             ),
@@ -86,9 +86,10 @@ class SettingsPage extends StatelessWidget {
 
 /// Dateline, oversized light title, optional subtitle, hairline.
 class SettingsHeader extends StatelessWidget {
-  const SettingsHeader({super.key, required this.eyebrow, required this.title, this.subtitle});
+  const SettingsHeader({super.key, this.eyebrow, required this.title, this.subtitle});
 
-  final String eyebrow;
+  /// Optional small line above the title. Null renders nothing.
+  final String? eyebrow;
   final String title;
   final String? subtitle;
 
@@ -98,10 +99,11 @@ class SettingsHeader extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (eyebrow != null && eyebrow!.isNotEmpty)
         Padding(
           padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 20, EditorialTokens.rowPaddingH, 6),
           child: Text(
-            eyebrow.toUpperCase(),
+            eyebrow!.toUpperCase(),
             style: TextStyle(
               fontSize: EditorialTokens.datelineSize,
               letterSpacing: EditorialTokens.datelineTracking,
@@ -111,12 +113,12 @@ class SettingsHeader extends StatelessWidget {
           ),
         ),
         Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 0, EditorialTokens.rowPaddingH, 4),
+          padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 8, EditorialTokens.rowPaddingH, 4),
           child: Text(
             title,
             style: TextStyle(
-              fontSize: EditorialTokens.titleSize,
-              height: 1.05,
+              fontSize: 30,
+              height: 1.15,
               fontWeight: FontWeight.w300,
               letterSpacing: EditorialTokens.titleTracking,
               color: t.ink,
@@ -132,8 +134,7 @@ class SettingsHeader extends StatelessWidget {
             ),
           )
         else
-          const SizedBox(height: 18),
-        SettingsHairline(),
+          const SizedBox(height: 14),
       ],
     );
   }
@@ -203,10 +204,14 @@ class SettingsRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.destructive = false,
+    this.icon,
   });
 
   final String title;
   final String? subtitle;
+
+  /// Icon shown at the start of the row.
+  final IconData? icon;
 
   /// Right-hand small print. Pass null when there is no real value to show.
   final String? meta;
@@ -232,6 +237,19 @@ class SettingsRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
+            if (icon != null) ...[
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: t.accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 22, color: destructive ? color : t.accent),
+              ),
+              const SizedBox(width: 14),
+            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -275,11 +293,29 @@ class SettingsRow extends StatelessWidget {
             if (trailing != null) ...[
               const SizedBox(width: 12),
               trailing!,
+            ] else if (icon != null && onTap != null) ...[
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right_rounded, size: 22, color: t.inkFaint),
             ],
           ],
         ),
       ),
     );
+    if (icon != null) {
+      // Index rows are rounded cards, as in the design.
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 5, 16, 5),
+        child: Material(
+          color: t.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: BorderSide(color: t.ink.withValues(alpha: 0.08)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: onTap == null ? body : InkWell(onTap: onTap, child: body),
+        ),
+      );
+    }
     return Column(
       children: [
         if (onTap == null) body else InkWell(onTap: onTap, child: body),

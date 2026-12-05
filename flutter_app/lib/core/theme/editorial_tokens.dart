@@ -31,6 +31,9 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
   /// Colour of the hairline rules, at the alpha the design asks for.
   final Color ruleInk;
 
+  /// Raised card / tile fill: the ink at 7% over the paper.
+  Color get surface => Color.alphaBlend(ink.withValues(alpha: 0.07), paper);
+
   /// Delivery states, timestamps and other secondary small print: 55% ink.
   Color get inkFaint => ink.withValues(alpha: previewOpacity);
 
@@ -69,10 +72,10 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
 
   /// The dark theme: near-black paper, sand accent.
   static const EditorialTokens dark = EditorialTokens(
-    paper: Color(0xFF121212),
-    ink: Color(0xFFF5F2EC),
-    accent: Color(0xFFE8C07A),
-    ruleInk: Color(0xFFF5F2EC),
+    paper: Color(0xFF0B1220),
+    ink: Color(0xFFEDF1F7),
+    accent: Color(0xFF00D4AA),
+    ruleInk: Color(0xFFEDF1F7),
   );
 
   static EditorialTokens of(BuildContext context) =>

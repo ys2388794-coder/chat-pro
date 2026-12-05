@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme/editorial_tokens.dart';
-import '../../core/widgets/user_avatar.dart';
 
 /// Editorial presentation of the chat list.
 ///
@@ -68,16 +68,7 @@ class EditorialChatList extends StatelessWidget {
         slivers: [
           if (leading != null)
             SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 4), child: leading)),
-          SliverToBoxAdapter(
-            child: _Header(
-              title: title,
-              dateline: dateline,
-              countLine: countLine,
-              tokens: t,
-              onNewChat: onNewChat,
-              onRequests: onRequests,
-            ),
-          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 4)),
           if (rows.isEmpty)
             SliverFillRemaining(hasScrollBody: false, child: empty ?? const SizedBox.shrink())
           else
@@ -151,106 +142,6 @@ class EditorialChatRow {
   bool get unread => unreadCount > 0;
 }
 
-class _Header extends StatelessWidget {
-  const _Header({
-    required this.title,
-    required this.dateline,
-    required this.countLine,
-    required this.tokens,
-    this.onNewChat,
-    this.onRequests,
-  });
-
-  final String title;
-  final String dateline;
-  final String countLine;
-  final EditorialTokens tokens;
-  final VoidCallback? onNewChat;
-  /// Opens the message requests inbox. Null hides the entry point.
-  final VoidCallback? onRequests;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(
-        EditorialTokens.rowPaddingH,
-        8,
-        EditorialTokens.rowPaddingH,
-        0,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            dateline.toUpperCase(),
-            style: TextStyle(
-              color: tokens.accent,
-              fontSize: EditorialTokens.datelineSize,
-              letterSpacing: EditorialTokens.datelineTracking,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    color: tokens.ink,
-                    fontSize: EditorialTokens.titleSize,
-                    fontWeight: FontWeight.w300,
-                    letterSpacing: EditorialTokens.titleTracking,
-                    height: 1.0,
-                  ),
-                ),
-              ),
-              // Requests sits on the title baseline, left of compose.
-              if (onRequests != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12, right: 14),
-                  child: GestureDetector(
-                    onTap: onRequests,
-                    child: Text(
-                      Localizations.localeOf(context).languageCode == 'ar' ? 'الطلبات' : 'Requests',
-                      style: TextStyle(
-                        color: tokens.accent,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-              // Findable in the header, not behind a floating button.
-              if (onNewChat != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: NewChatAction(
-                    onTap: onNewChat!,
-                    accent: tokens.accent,
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            countLine,
-            style: TextStyle(
-              color: tokens.inkAt(EditorialTokens.previewOpacity),
-              fontSize: 13,
-              letterSpacing: 0.1,
-            ),
-          ),
-          const SizedBox(height: 14),
-          // The one hairline that spans the full width, under the header.
-          Container(height: 1, color: tokens.ruleInk),
-        ],
-      ),
-    );
-  }
-}
-
 /// One text-only conversation row.
 /// One conversation row: a circular photo, the name, the last line and, when
 /// there is something waiting, a dot at the far edge.
@@ -273,7 +164,6 @@ class EditorialChatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final time = row.timestamp == null ? '' : _shortTime(row.timestamp!);
-    final second = time.isEmpty ? row.preview : '${row.preview} · $time';
     return Semantics(
       button: true,
       label: row.preview.isEmpty ? row.name : '${row.name}, ${row.preview}',
@@ -283,50 +173,73 @@ class EditorialChatTile extends StatelessWidget {
         splashColor: tokens.accent.withValues(alpha: 0.06),
         highlightColor: tokens.accent.withValues(alpha: 0.04),
         child: Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 16, 12),
-          child: Row(
+          padding: const EdgeInsetsDirectional.fromSTEB(20, 10, 20, 0),
+          child: Column(
             children: [
-              UserAvatar(avatar: row.photoUrl, radius: 26),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      row.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: tokens.ink,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: -0.1,
-                        height: 1.2,
-                      ),
+              Row(
+                children: [
+                  _TileAvatar(photoUrl: row.photoUrl, tokens: tokens),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          row.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.ink,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w500,
+                            height: 1.2,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          row.preview,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.inkAt(EditorialTokens.previewOpacity),
+                            fontSize: 14.5,
+                            height: 1.25,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      second,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: tokens.inkAt(EditorialTokens.previewOpacity),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w400,
-                        height: 1.25,
+                  ),
+                  const SizedBox(width: 10),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        time,
+                        style: TextStyle(
+                          color: tokens.inkAt(EditorialTokens.previewOpacity),
+                          fontSize: 12.5,
+                        ),
                       ),
-                    ),
-                  ],
-                ),
+                      if (row.unread) ...[
+                        const SizedBox(height: 6),
+                        Container(
+                          constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(color: tokens.accent, shape: BoxShape.rectangle, borderRadius: BorderRadius.circular(11)),
+                          child: Text(
+                            '${row.unreadCount}',
+                            style: TextStyle(color: tokens.paper, fontSize: 12.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
               ),
-              if (row.unread) ...[
-                const SizedBox(width: 8),
-                Container(
-                  width: EditorialTokens.unreadDotSize,
-                  height: EditorialTokens.unreadDotSize,
-                  decoration: BoxDecoration(color: tokens.accent, shape: BoxShape.circle),
-                ),
-              ],
+              const SizedBox(height: 10),
+              if (showDivider) Container(height: 0.5, color: tokens.ruleInk.withValues(alpha: 0.12)),
             ],
           ),
         ),
@@ -336,11 +249,13 @@ class EditorialChatTile extends StatelessWidget {
 
   /// "8m", "2h", "3d": short enough to sit on the second line.
   static String _shortTime(DateTime when) {
-    final d = DateTime.now().difference(when);
-    if (d.inMinutes < 1) return 'now';
-    if (d.inMinutes < 60) return '${d.inMinutes}m';
-    if (d.inHours < 24) return '${d.inHours}h';
-    if (d.inDays < 7) return '${d.inDays}d';
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(when.year, when.month, when.day);
+    final diff = today.difference(day).inDays;
+    if (diff <= 0) return DateFormat.Hm().format(when);
+    if (diff == 1) return 'Yesterday';
+    if (diff < 7) return DateFormat.E().format(when);
     return DateFormat.Md().format(when);
   }
 }
@@ -441,6 +356,40 @@ class StarterPromptRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+
+/// Rounded-square contact tile, as in the design: a photo fills it, anything
+/// else shows a person glyph on the raised surface.
+class _TileAvatar extends StatelessWidget {
+  const _TileAvatar({required this.photoUrl, required this.tokens});
+
+  final String? photoUrl;
+  final EditorialTokens tokens;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = photoUrl?.trim() ?? '';
+    final isPhoto = v.startsWith('http://') || v.startsWith('https://');
+    Widget glyph() => Icon(Icons.person_outline_rounded, size: 30, color: tokens.inkFaint);
+    return Container(
+      width: 52,
+      height: 52,
+      decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(16)),
+      clipBehavior: Clip.antiAlias,
+      alignment: Alignment.center,
+      child: isPhoto
+          ? CachedNetworkImage(
+              imageUrl: v,
+              width: 52,
+              height: 52,
+              fit: BoxFit.cover,
+              placeholder: (_, __) => const SizedBox.shrink(),
+              errorWidget: (_, __, ___) => glyph(),
+            )
+          : (v.isNotEmpty ? Text(v, style: const TextStyle(fontSize: 26)) : glyph()),
     );
   }
 }
