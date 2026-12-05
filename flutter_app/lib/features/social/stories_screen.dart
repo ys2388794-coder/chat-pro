@@ -171,7 +171,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
                 // Publish to Supabase (server assigns the canonical id).
                 try {
                   await supabaseService.ensureInitialized();
-                  final created = await supabaseService.client
+                  await supabaseService.client
                       .from('stories')
                       .insert({
                         'author_id': me.uid,

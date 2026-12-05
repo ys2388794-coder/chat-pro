@@ -357,8 +357,6 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     return StreamBuilder<List<LocalAccount>>(
       stream: db.accountsDao.watchAllAccounts(),
       builder: (context, accSnap) {
-        final accounts = accSnap.data ?? [];
-        final me = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
 
         // The whole shell sits inside one glass host: the scaffold (app bar +
         // tab content) paints first and the dock paints above it in the same

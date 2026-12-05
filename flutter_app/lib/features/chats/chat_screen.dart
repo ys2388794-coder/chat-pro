@@ -27,7 +27,6 @@ import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import '../../core/glass/glass_widgets.dart';
 import 'editorial_thread.dart';
 import '../../core/network/relay_repository.dart';
-import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_chat_service.dart';
 import '../../core/supabase/supabase_service.dart';
@@ -1095,6 +1094,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return null;
   }
 
+  // Unreferenced: voice playback / media open / location preview are not
+  // wired into the thread UI right now. Kept pending a decision.
+  // ignore: unused_element
   Future<void> _toggleVoicePlayback(Message msg) async {
     try {
       if (_playingMessageId == msg.id) {
@@ -1119,6 +1121,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  // Unreferenced: voice playback / media open / location preview are not
+  // wired into the thread UI right now. Kept pending a decision.
+  // ignore: unused_element
   Future<void> _openMessageMedia(Message msg) async {
     Uri? uri;
     if (msg.type == 'location') {
@@ -1135,6 +1140,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  // Unreferenced: voice playback / media open / location preview are not
+  // wired into the thread UI right now. Kept pending a decision.
+  // ignore: unused_element
   Widget _locationPreview(Message msg) {
     final et = EditorialTokens.of(context);
     final parts = msg.body.split(',');

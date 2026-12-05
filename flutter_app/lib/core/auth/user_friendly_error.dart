@@ -133,7 +133,7 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
           ? 'اسم المستخدم هذا مستخدم بالفعل. اختر اسماً آخر.'
           : 'That username is already taken. Please choose another one.';
     }
-    final detail = (error as AuthFailure).serverMessage ?? error.detail;
+    final detail = error.serverMessage ?? error.detail;
     return detail.isNotEmpty
         ? '$detail (username)'
         : (isArabic

@@ -148,7 +148,7 @@ class SupabaseAuthService {
       final res = await _auth.signInWithPassword(email: ident, password: password);
       final user = res.user;
       if (user == null) throw const AuthFailure('invalid_credentials');
-      return _finish(user);
+      return await _finish(user);
     } on sb.AuthException catch (e) {
       throw _failure(e);
     }
@@ -271,7 +271,7 @@ class SupabaseAuthService {
       );
       final user = res.user;
       if (user == null) throw const AuthFailure('otp_expired');
-      return _finish(user);
+      return await _finish(user);
     } on sb.AuthException catch (e) {
       throw _failure(e);
     }
@@ -305,7 +305,7 @@ class SupabaseAuthService {
       );
       final user = res.user;
       if (user == null) throw const AuthFailure('invalid_credentials');
-      return _finish(user);
+      return await _finish(user);
     } on sb.AuthException catch (e) {
       throw _failure(e);
     }

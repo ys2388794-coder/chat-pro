@@ -14,7 +14,6 @@ import '../../core/supabase/supabase_service.dart';
 import 'friend_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/editorial_tokens.dart';
-import '../chats/chat_service.dart';
 import '../../core/widgets/user_avatar.dart';
 
 /// Data model representing a 24-hour Instagram-style Note stored in Supabase `notes` (one row per author).
@@ -447,7 +446,6 @@ class NotesTray extends ConsumerWidget {
 
   final LocalAccount me;
 
-  @override
   Future<List<SocialNoteModel>> _loadNotes() async {
     try {
       await supabaseService.ensureInitialized();
@@ -1354,7 +1352,6 @@ class ProfileNoteAvatar extends ConsumerWidget {
   const ProfileNoteAvatar({super.key, required this.me});
   final LocalAccount me;
 
-  @override
   Future<SocialNoteModel?> _loadMyNote() async {
     try {
       await supabaseService.ensureInitialized();

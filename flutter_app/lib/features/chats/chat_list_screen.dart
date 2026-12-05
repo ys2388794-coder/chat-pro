@@ -13,7 +13,6 @@ import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../auth/account_switcher.dart';
-import '../migration/migration_and_import_screen.dart';
 import '../../core/router/app_router.dart';
 import '../settings/settings_screen.dart';
 import '../social/friend_service.dart';
@@ -160,6 +159,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     super.dispose();
   }
 
+  // Unreferenced since archive state moved to the server; kept for now.
+  // ignore: unused_element
   Future<void> _loadArchiveMuteState() async {
     try {
       final settings = ref.read(appDatabaseProvider).settingsDao;
