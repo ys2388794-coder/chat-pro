@@ -37,7 +37,7 @@ Deno.serve(async (req) => {
       const text = await openAiCompatible(
         "https://api.groq.com/openai/v1/chat/completions",
         groqKey,
-        Deno.env.get("GROQ_MODEL") ?? "llama-3.3-70b-versatile",
+        Deno.env.get("GROQ_MODEL") ?? "openai/gpt-oss-120b",
         messages,
       );
       return json({ text, provider: "groq" });
