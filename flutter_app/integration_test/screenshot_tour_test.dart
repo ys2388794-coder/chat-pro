@@ -105,6 +105,32 @@ Future<void> _back(WidgetTester tester) async {
   await _pumpFor(tester, const Duration(milliseconds: 800));
 }
 
+/// Taps the first visible back arrow. Nested AppBars (the Communities hub
+/// embeds its own) put more than one on screen, so pageBack's
+/// exactly-one rule cannot be used there.
+Future<void> _backOne(WidgetTester tester) async {
+  final back = find.byTooltip('Back');
+  if (back.evaluate().isNotEmpty) {
+    await tester.tap(back.first, warnIfMissed: false);
+  } else {
+    try {
+      await tester.pageBack();
+    } catch (_) {}
+  }
+  await _pumpFor(tester, const Duration(milliseconds: 900));
+}
+
+/// Pops until the bottom dock (Chats + Calls tabs) is visible again.
+Future<void> _popToShell(WidgetTester tester) async {
+  for (var i = 0; i < 7; i++) {
+    final onShell = find.text('Calls').evaluate().isNotEmpty &&
+        find.text('Chats').evaluate().isNotEmpty &&
+        find.byTooltip('Settings').evaluate().isNotEmpty;
+    if (onShell) return;
+    await _backOne(tester);
+  }
+}
+
 Finder _fieldByLabel(String label) =>
     find.ancestor(of: find.text(label), matching: find.byType(TextField));
 
@@ -245,16 +271,7 @@ Future<void> _try(
     try {
       await _shot(tester, 'x_${label}_state');
     } catch (_) {}
-    for (var i = 0; i < 4; i++) {
-      if (find.text('Instants').evaluate().isNotEmpty &&
-          find.text('Calls').evaluate().isNotEmpty) {
-        break;
-      }
-      try {
-        await tester.pageBack();
-        await _pumpFor(tester, const Duration(milliseconds: 800));
-      } catch (_) {}
-    }
+    await _popToShell(tester);
   }
 }
 
@@ -472,7 +489,7 @@ void main() {
           await _tapIf(tester, find.text('Stories'));
           await _pumpFor(tester, const Duration(seconds: 2));
           await _shot(tester, '08_stories');
-          await _back(tester);
+          await _popToShell(tester);
         });
 
         // ── Thread with Bob: bubbles, composer, attach, actions ─────
@@ -484,8 +501,10 @@ void main() {
           } else {
             // The seeded conversation is not in the local list yet, so reach
             // Bob the way a real user would: Find Friends, add, message.
-            await _tap(
-                tester, find.byTooltip('New Chat / Find Friends'), 'FAB');
+            if (!await _tapIf(
+                tester, find.byTooltip('New Chat / Find Friends'))) {
+              await _tap(tester, find.text('NEW CHAT'), 'NEW CHAT button');
+            }
             await _require(tester, find.text('Find Friends'), 'find friends');
             await _pumpFor(tester, const Duration(seconds: 1));
             await _shot(tester, '04b_find_friends');
@@ -548,13 +567,13 @@ void main() {
             if (await _waitFor(tester, find.byType(ContactInfoScreen),
                 timeout: const Duration(seconds: 15))) {
               await _shot(tester, '13_contact_info');
-              await _back(tester);
+              await _backOne(tester);
             } else {
               // ignore: avoid_print
               print('TOUR-NOTE contact info did not open from title tap');
             }
           }
-          await _back(tester); // back to chat list
+          await _popToShell(tester); // back to the Chats shell
         });
 
         if (!bobVisible) {
@@ -610,8 +629,7 @@ void main() {
           await _require(tester, find.byType(SettingsNotificationsPage),
               'notifications settings page');
           await _shot(tester, '18_settings_notifications');
-          await _back(tester); // back to settings
-          await _back(tester); // back to chat list
+          await _popToShell(tester); // out of settings to the shell
         });
 
         // ── Starred messages sheet (real starred message) ───────────
