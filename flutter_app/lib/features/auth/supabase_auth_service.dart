@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -52,6 +53,19 @@ class SupabaseAuthService {
   GoogleSignIn? _google;
   bool _watchingSessions = false;
 
+  /// True between opening the browser for OAuth and the session arriving
+  /// back through the deep link. Only a round trip this app started may
+  /// drive the UI; a session restored from storage never does.
+  bool _oauthPending = false;
+
+  final StreamController<AuthUser> _oauthUsers =
+      StreamController<AuthUser>.broadcast();
+
+  /// Emits once each time a browser OAuth round trip lands back in the app
+  /// with a live session, so the screen that started it can finish the
+  /// sign-in it opened.
+  Stream<AuthUser> get oauthSessions => _oauthUsers.stream;
+
   sb.GoTrueClient get _auth => _supabase.client.auth;
 
   /// Local part of the 3-24 `[a-z0-9_.]` rule. The database enforces the
@@ -88,8 +102,18 @@ class SupabaseAuthService {
     _watchingSessions = true;
     _auth.onAuthStateChange.listen((state) {
       final session = state.session;
-      if (session != null) {
-        unawaited(_store.save(session.user.id, session.refreshToken));
+      if (session == null) return;
+      unawaited(_store.save(session.user.id, session.refreshToken));
+      // The deep link came back: supabase_flutter has already exchanged the
+      // PKCE code and stored the session by the time this fires, so all that
+      // is left is to tell the screen that opened the browser.
+      if (_oauthPending && state.event == sb.AuthChangeEvent.signedIn) {
+        _oauthPending = false;
+        unawaited(_finish(session.user).then((user) {
+          if (!_oauthUsers.isClosed) _oauthUsers.add(user);
+        }).catchError((Object error, StackTrace stackTrace) {
+          debugPrint('OAuth session could not be finished: $error / $stackTrace');
+        }));
       }
     });
   }
@@ -276,9 +300,45 @@ class SupabaseAuthService {
     }
   }
 
+  // ── Google (browser OAuth: the sign-in path the app uses) ───────────────
+
+  /// Opens Google's sign-in page in the system browser. Nothing returns from
+  /// here: the session comes back through [AppConfig.oauthRedirectUrl] and is
+  /// delivered on [oauthSessions].
+  ///
+  /// supabase_flutter keeps the PKCE verifier and listens for the incoming
+  /// link itself, so there is no code exchange to write by hand.
+  Future<void> signInWithOAuthBrowser() async {
+    await _supabase.ensureInitialized();
+    _watchSessions();
+    _oauthPending = true;
+    try {
+      final launched = await _auth.signInWithOAuth(
+        sb.OAuthProvider.google,
+        redirectTo: AppConfig.oauthRedirectUrl,
+        authScreenLaunchMode: sb.LaunchMode.externalApplication,
+      );
+      if (!launched) {
+        _oauthPending = false;
+        throw const UserFacingException(
+          english:
+              'The browser could not be opened. Check that a browser is installed and try again.',
+          arabic: 'تعذّر فتح المتصفح. تأكد من وجود متصفح ثم حاول مرة أخرى.',
+        );
+      }
+    } catch (_) {
+      _oauthPending = false;
+      rethrow;
+    }
+  }
+
   // ── Google (Android, native) ─────────────────────────────────────────────
 
   /// Returns null when the user closes the Google chooser.
+  ///
+  /// DEAD CODE: the app now signs in through the browser
+  /// ([signInWithOAuthBrowser]). Kept so its removal is a separate,
+  /// reviewable change; nothing calls it.
   Future<AuthUser?> signInWithGoogle() async {
     await _supabase.ensureInitialized();
     if (AppConfig.googleWebClientId.isEmpty) {
@@ -329,6 +389,26 @@ class SupabaseAuthService {
   }
 
   // ── Directory helpers (database functions, see supabase/sql) ────────────
+
+  /// Sets the username on the signed-in user's own profile row.
+  ///
+  /// Returns null on success, or a code the UI can translate:
+  /// `username_invalid`, `username_taken`, `not_signed_in`, `username_failed`.
+  Future<String?> claimUsername(String username) async {
+    final handle = username.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
+    if (!usernameRule.hasMatch(handle)) return 'username_invalid';
+    final user = _auth.currentUser;
+    if (user == null) return 'not_signed_in';
+    try {
+      if (!await usernameAvailable(handle)) return 'username_taken';
+      await _supabase.client
+          .from('profiles')
+          .update({'username': handle}).eq('id', user.id);
+      return null;
+    } catch (_) {
+      return 'username_failed';
+    }
+  }
 
   Future<bool> usernameAvailable(String username) async {
     final res = await _supabase.client
