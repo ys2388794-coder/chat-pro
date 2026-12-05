@@ -546,39 +546,51 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                   MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
                 ),
               ),
-              IconButton(
-                tooltip: 'Starred Messages',
-                icon: const Icon(Icons.star_outlined),
-                onPressed: () => _openStarredMessages(me),
-              ),
-              IconButton(
-                tooltip: _showLockedVault ? 'Hide Locked Chats' : 'Locked Chats Vault',
-                icon: Icon(_showLockedVault ? Icons.lock_open_outlined : Icons.lock_outlined),
-                onPressed: () async {
-                  if (!_showLockedVault) {
-                    final ok = await _promptUnlockChat('__vault__');
-                    if (!ok) return;
+              // Starred, the locked vault and Settings moved behind one menu.
+              // Five 48pt actions plus the avatar left the title about 100pt,
+              // which is why "Chat Pro" truncated to "Chat ..." and the handle
+              // was cut off under it.
+              PopupMenuButton<String>(
+                tooltip: 'More',
+                icon: const Icon(Icons.more_vert_rounded),
+                onSelected: (value) async {
+                  switch (value) {
+                    case 'starred':
+                      _openStarredMessages(me);
+                    case 'vault':
+                      if (!_showLockedVault) {
+                        final ok = await _promptUnlockChat('__vault__');
+                        if (!ok) return;
+                      }
+                      setState(() => _showLockedVault = !_showLockedVault);
+                    case 'settings':
+                      if (context.mounted) {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                        );
+                      }
                   }
-                  setState(() => _showLockedVault = !_showLockedVault);
                 },
-              ),
-              IconButton(
-                tooltip: 'Settings',
-                icon: const Icon(Icons.settings_outlined),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
-                ),
+                itemBuilder: (context) => [
+                  const PopupMenuItem(value: 'starred', child: Text('Starred messages')),
+                  PopupMenuItem(
+                    value: 'vault',
+                    child: Text(_showLockedVault ? 'Hide locked chats' : 'Locked chats'),
+                  ),
+                  const PopupMenuItem(value: 'settings', child: Text('Settings')),
+                ],
               ),
             ],
           ),
           floatingActionButton: DockClearFab(
             child: FloatingActionButton(
-              backgroundColor: AppTheme.accentGreen,
+              backgroundColor: theme.colorScheme.primary,
+              foregroundColor: theme.colorScheme.onPrimary,
               tooltip: 'New Chat / Find Friends',
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
               ),
-              child: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white),
+              child: const Icon(Icons.person_add_alt_1_rounded),
             ),
           ),
           body: Column(
@@ -716,13 +728,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                         Padding(
                           padding: const EdgeInsets.only(right: 8),
                           child: ChoiceChip(
+                            // No colour override: the chips take the seed, so
+                            // they match the profile's chips instead of being
+                            // teal here and violet there.
                             label: Text(chip.$2),
                             selected: _filter == chip.$1 && !_showArchived,
-                            selectedColor: AppTheme.accentGreen,
-                            labelStyle: TextStyle(
-                              color: _filter == chip.$1 && !_showArchived ? Colors.white : null,
-                              fontWeight: FontWeight.w600,
-                            ),
                             onSelected: (_) => setState(() {
                               _filter = chip.$1;
                               _showArchived = false;

@@ -3,23 +3,42 @@ import 'package:material_ui/material_ui.dart';
 import '../glass/glass_tokens.dart';
 import 'editorial_tokens.dart';
 
-/// Chat Pro bespoke design system — handcrafted dark-first theme blending
-/// WhatsApp (#0B141A canvas), Telegram (#3390EC accents, capsule nav) and
-/// Instagram/Facebook profile patterns. Zero blur/shader overhead.
+/// Chat Pro design system: print identity — ink on paper, one rust accent —
+/// with a capsule nav. One warm neutral ramp serves both brightnesses and the
+/// accent comes from the seed, so no screen needs a colour of its own. Zero
+/// blur/shader overhead.
 class AppTheme {
-  // Brand palette
-  static const Color whatsappBg = Color(0xFF0B141A); // deep slate canvas
-  static const Color panelBg = Color(0xFF0F1418); // app bars / composer
-  static const Color elevatedCard = Color(0xFF161E24); // cards, bubbles (incoming)
-  static const Color accentGreen = Color(0xFF00C2A8); // electric teal
-  static const Color accentBlue = Color(0xFF3390EC); // Telegram blue
-  static const Color primaryIndigo = Color(0xFF5B4BDB); // deep indigo/violet
+  // ── Identity ────────────────────────────────────────────────────────────
+  // The identity is print: ink on paper with a rust accent, the same four
+  // values EditorialTokens already uses for the chat list. Everything Material
+  // derives from `primary` — chips, buttons, text links, the dock's selected
+  // pill, focus rings — follows them from here. The seed is the accent, not a
+  // brand violet, so a new surface inherits the identity instead of needing a
+  // patch of its own.
+  static const Color ink = Color(0xFF1A1714); // warm black
+  static const Color paper = Color(0xFFFAF8F4); // warm paper
+  static const Color rust = Color(0xFF9A3412); // accent, light theme
+  static const Color sand = Color(0xFFE8C07A); // accent, dark theme
+
+  // ── Surfaces ────────────────────────────────────────────────────────────
+  // One warm neutral ramp for both brightnesses. The ramp used to be cool
+  // slate, which is what tinted avatars, cards and hairlines blue-violet
+  // beside the warm chat list and read as a leftover brand colour.
+  static const Color whatsappBg = Color(0xFF121212); // canvas (dark)
+  static const Color panelBg = Color(0xFF171614); // app bars / composer
+  static const Color elevatedCard = Color(0xFF1C1A17); // cards, incoming bubbles
+  static const Color darkHairline = Color(0xFF2A2620); // dividers, borders (dark)
+  static const Color lightHairline = Color(0xFFE4DFD6); // dividers, borders (light)
+
+  // Secondary accents, kept for meaning rather than decoration.
+  static const Color accentGreen = Color(0xFF00C2A8); // presence, close friends
+  static const Color accentBlue = Color(0xFF3390EC); // links inside AI chat
   static const Color badgeCoral = Color(0xFFFF6B5E); // warm coral badges
-  static const Color outgoingBubble = Color(0xFF3D348B); // indigo sender tint
+  static const Color outgoingBubble = Color(0xFF7A2E10); // own-message tint
   static const Color tickBlue = Color(0xFF53BDEB); // read receipts
   static const Color streakOrange = Color(0xFFFF6D00);
 
-  static const Color primarySeed = primaryIndigo;
+  static const Color primarySeed = rust;
   static const Color secondaryAccent = accentGreen;
 
   static ThemeData light() => _buildTheme(Brightness.light);
@@ -27,16 +46,18 @@ class AppTheme {
 
   static ThemeData _buildTheme(Brightness brightness) {
     final isDark = brightness == Brightness.dark;
+    // No `primary`/`secondary` overrides: fromSeed's tone mapping is what
+    // makes a sand accent legible on near-black and a rust accent legible on
+    // paper. Overriding primary is exactly what kept every chip, link and pill
+    // violet while the rest of the app was already warm.
     final scheme = ColorScheme.fromSeed(
-      seedColor: primarySeed,
+      seedColor: isDark ? sand : rust,
       brightness: brightness,
-      primary: primaryIndigo,
-      secondary: accentGreen,
-      surface: isDark ? whatsappBg : const Color(0xFFF0F2F5),
+      surface: isDark ? whatsappBg : paper,
       surfaceContainerLowest: isDark ? panelBg : const Color(0xFFFFFFFF),
-      surfaceContainerLow: isDark ? elevatedCard : const Color(0xFFE9EDEF),
-      surfaceContainer: isDark ? const Color(0xFF1F2A31) : const Color(0xFFDFE4EA),
-      surfaceContainerHigh: isDark ? const Color(0xFF27343C) : const Color(0xFFD2D9E2),
+      surfaceContainerLow: isDark ? elevatedCard : const Color(0xFFF1EDE6),
+      surfaceContainer: isDark ? const Color(0xFF232019) : const Color(0xFFE7E2D9),
+      surfaceContainerHigh: isDark ? const Color(0xFF2B2721) : const Color(0xFFDCD6CB),
     );
 
     final base = ThemeData(
@@ -46,7 +67,7 @@ class AppTheme {
       fontFamily: 'Inter',
       fontFamilyFallback: const ['NotoSansArabic'],
       scaffoldBackgroundColor: scheme.surface,
-      dividerColor: isDark ? const Color(0xFF222D34) : const Color(0xFFE0E4EB),
+      dividerColor: isDark ? darkHairline : lightHairline,
       splashFactory: InkSparkle.splashFactory,
     );
 
@@ -77,7 +98,7 @@ class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(
-            color: isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE),
+            color: isDark ? darkHairline : lightHairline,
             width: 1,
           ),
         ),
@@ -93,7 +114,7 @@ class AppTheme {
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(24),
           borderSide: BorderSide(
-            color: isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE),
+            color: isDark ? darkHairline : lightHairline,
           ),
         ),
         focusedBorder: OutlineInputBorder(
@@ -113,7 +134,7 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          side: BorderSide(color: isDark ? const Color(0xFF2A383F) : const Color(0xFFD0D6E2)),
+          side: BorderSide(color: isDark ? darkHairline : lightHairline),
         ),
       ),
       chipTheme: ChipThemeData(
@@ -173,7 +194,7 @@ class ChatBubbleColors extends ThemeExtension<ChatBubbleColors> {
   factory ChatBubbleColors.forBrightness(Brightness b, ColorScheme scheme) {
     final isDark = b == Brightness.dark;
     return ChatBubbleColors(
-      outgoingBg: isDark ? AppTheme.outgoingBubble : AppTheme.primaryIndigo,
+      outgoingBg: isDark ? AppTheme.outgoingBubble : AppTheme.rust,
       outgoingFg: Colors.white,
       incomingBg: isDark ? AppTheme.elevatedCard : const Color(0xFFFFFFFF),
       incomingFg: scheme.onSurface,
@@ -237,7 +258,7 @@ class FlatSurfaceCard extends StatelessWidget {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final bg = color ?? theme.colorScheme.surfaceContainerLowest;
-    final border = isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE);
+    final border = isDark ? AppTheme.darkHairline : AppTheme.lightHairline;
 
     final content = Container(
       padding: padding,

@@ -974,25 +974,30 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
 
           // ── Icon-led details (About) ──
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: FlatSurfaceCard(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Column(
-                children: [
-                  if (_work.isNotEmpty)
-                    _detailRow(Icons.work_outline_rounded, 'Works at', _work),
-                  if (_education.isNotEmpty)
-                    _detailRow(Icons.school_outlined, 'Studied at', _education),
-                  if (_location.isNotEmpty)
-                    _detailRow(Icons.place_outlined, 'Lives in', _location),
-                  if (_phone.isNotEmpty)
-                    _detailRow(Icons.phone_outlined, 'Phone', _phone),
-                ],
+          // Every row inside is conditional, so an empty profile drew the card
+          // with nothing in it: a full-width white bar under the chips. The
+          // card only exists when it has something to show.
+          if (_work.isNotEmpty || _education.isNotEmpty || _location.isNotEmpty || _phone.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: FlatSurfaceCard(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  children: [
+                    if (_work.isNotEmpty)
+                      _detailRow(Icons.work_outline_rounded, 'Works at', _work),
+                    if (_education.isNotEmpty)
+                      _detailRow(Icons.school_outlined, 'Studied at', _education),
+                    if (_location.isNotEmpty)
+                      _detailRow(Icons.place_outlined, 'Lives in', _location),
+                    if (_phone.isNotEmpty)
+                      _detailRow(Icons.phone_outlined, 'Phone', _phone),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 16),
+            const SizedBox(height: 16),
+          ],
 
           // 9-Platform Social & Media Links Hub
           if (activeLinks.isNotEmpty && _sectionFilter != 'about') ...[

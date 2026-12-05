@@ -34,7 +34,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       title: 'Instant Chats & AI',
       body:
           'Lightning-fast messaging with smart AI replies, voice notes, video notes and rich media — all in one place.',
-      color: AppTheme.primaryIndigo,
+      color: AppTheme.rust,
     ),
     (
       icon: Icons.auto_stories_rounded,
@@ -141,7 +141,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   height: 8,
                   decoration: BoxDecoration(
                     color: active
-                        ? AppTheme.primaryIndigo
+                        ? theme.colorScheme.primary
                         : theme.colorScheme.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(4),
                   ),
@@ -155,7 +155,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 width: double.infinity,
                 child: FilledButton(
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.primaryIndigo,
+                    backgroundColor: theme.colorScheme.primary,
+                    foregroundColor: theme.colorScheme.onPrimary,
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16)),
