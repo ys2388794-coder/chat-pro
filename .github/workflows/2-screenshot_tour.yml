@@ -11,7 +11,7 @@ on:
       app_ref:
         description: "App source ref under test (branch or tag)"
         required: false
-        default: "release/4.1.2"
+        default: "147f39ed3b4d579b5b9a064dd3bcef031b76776f"
 
 permissions:
   contents: read
@@ -28,7 +28,7 @@ jobs:
       - name: Checkout the app source under test
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.app_ref || 'release/4.1.2' }}
+          ref: ${{ inputs.app_ref || '147f39ed3b4d579b5b9a064dd3bcef031b76776f' }}
           fetch-depth: 1
 
       - name: Overlay the tour harness from screenshot-tour
