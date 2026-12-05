@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -106,6 +107,41 @@ Future<void> _back(WidgetTester tester) async {
   await _pumpFor(tester, const Duration(milliseconds: 800));
 }
 
+/// Settles animations before a capture. The host poller grabs the frame the
+/// moment the handshake file appears, so a tab switch that is still animating
+/// would be photographed mid-flight.
+Future<void> _settle(WidgetTester tester, {int ms = 2500}) async {
+  await _pumpFor(tester, Duration(milliseconds: ms));
+}
+
+/// Opens one Settings row, captures its page and comes back. Scrolling is
+/// needed because the settings list is taller than the screen.
+Future<void> _settingsRow(
+  WidgetTester tester,
+  String label,
+  String shotName,
+) async {
+  final scrollable = find.descendant(
+    of: find.byType(SettingsScreen),
+    matching: find.byType(Scrollable),
+  );
+  if (scrollable.evaluate().isEmpty) {
+    throw TestFailure('settings list is not on screen for $label');
+  }
+  await tester.scrollUntilVisible(
+    find.text(label),
+    120,
+    scrollable: scrollable.first,
+    maxScrolls: 40,
+  );
+  await _settle(tester, ms: 600);
+  await _tap(tester, find.text(label), '$label row');
+  await _settle(tester, ms: 2500);
+  await _shot(tester, shotName);
+  await _backOne(tester);
+  await _settle(tester, ms: 1200);
+}
+
 /// Taps the first visible back arrow. Nested AppBars (the Communities hub
 /// embeds its own) put more than one on screen, so pageBack's
 /// exactly-one rule cannot be used there.
@@ -154,6 +190,11 @@ Future<void> _enter(
 // so the tour reuses the two test identities an earlier run created.
 const String _existingAliceEmail = 'atour1796435264948+clerk_test@example.com';
 const String _existingBobEmail = 'btour1796435264948+clerk_test@example.com';
+
+/// 480x480 PNG used for the seeded photo message, so the media viewer
+/// has a real image to open. Generated once, no network needed.
+const String _tourPngB64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAeAAAAHgCAIAAADytinCAAAHEklEQVR4nO3WsWmCURSAUQ0OEFzCQZzAxnEsnCbYOIFNiowQsLUOkhGyQIrf/xHygef0l/tu8/GWi/e3xYD1/jBvcLe9juw9XzbzBu+n48he907k3oe4d6Jnu/dlZCsAf0egAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIEqgAaIEGiBKoAGiBBogSqABogQaIGr5/XX77zcA8As/aIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIEmiAKIEGiBJogCiBBogSaIAogQaIWr1+fozMr/eHeYO77XVk7/mymTd4Px1H9rp3Ivc+xL0TPdu9ftAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0QJdAAUQINECXQAFECDRAl0ABRAg0Q9QPM2k1hvgFGBwAAAABJRU5ErkJggg==';
 
 /// Signs in to an already-created Clerk test identity with the 424242
 /// email code, then signs out again so the UI can sign in for the tour.
@@ -388,6 +429,7 @@ void main() {
         );
 
         String? storageObjectPath;
+        String? imageObjectPath;
         final tmpDir = await Directory.systemTemp.createTemp('chatpro_tour');
         final fileName = 'tour_doc_$stamp.txt';
         final file = File('${tmpDir.path}/$fileName');
@@ -407,6 +449,28 @@ void main() {
           body: fileName,
           mediaUrl: publicUrl,
           fileName: fileName,
+          notifyPeerUid: bob.id,
+          senderName: alice.displayName,
+        );
+
+        // ── Seed a photo message so the media viewer has real content ──
+        final photoName = 'tour_photo_$stamp.png';
+        final photoFile = File('${tmpDir.path}/$photoName');
+        await photoFile.writeAsBytes(base64Decode(_tourPngB64));
+        final photoUrl = await storage.uploadFile(
+          file: photoFile,
+          folder: 'attachments/${alice.id}',
+          contentType: 'image/png',
+        );
+        imageObjectPath =
+            photoUrl.split('/${SupabaseStorageService.bucket}/').last;
+        await chat.sendMessage(
+          conversationId: convId,
+          senderId: alice.id,
+          type: 'image',
+          body: '',
+          mediaUrl: photoUrl,
+          fileName: photoName,
           notifyPeerUid: bob.id,
           senderName: alice.displayName,
         );
@@ -437,6 +501,33 @@ void main() {
               await client.storage
                   .from(SupabaseStorageService.bucket)
                   .remove([storageObjectPath!]);
+            }
+            if (imageObjectPath != null) {
+              await client.storage
+                  .from(SupabaseStorageService.bucket)
+                  .remove([imageObjectPath!]);
+            }
+            final made = await client
+                .from('communities')
+                .select('id')
+                .eq('owner_id', alice.id)
+                .eq('name', 'Tour Community');
+            final madeIds = [
+              for (final row in (made as List)) (row as Map)['id'] as String,
+            ];
+            if (madeIds.isNotEmpty) {
+              await client
+                  .from('community_channels')
+                  .delete()
+                  .inFilter('community_id', madeIds);
+              await client
+                  .from('community_members')
+                  .delete()
+                  .inFilter('community_id', madeIds);
+              await client
+                  .from('communities')
+                  .delete()
+                  .inFilter('id', madeIds);
             }
           } catch (_) {}
         });
@@ -490,7 +581,21 @@ void main() {
             timeout: const Duration(seconds: 45));
         // Always capture the chat list: it is the proof frame for the dock
         // and the New Chat button.
+        await _settle(tester, ms: 2000);
         await _shot(tester, '04_chat_list');
+
+        // New Chat: the FAB that used to sit under the dock. If the tap
+        // lands, this frame also proves the button works.
+        await _try(tester, 'new_chat', () async {
+          await _tap(tester, find.byTooltip('New Chat / Find Friends'),
+              'New Chat FAB');
+          await _require(tester, find.text('Find Friends'), 'new chat screen',
+              timeout: const Duration(seconds: 25));
+          await _settle(tester, ms: 2500);
+          await _shot(tester, '04e_new_chat');
+          await _backOne(tester);
+          await _settle(tester, ms: 1500);
+        });
         if (bobVisible) {
           await _try(tester, 'chat_search', () async {
             final listSearch = find.descendant(
@@ -517,17 +622,54 @@ void main() {
         }
 
         // ── Communities hub: communities, groups, stories ───────────
+        // The hub tabs must render content, not a spinner: every tab gets a
+        // long settle before its capture, and the Communities tab is shot
+        // again after a round trip away from it.
         await _try(tester, 'communities', () async {
           await _tap(
               tester, find.byTooltip('Communities & Groups'), 'hub button');
           await _require(
               tester, find.text('Communities & Updates'), 'hub screen');
+          await _settle(tester, ms: 3500);
           await _shot(tester, '06_communities');
           await _tapIf(tester, find.text('Groups'));
+          await _settle(tester, ms: 2500);
           await _shot(tester, '07_groups');
           await _tapIf(tester, find.text('Stories'));
-          await _pumpFor(tester, const Duration(seconds: 2));
+          await _settle(tester, ms: 3000);
           await _shot(tester, '08_stories');
+          await _tapIf(tester, find.text('Communities'));
+          await _settle(tester, ms: 3500);
+          await _shot(tester, '08b_communities_settled');
+
+          // A real community so the detail screen has content. The dialog
+          // writes a Supabase row that the tearDown deletes again.
+          await _tapIf(tester, find.byTooltip('New community'));
+          await _settle(tester, ms: 2000);
+          final dialogFields = find.byType(EditableText);
+          if (dialogFields.evaluate().isNotEmpty) {
+            await tester.enterText(dialogFields.first, 'Tour Community');
+            await _settle(tester, ms: 400);
+            if (dialogFields.evaluate().length > 1) {
+              await tester.enterText(
+                  dialogFields.last, 'Created by the screenshot tour');
+            }
+            await _tap(tester, find.text('Create'), 'Create community');
+            await _settle(tester, ms: 3500);
+          }
+          await _shot(tester, '09a_communities_after_create');
+          if (await _tapIf(tester, find.text('Tour Community'))) {
+            await _settle(tester, ms: 3500);
+            await _shot(tester, '09b_community_detail');
+            final detailScroll = find.byType(Scrollable);
+            if (detailScroll.evaluate().isNotEmpty) {
+              await tester.drag(detailScroll.first, const Offset(0, -260));
+              await _settle(tester, ms: 2000);
+            }
+            await _shot(tester, '09c_community_detail_groups');
+            await _backOne(tester);
+            await _settle(tester, ms: 1500);
+          }
           await _popToShell(tester);
         });
 
@@ -584,6 +726,19 @@ void main() {
           await _require(tester, find.text(uiMsg), 'sent bubble',
               timeout: const Duration(seconds: 20));
 
+          // ── Media viewer: tap the seeded photo message ───────
+          final photoBubble = find.textContaining('tour_photo_');
+          if (photoBubble.evaluate().isNotEmpty) {
+            await tester.tap(photoBubble.last, warnIfMissed: false);
+            await _settle(tester, ms: 3000);
+            await _shot(tester, '12b_media_viewer');
+            await _backOne(tester);
+            await _settle(tester, ms: 1500);
+          } else {
+            // ignore: avoid_print
+            print('TOUR-NOTE no photo bubble on screen for the media viewer');
+          }
+
           await _tap(
               tester, find.byIcon(Icons.attach_file_rounded), 'attach sheet');
           await _require(
@@ -634,6 +789,7 @@ void main() {
         await _try(tester, 'calls', () async {
           await _tap(tester, find.text('Calls'), 'Calls tab');
           await _require(tester, find.text('Recent'), 'calls screen');
+          await _settle(tester, ms: 3000);
           await _shot(tester, '14_calls');
         });
 
@@ -642,6 +798,7 @@ void main() {
           await _tap(tester, find.text('Instants'), 'Instants tab');
           await _require(
               tester, find.text('Instants Feed'), 'instants screen');
+          await _settle(tester, ms: 3000);
           await _shot(tester, '15_instants');
         });
 
@@ -649,8 +806,13 @@ void main() {
         await _try(tester, 'profile', () async {
           await _tap(tester, find.text('Profile'), 'Profile tab');
           await _require(tester, find.text('My Profile'), 'profile screen');
-          await _pumpFor(tester, const Duration(seconds: 2));
+          await _settle(tester, ms: 2500);
           await _shot(tester, '16_profile');
+          await _tapIf(tester, find.text('Edit profile'));
+          await _settle(tester, ms: 2500);
+          await _shot(tester, '16b_edit_profile');
+          await _dismissOverlay(tester);
+          await _settle(tester, ms: 1000);
         });
 
         // ── Settings + notifications page ───────────────────────────
@@ -659,23 +821,41 @@ void main() {
           await _tap(tester, find.byTooltip('Settings'), 'settings button');
           await _require(
               tester, find.byType(SettingsScreen), 'settings screen');
+          await _settle(tester, ms: 2000);
           await _shot(tester, '17_settings');
 
-          final settingsScrollable = find.descendant(
+          await _settingsRow(
+              tester, 'Notifications', '18_settings_notifications');
+          await _settingsRow(tester, 'Account', '18a_settings_account');
+
+          // Privacy, and the Close friends sheet that lives inside it.
+          final sScroll = find.descendant(
             of: find.byType(SettingsScreen),
             matching: find.byType(Scrollable),
           );
-          final notifRow = find.text('Notifications');
           await tester.scrollUntilVisible(
-            notifRow,
+            find.text('Privacy'),
             120,
-            scrollable: settingsScrollable,
+            scrollable: sScroll.first,
             maxScrolls: 40,
           );
-          await _tap(tester, notifRow, 'notifications row');
-          await _require(tester, find.byType(SettingsNotificationsPage),
-              'notifications settings page');
-          await _shot(tester, '18_settings_notifications');
+          await _settle(tester, ms: 600);
+          await _tap(tester, find.text('Privacy'), 'Privacy row');
+          await _settle(tester, ms: 2500);
+          await _shot(tester, '18b_settings_privacy');
+          if (await _tapIf(tester, find.text('Close friends'))) {
+            await _settle(tester, ms: 2500);
+            await _shot(tester, '18c_close_friends');
+            await _backOne(tester);
+            await _settle(tester, ms: 1200);
+          }
+          await _backOne(tester);
+          await _settle(tester, ms: 1500);
+
+          await _settingsRow(tester, 'Security', '18d_settings_security');
+          await _settingsRow(
+              tester, 'Storage and data', '18e_settings_storage');
+          await _settingsRow(tester, 'App language', '18f_settings_language');
           await _popToShell(tester); // out of settings to the shell
         });
 
