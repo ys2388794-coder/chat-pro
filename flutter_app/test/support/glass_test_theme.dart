@@ -13,10 +13,10 @@ import 'package:material_ui/material_ui.dart';
 /// real [AppTheme] registers the same tokens.
 ThemeData glassTestTheme([Brightness brightness = Brightness.light]) {
   final scheme = ColorScheme.fromSeed(
-    seedColor: AppTheme.primarySeed,
+    seedColor: brightness == Brightness.dark
+        ? AppTheme.sand
+        : AppTheme.primarySeed,
     brightness: brightness,
-    primary: AppTheme.primaryIndigo,
-    secondary: AppTheme.accentGreen,
     surface: brightness == Brightness.dark
         ? AppTheme.whatsappBg
         : const Color(0xFFF0F2F5),
