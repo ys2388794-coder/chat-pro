@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'android_sqlcipher.dart';
 import 'local_db_cipher.dart';
 import 'local_db_key_store.dart';
 import 'local_db_security.dart';
@@ -256,6 +257,7 @@ const String kLocalDbEncryptedName = 'chat_pro_v41_enc.sqlite';
 
 LazyDatabase _openConnection() {
   return LazyDatabase(() async {
+    useSqlCipherOnAndroid();
     final dir = await getApplicationDocumentsDirectory();
     final plaintext = File(p.join(dir.path, kLocalDbPlaintextName));
     final encrypted = File(p.join(dir.path, kLocalDbEncryptedName));
@@ -303,12 +305,21 @@ LazyDatabase _openConnection() {
     }
 
     if (mode == LocalDbOpenMode.openPlaintextFallback) {
-      return NativeDatabase.createInBackground(plaintext);
+      return NativeDatabase.createInBackground(
+        plaintext,
+        isolateSetup: useSqlCipherOnAndroid,
+      );
     }
 
     return NativeDatabase.createInBackground(
       encrypted,
+      isolateSetup: useSqlCipherOnAndroid,
       setup: (db) {
+        // PRAGMA key fails silently on plain SQLite, which would leave the file
+        // unencrypted. Refuse to continue unless SQLCipher is the engine.
+        if (db.select('PRAGMA cipher_version;').isEmpty) {
+          throw const LocalDbUnavailable('no-sqlcipher');
+        }
         db.execute('PRAGMA key = "$key";');
         db.execute('PRAGMA cipher_memory_security = ON;');
         // Reading the schema proves the key matches before drift touches a
