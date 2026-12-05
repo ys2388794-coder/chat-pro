@@ -1,3 +1,7 @@
+# 1. Signing secrets belong on the Gradle build step too, not only on decode and configure, or packageRelease fails: SigningConfig "chatProRelease" is missing required property "storePassword".
+# 2. Branch copies of this file drift from main's. Re-sync from main before dispatching, keeping only that branch's own steps.
+# 3. Releases publish as pre-releases on purpose, so /releases/latest stays on chat-pro-build-122.
+
 name: Build Flutter APK
 
 on:
@@ -408,6 +412,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: chat-pro-build-${{ github.run_number }}
+          prerelease: true
           name: Chat Pro Android build ${{ github.run_number }}
           make_latest: true
           overwrite_files: true
