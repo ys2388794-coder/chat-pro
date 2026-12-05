@@ -115,8 +115,10 @@ jobs:
           # gets its own `flutter test` invocation; per-file exit codes are
           # recorded to files and the last line fails the step if any failed.
           script: |
-            cd "$GITHUB_WORKSPACE/flutter_app" && flutter test integration_test/app_e2e_test.dart -d emulator-5554 --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} --dart-define=SUPABASE_URL=${SUPABASE_URL:-} --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > "$GITHUB_WORKSPACE/.run1.log" 2>&1; echo $? > "$GITHUB_WORKSPACE/.ec1"; tee -a "$GITHUB_WORKSPACE/itest.log" < "$GITHUB_WORKSPACE/.run1.log" | tail -n 3
-            cd "$GITHUB_WORKSPACE/flutter_app" && flutter test integration_test/auth_flow_test.dart -d emulator-5554 --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} --dart-define=SUPABASE_URL=${SUPABASE_URL:-} --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > "$GITHUB_WORKSPACE/.run2.log" 2>&1; echo $? > "$GITHUB_WORKSPACE/.ec2"; tee -a "$GITHUB_WORKSPACE/itest.log" < "$GITHUB_WORKSPACE/.run2.log" | tail -n 3
+            cd "$GITHUB_WORKSPACE/flutter_app" && flutter test integration_test/auth_e2e_test.dart -d emulator-5554 --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} --dart-define=SUPABASE_URL=${SUPABASE_URL:-} --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} --dart-define=E2E_RUN=${E2E_RUN:-} --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > "$GITHUB_WORKSPACE/.run1.log" 2>&1; echo $? > "$GITHUB_WORKSPACE/.ec1"; tee -a "$GITHUB_WORKSPACE/itest.log" < "$GITHUB_WORKSPACE/.run1.log" | tail -n 3
+            # auth_flow_test.dart and app_e2e_test.dart were removed with the
+            # Clerk migration; auth_e2e_test.dart above replaces them and covers
+            # the Supabase Auth path (sign-up, username sign-in, session restore).
             if [ "$(cat "$GITHUB_WORKSPACE/.ec1" 2>/dev/null)" != "0" ] || [ "$(cat "$GITHUB_WORKSPACE/.ec2" 2>/dev/null)" != "0" ]; then echo "integration tests failed (ec1=$(cat "$GITHUB_WORKSPACE/.ec1" 2>/dev/null) ec2=$(cat "$GITHUB_WORKSPACE/.ec2" 2>/dev/null))"; exit 1; fi
 
       - name: Probe workspace (diagnostics)
