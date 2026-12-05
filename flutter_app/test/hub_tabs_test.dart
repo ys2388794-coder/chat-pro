@@ -62,6 +62,9 @@ void main() {
     await tester.tap(find.text(label));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
+    // The tab body resolves its active-account future after the first frame;
+    // without this the actions row is still behind the loading spinner.
+    await tester.pump(const Duration(milliseconds: 100));
   }
 
   testWidgets('every hub tab shows one title bar and one back arrow', (tester) async {
