@@ -1,0 +1,444 @@
+name: Apply release series 16
+
+# Applies embedded patch series to a release branch.
+#
+# Every payload below is base64 of either a `git format-patch` mbox or a plain
+# unified diff. Each series is applied on its own, in ORDER order, and recorded
+# in the run summary. A series that fails is aborted, its conflicting files and
+# hunk lines are reported, and the loop carries on with the next one, so one bad
+# patch does not kill the run. The branch is pushed with whatever applied.
+#
+# Re-dispatching is safe: an applied series leaves a marker commit at
+# .release-series/<id>, and a series whose commit subject is already in the
+# branch history counts as applied.
+#
+# `series` selects ids to apply in this run (space separated). Empty means all.
+# Two dispatches (perf, then screens) keep a failure attributable to a stage.
+#
+# To add a payload: append a decode block, add its id to ORDER, and add its
+# mode|p|directory|subject line to series_spec.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: Branch to create or update
+        required: false
+        default: release/4.1.2
+        type: string
+      source_ref:
+        description: Base ref used when the target branch does not exist yet
+        required: false
+        default: release/4.1.1
+        type: string
+      series:
+        description: Space-separated series ids to apply (empty = every embedded series, in order)
+        required: false
+        default: ""
+        type: string
+      strict:
+        description: Fail the run if any requested series fails (true/false)
+        required: false
+        default: "true"
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  ORDER: "headers-4.1.4"
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout base
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.source_ref }}
+          fetch-depth: 0
+
+      - name: Prepare target branch
+        env:
+          TARGET: ${{ inputs.target_branch }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin "$TARGET" >/dev/null 2>&1; then
+            echo "Target branch exists; continuing from its tip."
+            git fetch origin "$TARGET"
+            git checkout -B "$TARGET" "origin/$TARGET"
+          else
+            echo "Creating $TARGET from $(git rev-parse --short HEAD)"
+            git checkout -B "$TARGET"
+          fi
+          git log -1 --format='starting commit %H %s'
+
+      - name: Decode embedded series
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/series
+          base64 -d > /tmp/series/headers-4.1.4.patch <<'B64EOF'
+          ZGlmZiAtLWdpdCBhL2ZsdXR0ZXJfYXBwL2RvY3MvcmVsZWFzZV9ub3Rlc180LjEuNC5tZCBiL2Zs
+          dXR0ZXJfYXBwL2RvY3MvcmVsZWFzZV9ub3Rlc180LjEuNC5tZApuZXcgZmlsZSBtb2RlIDEwMDY0
+          NAppbmRleCAwMDAwMDAwLi5jODc2ZDU0Ci0tLSAvZGV2L251bGwKKysrIGIvZmx1dHRlcl9hcHAv
+          ZG9jcy9yZWxlYXNlX25vdGVzXzQuMS40Lm1kCkBAIC0wLDAgKzEsMjMgQEAKKyMgNC4xLjQgcGF0
+          Y2ggbm90ZXMKKworQnVpbGQgNC4xLjQgaXMgNC4xLjIgcGx1cyB0d28gdmlzaWJsZSBmaXhlcyBm
+          cm9tIHRoZSBnbGFzcyBwYXNzLgorCisjIyBJbiB0aGlzIGJ1aWxkCisKKy0gQ2hhdCBsaXN0IGhl
+          YWRlciBubyBsb25nZXIgb3ZlcmZsb3dzLiBUaGUgQXBwQmFyIHRpdGxlIGlzIGEgcmVhbCB3aWRn
+          ZXQKKyAgKENoYXRMaXN0SGVhZGVyVGl0bGUpOiB0aGUgYXZhdGFyIHN0YXlzIGZpeGVkLCB0aGUg
+          bmFtZSBhbmQgdGhlIEBoYW5kbGUgdGFrZQorICBvbmUgbGluZSBlYWNoIGFuZCBlbGxpcHNpemUs
+          IHNvIGEgbG9uZyBoYW5kbGUgY2FuIG5vIGxvbmdlciBzbGlkZSB1bmRlciB0aGUKKyAgZml2ZSBh
+          Y3Rpb24gYnV0dG9ucy4gTG9ja2VkIGJ5IHRlc3QvY2hhdF9saXN0X2hlYWRlcl90ZXN0LmRhcnQs
+          IHdoaWNoIHB1bXBzCisgIHRoZSB0aXRsZSBhdCBhIDMyMHB0IHN1cmZhY2UuCistIE5hdiBwaWxs
+          IGhpZ2hsaWdodCBzdGF5cyBpbnNpZGUgdGhlIHBpbGwuIFRoZSB0cmF2ZWxsaW5nIGhpZ2hsaWdo
+          dCBpcworICB3cmFwcGVkIGluIGEgQ2xpcFJSZWN0IGF0IHRoZSBwaWxsJ3MgMjhwdCByYWRpdXMs
+          IGFuZCBpdHMgdG9wIGlzIGNsYW1wZWQgdG8KKyAgKDggLSBsaWZ0KS5jbGFtcCgwLCAxNiksIHNv
+          IGl0IGNhbiBubyBsb25nZXIgcGFpbnQgb3ZlciB0aGUgcm91bmRlZCBlbmQgY2FwcworICBvciBy
+          aXNlIHBhc3QgdGhlIHRvcCBlZGdlIG1pZC1hcmMuIExvY2tlZCBieSB0ZXN0L2dsYXNzX25hdl9j
+          bGlwX3Rlc3QuZGFydCBhdAorICByZXN0LCBtaWQtYXJjIGFuZCBhdCB0aGUgbGFzdCBpdGVtLgor
+          CisjIyBEZWxpYmVyYXRlbHkgbm90IGluIHRoaXMgYnVpbGQKKworLSBUaGUgdGVhbCBmaWx0ZXIg
+          Y2hpcHMgYW5kIHRoZSBwdXJwbGUgIkFzayBHZW1pbmkiIGdyYWRpZW50IGFyZSBvbGQtcGFsZXR0
+          ZQorICBzdXJ2aXZvcnMgc2l0dGluZyBpbnNpZGUgdGhlIGVkaXRvcmlhbCBzaGVsbC4gVGhleSBi
+          ZWxvbmcgdG8gdGhlIHJlc3R5bGUKKyAgdGhyZWFkIGFuZCB3YWl0IGZvciB0aGUgb3duZXIncyBy
+          ZWZlcmVuY2Ugc2NyZWVuc2hvdC4gTm90aGluZyBoZXJlIHRvdWNoZXMKKyAgdGhlbSwgYW5kIHRo
+          ZXkgYXJlIGV4cGVjdGVkIHRvIGxvb2sgb3V0IG9mIHBsYWNlIHVudGlsIHRoYXQgdGhyZWFkIGxh
+          bmRzLgpkaWZmIC0tZ2l0IGEvZmx1dHRlcl9hcHAvbGliL2NvcmUvZ2xhc3MvZ2xhc3Nfd2lkZ2V0
+          cy5kYXJ0IGIvZmx1dHRlcl9hcHAvbGliL2NvcmUvZ2xhc3MvZ2xhc3Nfd2lkZ2V0cy5kYXJ0Cmlu
+          ZGV4IGVkZTNiOTcuLjllNjllZWQgMTAwNjQ0Ci0tLSBhL2ZsdXR0ZXJfYXBwL2xpYi9jb3JlL2ds
+          YXNzL2dsYXNzX3dpZGdldHMuZGFydAorKysgYi9mbHV0dGVyX2FwcC9saWIvY29yZS9nbGFzcy9n
+          bGFzc193aWRnZXRzLmRhcnQKQEAgLTQ3MSwxMiArNDcxLDE3IEBAIGNsYXNzIF9HbGFzc05hdlBp
+          bGxTdGF0ZSBleHRlbmRzIFN0YXRlPEdsYXNzTmF2UGlsbD4KICAgICAgICAgICAgICAgZmluYWwg
+          Y2VudGVyID0gKF9wb3NpdGlvbiArIDAuNSkgKiBpdGVtV2lkdGg7CiAgICAgICAgICAgICAgIGZp
+          bmFsIGxlZnQgPQogICAgICAgICAgICAgICAgICAgKHJ0bCA/IGNvbnN0cmFpbnRzLm1heFdpZHRo
+          IC0gY2VudGVyIDogY2VudGVyKSAtIGl0ZW1XaWR0aCAvIDI7Ci0gICAgICAgICAgICAgIHJldHVy
+          biBTdGFjaygKKyAgICAgICAgICAgICAgLy8gVGhlIHBpbGwgaXMgYSByb3VuZGVkIHN1cmZhY2U7
+          IGFuIHVuY2xpcHBlZCBoaWdobGlnaHQgcGFpbnRzCisgICAgICAgICAgICAgIC8vIG92ZXIgdGhl
+          IDI4cHggZW5kIGNhcHMgYW5kLCBtaWQtYXJjLCBhYm92ZSB0aGUgdG9wIGVkZ2UuIENsaXAKKyAg
+          ICAgICAgICAgICAgLy8gdG8gdGhlIHNhbWUgcmFkaXVzIGFuZCBrZWVwIHRoZSB0cmF2ZWxsaW5n
+          IHJlY3QgaW5zaWRlLgorICAgICAgICAgICAgICByZXR1cm4gQ2xpcFJSZWN0KAorICAgICAgICAg
+          ICAgICAgIGJvcmRlclJhZGl1czogQm9yZGVyUmFkaXVzLmNpcmN1bGFyKDI4KSwKKyAgICAgICAg
+          ICAgICAgICBjaGlsZDogU3RhY2soCiAgICAgICAgICAgICAgICAgY2hpbGRyZW46IFsKICAgICAg
+          ICAgICAgICAgICAgIFBvc2l0aW9uZWQoCiAgICAgICAgICAgICAgICAgICAgIGtleTogY29uc3Qg
+          VmFsdWVLZXkoJ25hdi1oaWdobGlnaHQnKSwKICAgICAgICAgICAgICAgICAgICAgbGVmdDogbGVm
+          dCArIDYsCi0gICAgICAgICAgICAgICAgICAgIHRvcDogOCAtIGxpZnQsCisgICAgICAgICAgICAg
+          ICAgICAgIHRvcDogKDggLSBsaWZ0KS5jbGFtcCgwLjAsIDE2LjApLAogICAgICAgICAgICAgICAg
+          ICAgICB3aWR0aDogbWF0aC5tYXgoMCwgaXRlbVdpZHRoIC0gMTIpLAogICAgICAgICAgICAgICAg
+          ICAgICBoZWlnaHQ6IDQ4LAogICAgICAgICAgICAgICAgICAgICBjaGlsZDogRGVjb3JhdGVkQm94
+          KApAQCAtNTQ0LDYgKzU0OSw3IEBAIGNsYXNzIF9HbGFzc05hdlBpbGxTdGF0ZSBleHRlbmRzIFN0
+          YXRlPEdsYXNzTmF2UGlsbD4KICAgICAgICAgICAgICAgICAgICAgKSwKICAgICAgICAgICAgICAg
+          ICAgICksCiAgICAgICAgICAgICAgICAgXSwKKyAgICAgICAgICAgICAgICApLAogICAgICAgICAg
+          ICAgICApOwogICAgICAgICAgICAgfSwKICAgICAgICAgICApOwpkaWZmIC0tZ2l0IGEvZmx1dHRl
+          cl9hcHAvbGliL2ZlYXR1cmVzL2NoYXRzL2NoYXRfbGlzdF9zY3JlZW4uZGFydCBiL2ZsdXR0ZXJf
+          YXBwL2xpYi9mZWF0dXJlcy9jaGF0cy9jaGF0X2xpc3Rfc2NyZWVuLmRhcnQKaW5kZXggYzMwMGY0
+          Ni4uZGE0ZjMxZiAxMDA2NDQKLS0tIGEvZmx1dHRlcl9hcHAvbGliL2ZlYXR1cmVzL2NoYXRzL2No
+          YXRfbGlzdF9zY3JlZW4uZGFydAorKysgYi9mbHV0dGVyX2FwcC9saWIvZmVhdHVyZXMvY2hhdHMv
+          Y2hhdF9saXN0X3NjcmVlbi5kYXJ0CkBAIC0yNCw2ICsyNCw3MyBAQCBpbXBvcnQgJ2VkaXRvcmlh
+          bF9jaGF0X2xpc3QuZGFydCc7CiBpbXBvcnQgJ21lc3NhZ2VfcmVxdWVzdHNfc2NyZWVuLmRhcnQn
+          OwogaW1wb3J0ICdmaW5kX2ZyaWVuZHNfc2NyZWVuLmRhcnQnOwogCisvLy8gVGhlIGNoYXQgbGlz
+          dCBhcHAgYmFyIHRpdGxlOiBhdmF0YXIsIHByb2R1Y3QgbmFtZSBhbmQgaGFuZGxlLgorLy8vCisv
+          Ly8gRXh0cmFjdGVkIGZyb20gdGhlIEFwcEJhciBzbyBhIG5hcnJvdyBzY3JlZW4gY2FuIGJlIHRl
+          c3RlZCBvbiBpdHMgb3duLiBUaGUKKy8vLyBoYW5kbGUgaXMgdGhlIGxvbmcsIHVzZXItY2hvc2Vu
+          IHBhcnQsIHNvIGl0IGlzIHRoZSBwYXJ0IHRoYXQgaGFzIHRvIGdpdmU6CisvLy8gdGhlIHRleHQg
+          aXMgZmxleGlibGUgYW5kIGVsbGlwc2lzZWQgaW5zdGVhZCBvZiB0YWtpbmcgaXRzIGludHJpbnNp
+          YyB3aWR0aAorLy8vIGFuZCBvdmVyZmxvd2luZyB1bmRlciB0aGUgZml2ZSBhY3Rpb24gYnV0dG9u
+          cy4KK2NsYXNzIENoYXRMaXN0SGVhZGVyVGl0bGUgZXh0ZW5kcyBTdGF0ZWxlc3NXaWRnZXQgewor
+          ICBjb25zdCBDaGF0TGlzdEhlYWRlclRpdGxlKHsKKyAgICBzdXBlci5rZXksCisgICAgcmVxdWly
+          ZWQgdGhpcy5hdmF0YXIsCisgICAgcmVxdWlyZWQgdGhpcy51c2VybmFtZSwKKyAgICByZXF1aXJl
+          ZCB0aGlzLm9uVGFwLAorICB9KTsKKworICBmaW5hbCBTdHJpbmcgYXZhdGFyOworICBmaW5hbCBT
+          dHJpbmcgdXNlcm5hbWU7CisgIGZpbmFsIFZvaWRDYWxsYmFjayBvblRhcDsKKworICBAb3ZlcnJp
+          ZGUKKyAgV2lkZ2V0IGJ1aWxkKEJ1aWxkQ29udGV4dCBjb250ZXh0KSB7CisgICAgZmluYWwgdGhl
+          bWUgPSBUaGVtZS5vZihjb250ZXh0KTsKKyAgICByZXR1cm4gSW5rV2VsbCgKKyAgICAgIGJvcmRl
+          clJhZGl1czogQm9yZGVyUmFkaXVzLmNpcmN1bGFyKDEyKSwKKyAgICAgIG9uVGFwOiBvblRhcCwK
+          KyAgICAgIGNoaWxkOiBSb3coCisgICAgICAgIG1haW5BeGlzU2l6ZTogTWFpbkF4aXNTaXplLm1p
+          biwKKyAgICAgICAgY2hpbGRyZW46IFsKKyAgICAgICAgICBDaXJjbGVBdmF0YXIoCisgICAgICAg
+          ICAgICByYWRpdXM6IDE3LAorICAgICAgICAgICAgYmFja2dyb3VuZENvbG9yOiB0aGVtZS5jb2xv
+          clNjaGVtZS5wcmltYXJ5Q29udGFpbmVyLAorICAgICAgICAgICAgY2hpbGQ6IFRleHQoYXZhdGFy
+          LCBzdHlsZTogY29uc3QgVGV4dFN0eWxlKGZvbnRTaXplOiAxOCkpLAorICAgICAgICAgICksCisg
+          ICAgICAgICAgY29uc3QgU2l6ZWRCb3god2lkdGg6IDEwKSwKKyAgICAgICAgICBGbGV4aWJsZSgK
+          KyAgICAgICAgICAgIGNoaWxkOiBDb2x1bW4oCisgICAgICAgICAgICAgIGNyb3NzQXhpc0FsaWdu
+          bWVudDogQ3Jvc3NBeGlzQWxpZ25tZW50LnN0YXJ0LAorICAgICAgICAgICAgICBtYWluQXhpc1Np
+          emU6IE1haW5BeGlzU2l6ZS5taW4sCisgICAgICAgICAgICAgIGNoaWxkcmVuOiBbCisgICAgICAg
+          ICAgICAgICAgUm93KAorICAgICAgICAgICAgICAgICAgbWFpbkF4aXNTaXplOiBNYWluQXhpc1Np
+          emUubWluLAorICAgICAgICAgICAgICAgICAgY2hpbGRyZW46IFsKKyAgICAgICAgICAgICAgICAg
+          ICAgRmxleGlibGUoCisgICAgICAgICAgICAgICAgICAgICAgY2hpbGQ6IFRleHQoCisgICAgICAg
+          ICAgICAgICAgICAgICAgICAnQ2hhdCBQcm8nLAorICAgICAgICAgICAgICAgICAgICAgICAgbWF4
+          TGluZXM6IDEsCisgICAgICAgICAgICAgICAgICAgICAgICBvdmVyZmxvdzogVGV4dE92ZXJmbG93
+          LmVsbGlwc2lzLAorICAgICAgICAgICAgICAgICAgICAgICAgc3R5bGU6IHRoZW1lLnRleHRUaGVt
+          ZS50aXRsZU1lZGl1bT8uY29weVdpdGgoZm9udFdlaWdodDogRm9udFdlaWdodC53ODAwKSwKKyAg
+          ICAgICAgICAgICAgICAgICAgICApLAorICAgICAgICAgICAgICAgICAgICApLAorICAgICAgICAg
+          ICAgICAgICAgICBjb25zdCBJY29uKEljb25zLmtleWJvYXJkX2Fycm93X2Rvd25fcm91bmRlZCwg
+          c2l6ZTogMjApLAorICAgICAgICAgICAgICAgICAgXSwKKyAgICAgICAgICAgICAgICApLAorICAg
+          ICAgICAgICAgICAgIFRleHQoCisgICAgICAgICAgICAgICAgICAnQCR1c2VybmFtZScsCisgICAg
+          ICAgICAgICAgICAgICBtYXhMaW5lczogMSwKKyAgICAgICAgICAgICAgICAgIG92ZXJmbG93OiBU
+          ZXh0T3ZlcmZsb3cuZWxsaXBzaXMsCisgICAgICAgICAgICAgICAgICBzdHlsZTogdGhlbWUudGV4
+          dFRoZW1lLmxhYmVsU21hbGw/LmNvcHlXaXRoKGNvbG9yOiB0aGVtZS5jb2xvclNjaGVtZS5vblN1
+          cmZhY2VWYXJpYW50KSwKKyAgICAgICAgICAgICAgICApLAorICAgICAgICAgICAgICBdLAorICAg
+          ICAgICAgICAgKSwKKyAgICAgICAgICApLAorICAgICAgICBdLAorICAgICAgKSwKKyAgICApOwor
+          ICB9Cit9CisKIGNsYXNzIENoYXRMaXN0U2NyZWVuIGV4dGVuZHMgQ29uc3VtZXJTdGF0ZWZ1bFdp
+          ZGdldCB7CiAgIGNvbnN0IENoYXRMaXN0U2NyZWVuKHtzdXBlci5rZXl9KTsKIApAQCAtNDU4LDM4
+          ICs1MjUsMTAgQEAgY2xhc3MgX0NoYXRMaXN0U2NyZWVuU3RhdGUgZXh0ZW5kcyBDb25zdW1lclN0
+          YXRlPENoYXRMaXN0U2NyZWVuPiB7CiAgICAgICAgICAgYmFja2dyb3VuZENvbG9yOiBlZGl0b3Jp
+          YWwucGFwZXIsCiAgICAgICAgICAgYXBwQmFyOiBBcHBCYXIoCiAgICAgICAgICAgICB0aXRsZVNw
+          YWNpbmc6IDE2LAotICAgICAgICAgICAgdGl0bGU6IElua1dlbGwoCi0gICAgICAgICAgICAgIGJv
+          cmRlclJhZGl1czogQm9yZGVyUmFkaXVzLmNpcmN1bGFyKDEyKSwKKyAgICAgICAgICAgIHRpdGxl
+          OiBDaGF0TGlzdEhlYWRlclRpdGxlKAorICAgICAgICAgICAgICBhdmF0YXI6IG1lLmF2YXRhciwK
+          KyAgICAgICAgICAgICAgdXNlcm5hbWU6IG1lLnVzZXJuYW1lLAogICAgICAgICAgICAgICBvblRh
+          cDogKCkgPT4gQWNjb3VudFN3aXRjaGVyU2hlZXQuc2hvdyhjb250ZXh0KSwKLSAgICAgICAgICAg
+          ICAgY2hpbGQ6IFJvdygKLSAgICAgICAgICAgICAgICBtYWluQXhpc1NpemU6IE1haW5BeGlzU2l6
+          ZS5taW4sCi0gICAgICAgICAgICAgICAgY2hpbGRyZW46IFsKLSAgICAgICAgICAgICAgICAgIENp
+          cmNsZUF2YXRhcigKLSAgICAgICAgICAgICAgICAgICAgcmFkaXVzOiAxNywKLSAgICAgICAgICAg
+          ICAgICAgICAgYmFja2dyb3VuZENvbG9yOiB0aGVtZS5jb2xvclNjaGVtZS5wcmltYXJ5Q29udGFp
+          bmVyLAotICAgICAgICAgICAgICAgICAgICBjaGlsZDogVGV4dChtZS5hdmF0YXIsIHN0eWxlOiBj
+          b25zdCBUZXh0U3R5bGUoZm9udFNpemU6IDE4KSksCi0gICAgICAgICAgICAgICAgICApLAotICAg
+          ICAgICAgICAgICAgICAgY29uc3QgU2l6ZWRCb3god2lkdGg6IDEwKSwKLSAgICAgICAgICAgICAg
+          ICAgIENvbHVtbigKLSAgICAgICAgICAgICAgICAgICAgY3Jvc3NBeGlzQWxpZ25tZW50OiBDcm9z
+          c0F4aXNBbGlnbm1lbnQuc3RhcnQsCi0gICAgICAgICAgICAgICAgICAgIGNoaWxkcmVuOiBbCi0g
+          ICAgICAgICAgICAgICAgICAgICAgUm93KAotICAgICAgICAgICAgICAgICAgICAgICAgY2hpbGRy
+          ZW46IFsKLSAgICAgICAgICAgICAgICAgICAgICAgICAgVGV4dCgKLSAgICAgICAgICAgICAgICAg
+          ICAgICAgICAgICAnQ2hhdCBQcm8nLAotICAgICAgICAgICAgICAgICAgICAgICAgICAgIHN0eWxl
+          OiB0aGVtZS50ZXh0VGhlbWUudGl0bGVNZWRpdW0/LmNvcHlXaXRoKGZvbnRXZWlnaHQ6IEZvbnRX
+          ZWlnaHQudzgwMCksCi0gICAgICAgICAgICAgICAgICAgICAgICAgICksCi0gICAgICAgICAgICAg
+          ICAgICAgICAgICAgIGNvbnN0IEljb24oSWNvbnMua2V5Ym9hcmRfYXJyb3dfZG93bl9yb3VuZGVk
+          LCBzaXplOiAyMCksCi0gICAgICAgICAgICAgICAgICAgICAgICBdLAotICAgICAgICAgICAgICAg
+          ICAgICAgICksCi0gICAgICAgICAgICAgICAgICAgICAgVGV4dCgKLSAgICAgICAgICAgICAgICAg
+          ICAgICAgICdAJHttZS51c2VybmFtZX0nLAotICAgICAgICAgICAgICAgICAgICAgICAgc3R5bGU6
+          IHRoZW1lLnRleHRUaGVtZS5sYWJlbFNtYWxsPy5jb3B5V2l0aChjb2xvcjogdGhlbWUuY29sb3JT
+          Y2hlbWUub25TdXJmYWNlVmFyaWFudCksCi0gICAgICAgICAgICAgICAgICAgICAgKSwKLSAgICAg
+          ICAgICAgICAgICAgICAgXSwKLSAgICAgICAgICAgICAgICAgICksCi0gICAgICAgICAgICAgICAg
+          XSwKLSAgICAgICAgICAgICAgKSwKICAgICAgICAgICAgICksCiAgICAgICAgICAgICBhY3Rpb25z
+          OiBbCiAgICAgICAgICAgICAgIEljb25CdXR0b24oCmRpZmYgLS1naXQgYS9mbHV0dGVyX2FwcC90
+          ZXN0L2NoYXRfbGlzdF9oZWFkZXJfdGVzdC5kYXJ0IGIvZmx1dHRlcl9hcHAvdGVzdC9jaGF0X2xp
+          c3RfaGVhZGVyX3Rlc3QuZGFydApuZXcgZmlsZSBtb2RlIDEwMDY0NAppbmRleCAwMDAwMDAwLi45
+          NTgwZWMwCi0tLSAvZGV2L251bGwKKysrIGIvZmx1dHRlcl9hcHAvdGVzdC9jaGF0X2xpc3RfaGVh
+          ZGVyX3Rlc3QuZGFydApAQCAtMCwwICsxLDQ5IEBACitpbXBvcnQgJ3BhY2thZ2U6Y2hhdF9wcm8v
+          ZmVhdHVyZXMvY2hhdHMvY2hhdF9saXN0X3NjcmVlbi5kYXJ0JzsKK2ltcG9ydCAncGFja2FnZTpm
+          bHV0dGVyX3Rlc3QvZmx1dHRlcl90ZXN0LmRhcnQnOworaW1wb3J0ICdwYWNrYWdlOm1hdGVyaWFs
+          X3VpL21hdGVyaWFsX3VpLmRhcnQnOworCisvLy8gVGhlIGhhbmRsZSBpcyB0aGUgb25seSB1c2Vy
+          LWNob3NlbiwgdW5ib3VuZGVkIHN0cmluZyBpbiB0aGUgYXBwIGJhci4gT24gYQorLy8vIDMyMHB0
+          LXdpZGUgcGhvbmUgdGhlIGZpdmUgYWN0aW9uIGJ1dHRvbnMgbGVhdmUgaXQgdmVyeSBsaXR0bGUg
+          cm9vbSwgc28gaXQKKy8vLyBoYXMgdG8gZWxsaXBzaXNlIGluc3RlYWQgb2YgdGFraW5nIGl0cyBp
+          bnRyaW5zaWMgd2lkdGggYW5kIG92ZXJmbG93aW5nLgordm9pZCBtYWluKCkgeworICB0ZXN0V2lk
+          Z2V0cygnYSBsb25nIGhhbmRsZSBlbGxpcHNpc2VzIGF0IDMyMHB0IGluc3RlYWQgb2Ygb3ZlcmZs
+          b3dpbmcnLAorICAgICAgKHRlc3RlcikgYXN5bmMgeworICAgIHRlc3Rlci52aWV3LnBoeXNpY2Fs
+          U2l6ZSA9IGNvbnN0IFNpemUoNjQwLCAxMjgwKTsKKyAgICB0ZXN0ZXIudmlldy5kZXZpY2VQaXhl
+          bFJhdGlvID0gMi4wOworICAgIGFkZFRlYXJEb3duKHRlc3Rlci52aWV3LnJlc2V0KTsKKworICAg
+          IGF3YWl0IHRlc3Rlci5wdW1wV2lkZ2V0KAorICAgICAgTWF0ZXJpYWxBcHAoCisgICAgICAgIHRo
+          ZW1lOiBUaGVtZURhdGEodXNlTWF0ZXJpYWwzOiB0cnVlKSwKKyAgICAgICAgaG9tZTogU2NhZmZv
+          bGQoCisgICAgICAgICAgYXBwQmFyOiBBcHBCYXIoCisgICAgICAgICAgICB0aXRsZVNwYWNpbmc6
+          IDE2LAorICAgICAgICAgICAgdGl0bGU6IENoYXRMaXN0SGVhZGVyVGl0bGUoCisgICAgICAgICAg
+          ICAgIGF2YXRhcjogJ1knLAorICAgICAgICAgICAgICB1c2VybmFtZTogJ3lvdXNlZl93aXRoX2Ff
+          aGFuZGxlX2xvbmdfZW5vdWdoX3RvX292ZXJmbG93X3RoZV9iYXInLAorICAgICAgICAgICAgICBv
+          blRhcDogKCkge30sCisgICAgICAgICAgICApLAorICAgICAgICAgICAgYWN0aW9uczogY29uc3Qg
+          WworICAgICAgICAgICAgICBJY29uKEljb25zLmRpdmVyc2l0eV8zX291dGxpbmVkKSwKKyAgICAg
+          ICAgICAgICAgSWNvbihJY29ucy5zZWFyY2gpLAorICAgICAgICAgICAgICBJY29uKEljb25zLm1v
+          cmVfdmVydCksCisgICAgICAgICAgICAgIEljb24oSWNvbnMubG9ja19vdXRsaW5lKSwKKyAgICAg
+          ICAgICAgICAgSWNvbihJY29ucy5zZXR0aW5nc19vdXRsaW5lZCksCisgICAgICAgICAgICBdLAor
+          ICAgICAgICAgICksCisgICAgICAgICAgYm9keTogY29uc3QgU2l6ZWRCb3guc2hyaW5rKCksCisg
+          ICAgICAgICksCisgICAgICApLAorICAgICk7CisgICAgYXdhaXQgdGVzdGVyLnB1bXAoKTsKKwor
+          ICAgIC8vIEEgUmVuZGVyRmxleCBvdmVyZmxvdyBpcyByZXBvcnRlZCBhcyBhIEZsdXR0ZXIgZXJy
+          b3IgaW4gZGVidWcgYnVpbGRzLgorICAgIGV4cGVjdCh0ZXN0ZXIudGFrZUV4Y2VwdGlvbigpLCBp
+          c051bGwpOworCisgICAgZmluYWwgaGFuZGxlID0gdGVzdGVyLndpZGdldDxUZXh0PigKKyAgICAg
+          IGZpbmQudGV4dCgnQHlvdXNlZl93aXRoX2FfaGFuZGxlX2xvbmdfZW5vdWdoX3RvX292ZXJmbG93
+          X3RoZV9iYXInKSwKKyAgICApOworICAgIGV4cGVjdChoYW5kbGUubWF4TGluZXMsIDEpOworICAg
+          IGV4cGVjdChoYW5kbGUub3ZlcmZsb3csIFRleHRPdmVyZmxvdy5lbGxpcHNpcyk7CisgIH0pOwor
+          fQpkaWZmIC0tZ2l0IGEvZmx1dHRlcl9hcHAvdGVzdC9nbGFzc19uYXZfY2xpcF90ZXN0LmRhcnQg
+          Yi9mbHV0dGVyX2FwcC90ZXN0L2dsYXNzX25hdl9jbGlwX3Rlc3QuZGFydApuZXcgZmlsZSBtb2Rl
+          IDEwMDY0NAppbmRleCAwMDAwMDAwLi5kZTkwNmM1Ci0tLSAvZGV2L251bGwKKysrIGIvZmx1dHRl
+          cl9hcHAvdGVzdC9nbGFzc19uYXZfY2xpcF90ZXN0LmRhcnQKQEAgLTAsMCArMSw2MyBAQAoraW1w
+          b3J0ICdwYWNrYWdlOmNoYXRfcHJvL2NvcmUvZ2xhc3MvZ2xhc3Nfd2lkZ2V0cy5kYXJ0JzsKK2lt
+          cG9ydCAncGFja2FnZTpmbHV0dGVyX3Rlc3QvZmx1dHRlcl90ZXN0LmRhcnQnOworaW1wb3J0ICdw
+          YWNrYWdlOm1hdGVyaWFsX3VpL21hdGVyaWFsX3VpLmRhcnQnOworCisvLy8gVGhlIHRyYXZlbGxp
+          bmcgaGlnaGxpZ2h0IGlzIHBhaW50ZWQgaW5zaWRlIGEgcm91bmRlZCBwaWxsLiBOb3RoaW5nIGNs
+          aXBwZWQKKy8vLyBpdCwgc28gYXQgdGhlIGxhc3QgaW5kZXggaXQgc2F0IG92ZXIgdGhlIDI4cHgg
+          ZW5kIGNhcCBhbmQgbWlkLWFyYyBpdCByb3NlCisvLy8gYWJvdmUgdGhlIHBpbGwncyB0b3AgZWRn
+          ZS4gVGhlc2UgYm91bmRzIGFyZSB0aGUgY29udHJhY3QuCitjb25zdCBfaXRlbXMgPSA8KHtJY29u
+          RGF0YSBpY29uLCBTdHJpbmcgbGFiZWx9KT5bCisgIChpY29uOiBJY29ucy5jaGF0X2J1YmJsZV9y
+          b3VuZGVkLCBsYWJlbDogJ0NoYXRzJyksCisgIChpY29uOiBJY29ucy5jYWxsX3JvdW5kZWQsIGxh
+          YmVsOiAnQ2FsbHMnKSwKKyAgKGljb246IEljb25zLnBlcnNvbl9yb3VuZGVkLCBsYWJlbDogJ1By
+          b2ZpbGUnKSwKK107CisKK3ZvaWQgbWFpbigpIHsKKyAgdGVzdFdpZGdldHMoJ3RoZSBoaWdobGln
+          aHQgc3RheXMgaW5zaWRlIHRoZSBwaWxsIGF0IHJlc3QsIG1pZC1hcmMgYW5kIGxhc3QnLAorICAg
+          ICAgKHRlc3RlcikgYXN5bmMgeworICAgIHZhciBpbmRleCA9IDA7CisgICAgbGF0ZSBTdGF0ZVNl
+          dHRlciBzZXRJbmRleDsKKworICAgIGF3YWl0IHRlc3Rlci5wdW1wV2lkZ2V0KAorICAgICAgTWF0
+          ZXJpYWxBcHAoCisgICAgICAgIGhvbWU6IFNjYWZmb2xkKAorICAgICAgICAgIGJvZHk6IENlbnRl
+          cigKKyAgICAgICAgICAgIGNoaWxkOiBTaXplZEJveCgKKyAgICAgICAgICAgICAgd2lkdGg6IDM2
+          MCwKKyAgICAgICAgICAgICAgaGVpZ2h0OiA2NCwKKyAgICAgICAgICAgICAgY2hpbGQ6IFN0YXRl
+          ZnVsQnVpbGRlcigKKyAgICAgICAgICAgICAgICBidWlsZGVyOiAoY29udGV4dCwgc2V0U3RhdGUp
+          IHsKKyAgICAgICAgICAgICAgICAgIHNldEluZGV4ID0gc2V0U3RhdGU7CisgICAgICAgICAgICAg
+          ICAgICByZXR1cm4gR2xhc3NOYXZQaWxsKAorICAgICAgICAgICAgICAgICAgICBpdGVtczogX2l0
+          ZW1zLAorICAgICAgICAgICAgICAgICAgICBzZWxlY3RlZEluZGV4OiBpbmRleCwKKyAgICAgICAg
+          ICAgICAgICAgICAgb25TZWxlY3RlZDogKGkpID0+IHNldFN0YXRlKCgpID0+IGluZGV4ID0gaSks
+          CisgICAgICAgICAgICAgICAgICApOworICAgICAgICAgICAgICAgIH0sCisgICAgICAgICAgICAg
+          ICksCisgICAgICAgICAgICApLAorICAgICAgICAgICksCisgICAgICAgICksCisgICAgICApLAor
+          ICAgICk7CisgICAgYXdhaXQgdGVzdGVyLnB1bXAoY29uc3QgRHVyYXRpb24obWlsbGlzZWNvbmRz
+          OiA0MDApKTsKKworICAgIHZvaWQgZXhwZWN0SW5zaWRlUGlsbChTdHJpbmcgYXQpIHsKKyAgICAg
+          IGZpbmFsIHBpbGwgPSB0ZXN0ZXIuZ2V0UmVjdChmaW5kLmJ5VHlwZShHbGFzc05hdlBpbGwpKTsK
+          KyAgICAgIGZpbmFsIGhpZ2hsaWdodCA9IHRlc3Rlci5nZXRSZWN0KGZpbmQuYnlLZXkoY29uc3Qg
+          VmFsdWVLZXkoJ25hdi1oaWdobGlnaHQnKSkpOworICAgICAgZXhwZWN0KGhpZ2hsaWdodC5sZWZ0
+          LCBncmVhdGVyVGhhbk9yRXF1YWxUbyhwaWxsLmxlZnQgLSAwLjAxKSwgcmVhc29uOiAnbGVmdCBh
+          dCAkYXQnKTsKKyAgICAgIGV4cGVjdChoaWdobGlnaHQucmlnaHQsIGxlc3NUaGFuT3JFcXVhbFRv
+          KHBpbGwucmlnaHQgKyAwLjAxKSwgcmVhc29uOiAncmlnaHQgYXQgJGF0Jyk7CisgICAgICBleHBl
+          Y3QoaGlnaGxpZ2h0LnRvcCwgZ3JlYXRlclRoYW5PckVxdWFsVG8ocGlsbC50b3AgLSAwLjAxKSwg
+          cmVhc29uOiAndG9wIGF0ICRhdCcpOworICAgICAgZXhwZWN0KGhpZ2hsaWdodC5ib3R0b20sIGxl
+          c3NUaGFuT3JFcXVhbFRvKHBpbGwuYm90dG9tICsgMC4wMSksIHJlYXNvbjogJ2JvdHRvbSBhdCAk
+          YXQnKTsKKyAgICB9CisKKyAgICBleHBlY3RJbnNpZGVQaWxsKCdmaXJzdCBpdGVtIGF0IHJlc3Qn
+          KTsKKworICAgIHNldEluZGV4KCgpID0+IGluZGV4ID0gMik7CisgICAgYXdhaXQgdGVzdGVyLnB1
+          bXAoKTsKKyAgICBhd2FpdCB0ZXN0ZXIucHVtcChjb25zdCBEdXJhdGlvbihtaWxsaXNlY29uZHM6
+          IDE2MCkpOyAvLyBtaWQtYXJjLCBhdCB0aGUgcGVhaworICAgIGV4cGVjdEluc2lkZVBpbGwoJ21p
+          ZC1hcmMgdG8gdGhlIGxhc3QgaXRlbScpOworCisgICAgYXdhaXQgdGVzdGVyLnB1bXBBbmRTZXR0
+          bGUoKTsKKyAgICBleHBlY3RJbnNpZGVQaWxsKCdsYXN0IGl0ZW0gYXQgcmVzdCcpOworICB9KTsK
+          K30K
+          B64EOF
+          for f in /tmp/series/*.patch; do echo "$f $(wc -c < "$f") bytes"; done
+
+      - name: Apply series
+        id: apply
+        env:
+          REQUESTED: ${{ inputs.series }}
+        run: |
+          set -euo pipefail
+          summary="$GITHUB_STEP_SUMMARY"
+          rm -f /tmp/conflicts.txt
+          {
+            echo "## Release series"
+            echo ""
+            echo "| series | result | commit |"
+            echo "| --- | --- | --- |"
+          } >> "$summary"
+          conflicts=""
+
+          series_spec() {
+            case "$1" in
+              headers-4.1.4) echo "apply|1||fix(4.1.4): chat header overflow and nav pill highlight clip" ;;
+              *) echo "|||" ;;
+            esac
+          }
+
+          failed=""
+          applied=""
+          for id in $ORDER; do
+            if [ -n "$REQUESTED" ] && ! printf ' %s ' "$REQUESTED" | grep -q " $id "; then
+              continue
+            fi
+            patch="/tmp/series/$id.patch"
+            spec="$(series_spec "$id")"
+            mode="${spec%%|*}"
+            rest="${spec#*|}"
+            pflag="${rest%%|*}"
+            rest="${rest#*|}"
+            dir="${rest%%|*}"
+            subject="${rest#*|}"
+
+            if [ -f ".release-series/$id" ]; then
+              echo "| $id | already applied (marker) | $(git rev-parse --short HEAD) |" >> "$summary"
+              continue
+            fi
+            if [ -n "$subject" ] && git log --format=%s | grep -Fxq -- "$subject"; then
+              echo "| $id | already applied (history) | $(git rev-parse --short HEAD) |" >> "$summary"
+              continue
+            fi
+            if [ ! -s "$patch" ]; then
+              echo "| $id | FAILED: no payload embedded | - |" >> "$summary"
+              failed="$failed $id"
+              continue
+            fi
+
+            ok=0
+            out=""
+            if [ "$mode" = "am" ]; then
+              if out="$(git am --3way --keep-non-patch "$patch" 2>&1)"; then ok=1; fi
+            else
+              args=()
+              if grep -q '^index ' "$patch"; then args+=(--3way); fi
+              args+=("-p$pflag")
+              if [ -n "$dir" ]; then args+=("--directory=$dir"); fi
+              if out="$(git apply "${args[@]}" "$patch" 2>&1)"; then
+                git add -A
+                git commit -q -m "$subject" || ok=1
+                ok=1
+              fi
+            fi
+
+            if [ "$ok" = "1" ]; then
+              mkdir -p .release-series
+              printf 'series: %s\napplied: %s\n' "$id" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > ".release-series/$id"
+              git add ".release-series/$id"
+              git commit -q -m "chore(release): record $id series"
+              echo "| $id | applied | $(git rev-parse --short HEAD) |" >> "$summary"
+              applied="$applied $id"
+            else
+              files="$(git diff --name-only --diff-filter=U 2>/dev/null | paste -sd ' ')"
+              marks=""
+              for f in $files; do
+                for ln in $(grep -n '^<<<<<<<' "$f" 2>/dev/null | cut -d: -f1); do marks="$marks $f:$ln"; done
+              done
+              echo "" >> /tmp/conflicts.txt
+              printf -- '- %s | files: %s | markers: %s | git: %s' "$id" "${files:-none}" "${marks:-none}" "$(printf '%s' "$out" | head -3 | paste -sd ' ')" >> /tmp/conflicts.txt
+              echo "| $id | FAILED | ${files:-see conflict details} |" >> "$summary"
+              failed="$failed $id"
+              git am --abort >/dev/null 2>&1 || true
+              git checkout -- . >/dev/null 2>&1 || true
+              git reset -q --hard HEAD
+            fi
+          done
+
+          {
+            echo ""
+            echo "applied:${applied:- none}"
+            echo ""
+            echo "failed:${failed:- none}"
+            if [ -f /tmp/conflicts.txt ]; then
+              echo ""
+              echo "### Conflict details"
+              cat /tmp/conflicts.txt
+            fi
+          } >> "$summary"
+          echo "applied=${applied# }" >> "$GITHUB_OUTPUT"
+          echo "failed=${failed# }" >> "$GITHUB_OUTPUT"
+
+      - name: Verify pubspec version
+        run: |
+          set -euo pipefail
+          line="$(grep -m1 '^version:' flutter_app/pubspec.yaml)"
+          echo "pubspec: $line"
+          python3 - "$line" <<'PY'
+          import re
+          import sys
+
+          m = re.search(r'version:\s*([0-9]+)\.([0-9]+)\.([0-9]+)\+([0-9]+)', sys.argv[1])
+          if not m:
+              sys.exit("pubspec version is not x.y.z+build: %r" % sys.argv[1])
+          v = tuple(int(x) for x in m.groups())
+          print("version tuple:", v)
+          if v <= (4, 1, 0, 41):
+              sys.exit("version %s is not above the shipped 4.1.0+41" % (v,))
+          PY
+
+      - name: Push release branch
+        if: steps.apply.outputs.applied != ''
+        env:
+          TARGET: ${{ inputs.target_branch }}
+        run: |
+          set -euo pipefail
+          git push -u origin "HEAD:refs/heads/$TARGET"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "### pushed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- branch: $TARGET" >> "$GITHUB_STEP_SUMMARY"
+          echo "- commit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Result
+        if: always()
+        env:
+          APPLIED: ${{ steps.apply.outputs.applied }}
+          FAILED: ${{ steps.apply.outputs.failed }}
+          STRICT: ${{ inputs.strict }}
+        run: |
+          echo "applied: ${APPLIED:- none}"
+          echo "failed: ${FAILED:- none}"
+          if [ -n "$FAILED" ] && [ "$STRICT" = "true" ]; then
+            echo "::error::release series failed:$FAILED"
+            exit 1
+          fi
