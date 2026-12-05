@@ -1,0 +1,108 @@
+name: Design stage apply
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to apply the patch bundle to
+        required: true
+        default: design/dark-trust-stage-3
+      bundle:
+        description: Path of the patch bundle inside that branch
+        required: true
+        default: patches/all.patch
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 1
+      - name: Show bundle
+        run: |
+          set -euo pipefail
+          ls -l "${{ inputs.bundle }}"
+          md5sum "${{ inputs.bundle }}"
+          echo "diff sections: $(grep -c '^diff --git' "${{ inputs.bundle }}")"
+          git log --oneline -1
+      - name: Split and apply sections
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/sections
+          awk '/^diff --git/{n++} {print > ("/tmp/sections/s" n ".patch")}' "${{ inputs.bundle }}"
+          fail=0
+          for f in $(ls /tmp/sections/s*.patch | sort -V); do
+            target=$(grep -m1 '^diff --git' "$f" | awk '{print $3}')
+            echo "--- $f -> $target"
+            if git apply -F0 --check "$f"; then
+              git apply -F0 "$f"
+              echo "applied $f"
+            else
+              echo "::error title=patch failed::$f ($target) did not apply"
+              fail=1
+              break
+            fi
+          done
+          if [ "$fail" != "0" ]; then exit 1; fi
+          echo "touched paths:"
+          git status --porcelain
+          if git status --porcelain | awk '{print $2}' | grep -vE '^(flutter_app/|patches/)'; then
+            echo "::error title=path bug::a patch touched a path outside flutter_app/"
+            exit 1
+          fi
+          { echo "### patch bundle"; echo "sections applied: $(ls /tmp/sections/s*.patch | wc -l)"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Analyze
+        working-directory: ./flutter_app
+        run: |
+          set -uo pipefail
+          flutter pub get
+          set +e
+          flutter analyze > /tmp/analyze.log 2>&1
+          ec=$?
+          set -e
+          tail -n 40 /tmp/analyze.log
+          echo "analyze exit $ec"
+          {
+            echo "### analyze exit $ec"
+            grep -E '^ *error' /tmp/analyze.log | head -20 || true
+            grep -E 'issues? found|No issues found' /tmp/analyze.log || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ec" != "0" ] && grep -qE '^ *error' /tmp/analyze.log; then exit 1; fi
+      - name: Test
+        working-directory: ./flutter_app
+        run: |
+          set -uo pipefail
+          set +e
+          flutter test > /tmp/test.log 2>&1
+          ec=$?
+          set -e
+          tail -n 40 /tmp/test.log
+          {
+            echo "### test exit $ec"
+            grep -E 'All tests passed|Some tests failed' /tmp/test.log | tail -5 || true
+            grep -E '^[0-9]+:[0-9]+ ' /tmp/test.log | tail -3 || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $ec
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          rm -rf patches
+          rm -f "${{ inputs.bundle }}"
+          git config user.name "design-stage-bot"
+          git config user.email "design-stage-bot@users.noreply.github.com"
+          git add -A
+          git commit -m "design: Dark Trust stage 2 tokens, safety number, message body codec, e2ee wiring"
+          git push origin "HEAD:${{ inputs.branch }}"
+          {
+            echo "### pushed"
+            echo "commit: $(git rev-parse HEAD)"
+            echo "branch: ${{ inputs.branch }}"
+          } >> "$GITHUB_STEP_SUMMARY"
