@@ -11,6 +11,10 @@ import '../../core/widgets/user_avatar.dart';
 import '../social/friend_service.dart';
 import 'chat_screen.dart';
 
+/// A stranger sees only "Add Friend". Message opens a thread, so it is offered
+/// only once the relation is accepted.
+bool showsMessageAction(FriendStatus status) => status == FriendStatus.friends;
+
 /// "New Chat / Find Friends": live directory search over Supabase
 /// `profiles` (username / display name / email) with Facebook-style
 /// Add Friend / Cancel Request / Friends / Message actions.
@@ -203,16 +207,18 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
                                 Column(
                                   children: [
                                     _statusButton(status, u),
-                                    const SizedBox(height: 6),
-                                    OutlinedButton(
-                                      style: OutlinedButton.styleFrom(
-                                        padding:
-                                            const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                                        visualDensity: VisualDensity.compact,
+                                    if (showsMessageAction(status)) ...[
+                                      const SizedBox(height: 6),
+                                      OutlinedButton(
+                                        style: OutlinedButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 4),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        onPressed: () => _message(u),
+                                        child: Text(_isArabic ? 'مراسلة' : 'Message'),
                                       ),
-                                      onPressed: () => _message(u),
-                                      child: Text(_isArabic ? 'مراسلة' : 'Message'),
-                                    ),
+                                    ],
                                   ],
                                 ),
                               ],
