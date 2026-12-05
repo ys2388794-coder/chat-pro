@@ -1,4 +1,9 @@
-
 # Python bytecode (tool scripts)
 __pycache__/
 *.pyc
+
+# Flutter build output left behind by analyze/test/codegen runs
+flutter_app/build/
+flutter_app/.dart_tool/
+flutter_app/.flutter-plugins
+flutter_app/.flutter-plugins-dependencies
