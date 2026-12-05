@@ -43,7 +43,7 @@ void main() {
     await pumpScreen(tester, const CommunitiesScreen(embedded: true));
     expect(find.byType(AppBar), findsNothing,
         reason: 'the Communities tab stacked a second app bar');
-    expect(find.byIcon(Icons.add_business_rounded), findsOneWidget,
+    expect(find.byIcon(Icons.add_circle_outline), findsOneWidget,
         reason: 'the create action should survive the missing app bar');
   });
 
