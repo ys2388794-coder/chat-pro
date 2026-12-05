@@ -1,0 +1,82 @@
+name: API e2e (local Supabase)
+
+# Runs the host API e2e (flutter_app/test/supabase_e2e_test.dart) against a
+# throwaway Supabase stack on the runner itself. No hosted project, no
+# production secrets, no paid runner: the URL and anon key come from the stack
+# this job starts, and the stack is torn down even when the run fails.
+#
+# Schema first: the base schema lives in supabase/schema.sql, which is not a
+# migration, so the CLI's own migration pass is held back until after it has
+# been applied. Otherwise the first start would run migrations that reference
+# tables which do not exist yet.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  api-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.6.0
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Start the local Supabase stack
+        run: |
+          set -euo pipefail
+          # The stack's ports fall inside Linux's ephemeral range, so outbound
+          # connections can hold one before `supabase start` binds it.
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+          mkdir -p /tmp/migrations-held
+          mv supabase/migrations/*.sql /tmp/migrations-held/
+          supabase start
+          mv /tmp/migrations-held/*.sql supabase/migrations/
+
+      - name: Bootstrap the database, schema first
+        run: |
+          set -euo pipefail
+          for f in supabase/schema.sql supabase/migrations/*.sql; do
+            echo "== $f"
+            psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -q -f "$f"
+          done
+
+      - name: Read this stack's URL and anon key
+        run: |
+          set -euo pipefail
+          supabase status -o env > /tmp/supabase.env || true
+          sed -n '1,40p' /tmp/supabase.env
+          ANON=$(grep -E '^(ANON_KEY|SUPABASE_ANON_KEY)=' /tmp/supabase.env | head -1 | cut -d= -f2- | tr -d '"' || true)
+          if [ -z "${ANON:-}" ]; then
+            echo "::error::no anon key reported by the local stack; refusing to run"
+            exit 1
+          fi
+          echo "SUPABASE_ANON_KEY=$ANON" >> "$GITHUB_ENV"
+          echo "SUPABASE_URL=http://127.0.0.1:54321" >> "$GITHUB_ENV"
+
+      - name: Run the host API e2e
+        working-directory: ./flutter_app
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter test test/supabase_e2e_test.dart \
+            --dart-define=E2E_RUN=1 \
+            --dart-define=SUPABASE_URL="${SUPABASE_URL}" \
+            --dart-define=SUPABASE_ANON_KEY="${SUPABASE_ANON_KEY}"
+
+      - name: Stop the local stack
+        if: always()
+        run: |
+          supabase stop --no-backup || true
