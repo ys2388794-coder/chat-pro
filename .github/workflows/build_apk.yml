@@ -1,25 +1,6 @@
-# Three things have bitten this workflow and will bite it again.
-#
-# 1. The signing secrets must be in the env of the step that runs the Gradle
-#    build ("Build optimized split release APKs"), not only on the keystore
-#    decode step and on the configure step. android/app/build.gradle.kts reads
-#    storePassword = System.getenv("KEYSTORE_PASSWORD") at packageRelease time.
-#    If the build step does not carry KEYSTORE_PASSWORD, KEY_ALIAS and
-#    KEY_PASSWORD, Gradle fails with: SigningConfig "chatProRelease" is missing
-#    required property "storePassword". KEYSTORE_FILE arrives through
-#    $GITHUB_ENV from the decode step, so it needs no env line of its own.
-#
-# 2. Branch copies of this file drift from main's. A branch cut before a fix
-#    keeps the old behaviour even after main is repaired, which is how a build
-#    came out signed with the Android debug key while its log still printed
-#    "Configured release signing". Before dispatching a build from a branch,
-#    diff .github/workflows/build_apk.yml against main and take main's version,
-#    carrying over only that branch's own steps (for example the OAuth
-#    deep-link intent filter on auth/supabase-auth).
-#
-# 3. Releases publish as pre-releases on purpose. A normal release takes
-#    /releases/latest away from chat-pro-build-122, which is the build the user
-#    is meant to be on, so keep prerelease: true below.
+# 1. Signing secrets belong on the Gradle build step too, not only on decode and configure, or packageRelease fails: SigningConfig "chatProRelease" is missing required property "storePassword".
+# 2. Branch copies of this file drift from main's. Re-sync from main before dispatching, keeping only that branch's own steps.
+# 3. Releases publish as pre-releases on purpose, so /releases/latest stays on chat-pro-build-122.
 
 name: Build Flutter APK
 
