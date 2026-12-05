@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import re
 import shutil
 
@@ -254,6 +255,60 @@ gradle.beforeProject { project ->
 '''
     root_build.write_text(text + workaround)
 
+SIGNING_ENV_VARS = (
+    "KEYSTORE_FILE",
+    "KEYSTORE_PASSWORD",
+    "KEY_ALIAS",
+    "KEY_PASSWORD",
+)
+
+
+def ensure_release_signing(text: str, kotlin: bool) -> str:
+    """Point the release build at the app's real keystore.
+
+    A release APK signed with the debug signing config gets a different
+    certificate on every machine, so it can never be installed over an
+    existing install: the user has to uninstall first, which wipes app data.
+    Fail loudly rather than fall back to debug.
+    """
+    missing = [name for name in SIGNING_ENV_VARS if not os.environ.get(name)]
+    if missing:
+        raise SystemExit(
+            "Release signing secrets are missing: "
+            + ", ".join(missing)
+            + ". The release APK must be signed with the app's real keystore "
+            "(chat-pro-release.p12). Set these repository secrets and re-run the "
+            "build. Refusing to sign a release APK with the debug key."
+        )
+    if "chatProRelease" in text:
+        return text
+    if kotlin:
+        block = (
+            "\n    signingConfigs {\n"
+            "        create(\"chatProRelease\") {\n"
+            "            storeFile = file(System.getenv(\"KEYSTORE_FILE\"))\n"
+            "            storePassword = System.getenv(\"KEYSTORE_PASSWORD\")\n"
+            "            keyAlias = System.getenv(\"KEY_ALIAS\")\n"
+            "            keyPassword = System.getenv(\"KEY_PASSWORD\")\n"
+            "        }\n"
+            "    }\n"
+        )
+    else:
+        block = (
+            "\n    signingConfigs {\n"
+            "        chatProRelease {\n"
+            "            storeFile file(System.getenv(\"KEYSTORE_FILE\"))\n"
+            "            storePassword System.getenv(\"KEYSTORE_PASSWORD\")\n"
+            "            keyAlias System.getenv(\"KEY_ALIAS\")\n"
+            "            keyPassword System.getenv(\"KEY_PASSWORD\")\n"
+            "        }\n"
+            "    }\n"
+        )
+    android_block = find_block(text, "android")
+    if android_block is None:
+        raise RuntimeError("Could not find android block in the Android app Gradle file")
+    return text[: android_block[1]] + block + text[android_block[1] :]
+
 
 def configure_release_build():
     app = next(
@@ -265,6 +320,7 @@ def configure_release_build():
     kotlin = app.suffix == ".kts"
     text = enable_desugaring(app.read_text(), kotlin)
     text = configure_sdk_versions(text, kotlin)
+    text = ensure_release_signing(text, kotlin)
 
     build_types = find_block(text, "buildTypes")
     if build_types is None:
@@ -295,14 +351,14 @@ def configure_release_build():
     # release APK on launch. --split-per-abi alone keeps the arm64 APK ~45-50 MB.
     if kotlin:
         config = (
-            "\n            signingConfig = signingConfigs.getByName(\"debug\")\n"
+            "\n            signingConfig = signingConfigs.getByName(\"chatProRelease\")\n"
             "            isMinifyEnabled = false\n"
             "            isShrinkResources = false\n"
             "            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")\n"
         )
     else:
         config = (
-            "\n            signingConfig signingConfigs.debug\n"
+            "\n            signingConfig signingConfigs.chatProRelease\n"
             "            minifyEnabled false\n"
             "            shrinkResources false\n"
             "            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'\n"
