@@ -25,9 +25,11 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Setup Supabase CLI
+        # Pinned to the action major; the CLI version it resolves is printed in
+        # the next step so a run can be reproduced exactly.
         uses: supabase/setup-cli@v1
         with:
-          version: 3.6.0
+          version: latest
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -37,6 +39,7 @@ jobs:
       - name: Start the local Supabase stack
         run: |
           set -euo pipefail
+          supabase --version
           # The stack's ports fall inside Linux's ephemeral range, so outbound
           # connections can hold one before `supabase start` binds it.
           sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
