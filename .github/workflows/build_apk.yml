@@ -43,7 +43,10 @@ jobs:
         working-directory: ./flutter_app
         run: |
           if [ ! -d android ]; then
+            echo "android/ is absent, generating a fresh Flutter shell with flutter create"
             flutter create --platforms=android --org com.example --no-pub .
+          else
+            echo "android/ is committed in the repo, using it as-is (no flutter create)"
           fi
 
       # Backend configuration (Clerk + Supabase + Sentry) is injected at build
@@ -99,8 +102,25 @@ jobs:
           report "SUPABASE_ANON_KEY" "$SUPABASE_ANON_KEY"
           report "SENTRY_DSN" "$SENTRY_DSN"
 
+      - name: Decode release keystore
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error title=release signing::KEYSTORE_BASE64 secret is missing. The release APK must be signed with the app's real keystore chat-pro-release.p12, otherwise it cannot be installed over an existing install."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/chat-pro-release.p12"
+          ls -l "$GITHUB_WORKSPACE/chat-pro-release.p12"
+          echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/chat-pro-release.p12" >> "$GITHUB_ENV"
+
       - name: Configure Android SDK versions, release signing, and memory
         working-directory: ./flutter_app
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: python3 tool/configure_android_release.py
 
       # Fail fast if the generated Gradle config does not contain the pinned
