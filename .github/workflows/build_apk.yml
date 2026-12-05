@@ -1,9 +1,13 @@
 name: Build Flutter APK
 
 on:
+  # Pushes to main used to start a full APK build, and every build publishes a
+  # GitHub Release tagged Latest. That meant any commit to main quietly replaced
+  # the release the user downloads with an APK built from main, which carries
+  # none of the release branch work. Release builds are dispatched by hand.
   push:
     branches:
-      - main
+      - 'release/**'
   workflow_dispatch:
 
 permissions:
@@ -39,7 +43,10 @@ jobs:
         working-directory: ./flutter_app
         run: |
           if [ ! -d android ]; then
+            echo "android/ is absent, generating a fresh Flutter shell with flutter create"
             flutter create --platforms=android --org com.example --no-pub .
+          else
+            echo "android/ is committed in the repo, using it as-is (no flutter create)"
           fi
 
       # Backend configuration (Clerk + Supabase + Sentry) is injected at build
@@ -142,8 +149,25 @@ jobs:
           report "SUPABASE_ANON_KEY" "$SUPABASE_ANON_KEY"
           report "SENTRY_DSN" "$SENTRY_DSN"
 
+      - name: Decode release keystore
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error title=release signing::KEYSTORE_BASE64 secret is missing. The release APK must be signed with the app's real keystore chat-pro-release.p12, otherwise it cannot be installed over an existing install."
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/chat-pro-release.p12"
+          ls -l "$GITHUB_WORKSPACE/chat-pro-release.p12"
+          echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/chat-pro-release.p12" >> "$GITHUB_ENV"
+
       - name: Configure Android SDK versions, release signing, and memory
         working-directory: ./flutter_app
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: python3 tool/configure_android_release.py
 
       # Fail fast if the generated Gradle config does not contain the pinned
@@ -295,6 +319,36 @@ jobs:
             echo "::error title=flutter gpu::EnableFlutterGPU missing from the merged manifest; glass falls back to FakeGlass"
             exit 1
           }
+      # Prove the bundled fonts actually reached the artifact: analyze and the
+      # build both pass even when a font asset is missing or misnamed, and the
+      # failure then shows up only at runtime as text that silently reflows.
+      - name: Verify fonts inside the release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::Release APK not found at $APK"
+            exit 1
+          fi
+          rm -rf /tmp/apk-fonts
+          mkdir -p /tmp/apk-fonts
+          unzip -o -q "$APK" 'assets/flutter_assets/assets/fonts/*' -d /tmp/apk-fonts || echo "unzip matched no font entries"
+          echo "--- fonts inside $APK ---"
+          ls -l /tmp/apk-fonts/assets/flutter_assets/assets/fonts || true
+          miss=0
+          for f in Inter-Light.ttf Inter-Regular.ttf Inter-Medium.ttf NotoSansArabic-Light.ttf NotoSansArabic-Regular.ttf NotoSansArabic-Medium.ttf; do
+            if [ ! -f "/tmp/apk-fonts/assets/flutter_assets/assets/fonts/$f" ]; then
+              echo "::error title=fonts::missing from APK: $f"
+              miss=1
+            fi
+          done
+          if [ "$miss" != "0" ]; then
+            echo "font check FAILED: the APK does not carry all six bundled fonts"
+            exit 1
+          fi
+          echo "font check ok: all six fonts present in the APK"
+
       # Print the release signing fingerprints (useful when enabling native
       # Google OAuth in the Clerk dashboard for release builds).
       - name: Print APK signing fingerprints
@@ -350,13 +404,9 @@ jobs:
       - name: Publish Android APKs as GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          # 4.1.2 is published as a PRE-RELEASE on its own tag so the
-          # 4.1.1 release (chat-pro-build-113) stays Latest and downloadable.
-          tag_name: chat-pro-build-4.1.5
-          name: Chat Pro 4.1.2 (pre-release, build 4.1.5)
-          target_commitish: release/4.1.2
-          prerelease: true
-          make_latest: false
+          tag_name: chat-pro-build-${{ github.run_number }}
+          name: Chat Pro Android build ${{ github.run_number }}
+          make_latest: true
           overwrite_files: true
           fail_on_unmatched_files: true
           files: |
