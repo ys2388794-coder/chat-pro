@@ -16,8 +16,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Checkout repository
+      # The app source under test is release/4.1.2 (the 4.1.4 build), so the
+      # frames show the code the user is about to install. Only the tour
+      # harness - this workflow, the integration test and the capture script -
+      # comes from the screenshot-tour branch.
+      - name: Checkout release/4.1.2 (app source under test)
         uses: actions/checkout@v5
+        with:
+          ref: release/4.1.2
+          fetch-depth: 1
+
+      - name: Overlay the tour harness from screenshot-tour
+        run: |
+          git fetch --depth=1 origin screenshot-tour
+          mkdir -p flutter_app/tool flutter_app/integration_test
+          git show FETCH_HEAD:flutter_app/integration_test/screenshot_tour_test.dart > flutter_app/integration_test/screenshot_tour_test.dart
+          git show FETCH_HEAD:flutter_app/tool/screenshot_tour.sh > flutter_app/tool/screenshot_tour.sh
+          chmod +x flutter_app/tool/screenshot_tour.sh
+          echo "harness overlay:"
+          ls -l flutter_app/integration_test/screenshot_tour_test.dart flutter_app/tool/screenshot_tour.sh
+          grep -c "_popToShell" flutter_app/integration_test/screenshot_tour_test.dart
+          git log --oneline -1
 
       - name: Free disk space
         run: |
