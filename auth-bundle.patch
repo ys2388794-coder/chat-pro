@@ -1,0 +1,565 @@
+diff --git a/flutter_app/test/supabase_e2e_test.dart b/flutter_app/test/supabase_e2e_test.dart
+index 9580920..951d0a4 100644
+--- a/flutter_app/test/supabase_e2e_test.dart
++++ b/flutter_app/test/supabase_e2e_test.dart
+@@ -7,28 +7,38 @@ import 'package:test/test.dart';
+ /// End-to-end check of the auth + friends-only backend, against a real
+ /// Supabase project.
+ ///
+-/// It signs up two throwaway users, makes them friends, opens a direct
++/// THREE ACCOUNTS PER RUN, DISPOSABLE PROJECT ONLY. This file creates three
++/// auth users (alice, bob, carol) at fixed addresses and writes rows under
++/// them. Point it at a project you can throw away, never at a project with
++/// real users: the accounts it creates cannot be deleted with the anon key, so
++/// they stay behind. Every row it writes it also tries to delete, and every
++/// delete names a row this run created - nothing here deletes by wildcard.
++///
++/// It signs up three users, makes two of them friends, opens a direct
+ /// conversation, sends a message and then proves a stranger cannot read or
+-/// write it and that a block stops both. Every assertion goes through the
+-/// real API with the anon key, so it exercises the policies, not a mock.
++/// write it, that a block stops both, and that a brand new client holding
++/// nothing but the tokens comes back signed in. Every assertion goes through
++/// the real API with the anon key, so it exercises the policies, not a mock.
+ ///
+-/// It writes rows and creates accounts, so it must point at a disposable
+-/// project, and it refuses to run unless told to:
++/// It refuses to run unless told to:
+ ///
+ ///   SUPABASE_URL=https://<ref>.supabase.co \
+ ///   SUPABASE_ANON_KEY=<anon key> E2E_RUN=1 \
+ ///   dart test test/supabase_e2e_test.dart
+ ///
++/// The project needs migrations 01 to 05 applied, email confirmation off
++/// (otherwise signUp returns no session), and no email-domain allowlist that
++/// would reject the fixed @chatpro.test addresses. The suite checks the
++/// migration level before it asserts anything: a project that is not at 05
++/// fails with a sentence naming the missing file, rather than failing later
++/// where a missing column looks like a policy bug.
++///
+ /// This is a plain `dart test` suite on purpose: under flutter_test the
+ /// binding installs an HttpClient stub that answers every request with 400 and
+ /// never opens a socket, so a real-backend suite cannot run there. Nothing in
+ /// this file needs a widget binding. The --dart-define form still works if the
+ /// file is ever run through flutter test.
+ ///
+-/// The project needs: the auth migrations applied, email confirmation off
+-/// (otherwise signUp returns no session), and the profiles trigger in place.
+-/// Accounts are not deleted at the end (the anon key cannot delete users), so
+-/// use a project you can throw away.
+ /// Reads a setting from a compile-time define first (flutter test
+ /// --dart-define) and then from the process environment (dart test).
+ String _setting(String key, {String compiled = ''}) {
+@@ -59,28 +69,51 @@ void main() {
+       fail('E2E_RUN is set but SUPABASE_URL / SUPABASE_ANON_KEY are missing. '
+           'That is a preflight failure, not a skipped test.');
+     }
+-    final stamp = DateTime.now().millisecondsSinceEpoch;
+-    final password = 'e2e-pass-$stamp';
+-    final aliceEmail = 'e2e+alice+$stamp@example.com';
+-    final bobEmail = 'e2e+bob+$stamp@example.com';
+-    final carolEmail = 'e2e+carol+$stamp@example.com';
++
++    // Fixed addresses and a fixed password, so a second run against the same
++    // disposable project reuses the same three accounts instead of piling up
++    // new ones. The anon key cannot delete an auth user, so a per-run stamp
++    // would leave three more accounts behind every time.
++    const password = 'e2e-fixed-pass-4c1f9a';
++    const aliceEmail = 'e2e+alice@chatpro.test';
++    const bobEmail = 'e2e+bob@chatpro.test';
++    const carolEmail = 'e2e+carol@chatpro.test';
++    const aliceName = 'e2e_alice';
++    const bobName = 'e2e_bob';
++    const carolName = 'e2e_carol';
++    const noSuchId = '00000000-0000-0000-0000-000000000000';
+ 
+     // A plain Dart client keeps no session of its own: there is no plugin
+     // storage behind it, so every client below starts signed out and holds
+     // only what this test hands it. Nothing to switch off for that, and no
+     // options needed - supabase 2.16.5's SupabaseClient takes the url, the
+     // anon key and named option objects, and AuthClientOptions has no
+-    // persistSession at all. The earlier version of this file passed both
+-    // persistSession and allowInsecureHttp, neither of which exists, so it
+-    // never compiled and never ran a single assertion.
++    // persistSession at all.
+     SupabaseClient client() => SupabaseClient(supabaseUrl, supabaseAnonKey);
+ 
+     final alice = client();
+     final bob = client();
+     final carol = client();
++
++    String? aliceId;
++    String? bobId;
++    String? carolId;
+     String? convId;
++    String? strangerConvId;
++    String? storyId;
+ 
+-    Future<String> signUp(SupabaseClient c, String email, String username) async {
++    /// Signs in if the fixed account already exists, signs up if it does not.
++    /// Either way it returns the user id and leaves a live session on [c].
++    Future<String> ensureUser(
++        SupabaseClient c, String email, String username) async {
++      try {
++        final signedIn =
++            await c.auth.signInWithPassword(email: email, password: password);
++        final existing = signedIn.session?.user;
++        if (existing != null) return existing.id;
++      } on AuthException {
++        // No account yet, so fall through to sign-up.
++      }
+       final res = await c.auth.signUp(
+         email: email,
+         password: password,
+@@ -88,24 +121,65 @@ void main() {
+       );
+       final user = res.session?.user;
+       if (user == null) {
+-        fail('signUp returned no session: turn email confirmation off on the '
+-            'test project, this suite needs a live session.');
++        fail('signUp returned no session for $email: either email confirmation '
++            'is on for this project, or the account exists with a password '
++            'that is not the fixed one this suite uses.');
+       }
+       return user.id;
+     }
+ 
++    /// Fails, naming the migration, when the project is not at the schema this
++    /// suite asserts against. A missing column or function must not reach the
++    /// assertions: there it reads as an RLS failure and looks like a policy
++    /// bug. PostgREST reports a missing column as 42703 and a missing function
++    /// as PGRST202 or 42883; a permission error means the object is there.
++    Future<void> requireMigrations(SupabaseClient probe) async {
++      Future<PostgrestException?> fails(Future<Object?> Function() call) async {
++        try {
++          await call();
++          return null;
++        } on PostgrestException catch (e) {
++          return e;
++        }
++      }
++
++      final queue = await fails(
++          () => probe.from('messages').select('to_id').limit(1));
++      if (queue != null && queue.code == '42703') {
++        fail('this project is not at migration 05 '
++            '(20261205_05_message_queue.sql): messages.to_id is missing. '
++            '${queue.code} ${queue.message}');
++      }
++
++      final probes = <String, Map<String, dynamic>>{
++        'find_user_by_email': {'p_email': 'nobody@chatpro.test'},
++        'mutual_friends': {'other': noSuchId},
++      };
++      for (final entry in probes.entries) {
++        final e = await fails(() => probe.rpc(entry.key, params: entry.value));
++        if (e != null && (e.code == 'PGRST202' || e.code == '42883')) {
++          fail('this project is not at migration 02 '
++              '(20261205_02_rls_policies.sql): ${entry.key}() is missing. '
++              '${e.code} ${e.message}');
++        }
++      }
++    }
++
+     try {
++      // 0. Refuse to run against a project that is not at the expected level.
++      await requireMigrations(alice);
++
+       // 1. Sign-up creates the profile through the auth trigger.
+-      final aliceId = await signUp(alice, aliceEmail, 'e2ealice$stamp');
+-      final bobId = await signUp(bob, bobEmail, 'e2ebob$stamp');
+-      final carolId = await signUp(carol, carolEmail, 'e2ecarol$stamp');
++      aliceId = await ensureUser(alice, aliceEmail, aliceName);
++      bobId = await ensureUser(bob, bobEmail, bobName);
++      carolId = await ensureUser(carol, carolEmail, carolName);
+ 
+       final aliceProfile = await alice
+           .from('profiles')
+           .select('username, email, display_name')
+           .eq('id', aliceId)
+           .single();
+-      expect(aliceProfile['username'], 'e2ealice$stamp');
++      expect(aliceProfile['username'], aliceName);
+       expect(aliceProfile['email'], '',
+           reason: 'profiles must not carry an email address');
+ 
+@@ -114,7 +188,7 @@ void main() {
+       final found = await alice
+           .from('profiles')
+           .select('id, username')
+-          .ilike('username', '%e2ebob$stamp%');
++          .ilike('username', bobName);
+       expect((found as List).length, 1);
+ 
+       final byEmail = await alice
+@@ -151,9 +225,10 @@ void main() {
+         {'conversation_id': convId, 'user_id': bobId, 'role': 'member'},
+       ]);
+ 
+-      // to_id is required on a direct message once migration 04 is applied:
+-      // without it the insert raises direct_message_needs_recipient, which
+-      // would look like an RLS failure in the assertions below.
++      // to_id is required on a direct message once the delivery-queue
++      // migration is in: without it the insert raises
++      // direct_message_needs_recipient, which would look like an RLS failure
++      // in the assertions below.
+       await alice.from('messages').insert({
+         'conversation_id': convId,
+         'sender_id': aliceId,
+@@ -190,9 +265,10 @@ void main() {
+           .insert({'kind': 'direct', 'created_by': aliceId, 'title': ''})
+           .select('id')
+           .single();
++      strangerConvId = strangerConv['id'] as String;
+       await expectLater(
+         alice.from('conversation_members').insert({
+-          'conversation_id': strangerConv['id'],
++          'conversation_id': strangerConvId,
+           'user_id': carolId,
+           'role': 'member',
+         }),
+@@ -224,10 +300,11 @@ void main() {
+           .insert({'author_id': aliceId, 'text': 'e2e', 'audience': 'all'})
+           .select('id')
+           .single();
++      storyId = story['id'] as String;
+       final bobSeesStory = await bob
+           .from('stories')
+           .select('id')
+-          .eq('id', story['id']);
++          .eq('id', storyId);
+       expect((bobSeesStory as List), isEmpty);
+ 
+       // 9. A restart. A brand new client, carrying nothing but the tokens the
+@@ -249,27 +326,62 @@ void main() {
+           .select('id, username')
+           .eq('id', bobId)
+           .single();
+-      expect(ownProfile['username'], 'e2ebob$stamp',
++      expect(ownProfile['username'], bobName,
+           reason: 'a restored session reads what the session may read');
+       await bobRestarted.auth.signOut();
+     } finally {
+-      // Best-effort cleanup of everything this run wrote. Auth users stay:
+-      // deleting them needs the service role.
+-      for (final c in [alice, bob, carol]) {
++      // Cleanup, best effort, and every statement names a row this run
++      // created. Nothing is deleted by wildcard: an unscoped delete here would
++      // empty these tables for everyone on the project the moment someone
++      // pointed the suite at a project that was not empty. Auth users stay,
++      // because deleting them needs the service role.
++      Future<void> attempt(Future<void> Function() call) async {
+         try {
+-          await c.from('blocks').delete().neq('owner_id', '');
+-          await c.from('contacts').delete().neq('owner_id', '');
+-          if (convId != null) {
+-            await c.from('messages').delete().eq('conversation_id', convId);
+-            await c.from('conversation_members').delete().eq('conversation_id', convId);
+-            await c.from('conversations').delete().eq('id', convId);
+-          }
+-          await c.from('stories').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+-        } catch (_) {}
+-        try {
+-          await c.auth.signOut();
++          await call();
+         } catch (_) {}
+       }
++
++      final runAliceId = aliceId;
++      final runBobId = bobId;
++      final runStoryId = storyId;
++      if (runAliceId != null && runBobId != null) {
++        // blocks: the single row alice inserted.
++        await attempt(() => alice
++            .from('blocks')
++            .delete()
++            .eq('owner_id', runAliceId)
++            .eq('target_id', runBobId));
++        // contacts: the two rows this run wrote, each owned by its own client.
++        await attempt(() => alice
++            .from('contacts')
++            .delete()
++            .eq('owner_id', runAliceId)
++            .eq('peer_id', runBobId));
++        await attempt(() => bob
++            .from('contacts')
++            .delete()
++            .eq('owner_id', runBobId)
++            .eq('peer_id', runAliceId));
++      }
++      if (runStoryId != null) {
++        await attempt(
++            () => alice.from('stories').delete().eq('id', runStoryId));
++      }
++      // Conversations this run created, by id, deepest row first.
++      for (final cid in [convId, strangerConvId]) {
++        if (cid == null) continue;
++        await attempt(
++            () => alice.from('messages').delete().eq('conversation_id', cid));
++        await attempt(() => alice
++            .from('conversation_members')
++            .delete()
++            .eq('conversation_id', cid));
++        await attempt(
++            () => alice.from('conversations').delete().eq('id', cid));
++      }
++      for (final c in [alice, bob, carol]) {
++        await attempt(() => c.auth.signOut());
++      }
+     }
+   }, skip: skip);
+ }
+diff --git a/supabase/migrations/20261205_03_message_envelope.sql b/supabase/migrations/20261205_04_message_envelope.sql
+similarity index 100%
+rename from supabase/migrations/20261205_03_message_envelope.sql
+rename to supabase/migrations/20261205_04_message_envelope.sql
+diff --git a/supabase/migrations/20261205_04_message_queue.sql b/supabase/migrations/20261205_05_message_queue.sql
+similarity index 99%
+rename from supabase/migrations/20261205_04_message_queue.sql
+rename to supabase/migrations/20261205_05_message_queue.sql
+index e597bba..c529fd8 100644
+--- a/supabase/migrations/20261205_04_message_queue.sql
++++ b/supabase/migrations/20261205_05_message_queue.sql
+@@ -49,7 +49,7 @@
+ --      redelivery, which the client dedupes by message id.
+ --   3. history: read from the device, not from this table.
+ --
+--- ORDER: after 20261205_03_message_envelope.sql.
++-- ORDER: after 20261205_04_message_envelope.sql.
+ -- ROLLBACK: drop the two functions, the trigger and the two columns; restore
+ -- the messages_select and messages_insert policies from 20261205_02.
+ -- ═══════════════════════════════════════════════════════════════════════════
+diff --git a/supabase/migrations/20261205_05_media_lifecycle.sql b/supabase/migrations/20261205_06_media_lifecycle.sql
+similarity index 96%
+rename from supabase/migrations/20261205_05_media_lifecycle.sql
+rename to supabase/migrations/20261205_06_media_lifecycle.sql
+index 04bac9b..22f59b2 100644
+--- a/supabase/migrations/20261205_05_media_lifecycle.sql
++++ b/supabase/migrations/20261205_06_media_lifecycle.sql
+@@ -1,7 +1,7 @@
+ -- ═══════════════════════════════════════════════════════════════════════════
+ -- Chat Pro: attachment bytes follow the message.            (PHASE 1: NOT APPLIED)
+ --
+--- A queue row is deleted on ack (20261205_04), but the file it points at was
++-- A queue row is deleted on ack (05), but the file it points at was
+ -- not: the object sat in a public bucket with a permanent URL. This closes
+ -- that hole and the two related ones.
+ --
+@@ -46,9 +46,9 @@
+ --   that requests signed URLs for every one of those surfaces (and derives the
+ --   object path from a stored URL for rows written before media_path existed).
+ --
+--- ORDER: after 20261205_04_message_queue.sql.
++-- ORDER: after 20261205_05_message_queue.sql.
+ -- ROLLBACK: set the buckets public again, drop the policies added here, drop
+---   media_path, and restore messages_select from 20261205_04.
++--   media_path, and restore messages_select from 05.
+ -- ═══════════════════════════════════════════════════════════════════════════
+ 
+ begin;
+@@ -65,7 +65,7 @@ update storage.buckets set public = false
+ drop policy if exists "chat media public read" on storage.objects;
+ 
+ -- Participants only. A queue row is visible to its sender and its recipient
+--- (20261205_04), so this subquery inherits exactly that rule.
++-- (05), so this subquery inherits exactly that rule.
+ create policy "chat media participant read" on storage.objects for select to authenticated
+   using (
+     bucket_id in ('chat-pro-media', 'chat-pro')
+diff --git a/supabase/migrations/20261205_06_media_index.sql b/supabase/migrations/20261205_07_media_index.sql
+similarity index 95%
+rename from supabase/migrations/20261205_06_media_index.sql
+rename to supabase/migrations/20261205_07_media_index.sql
+index b1d9747..a690d15 100644
+--- a/supabase/migrations/20261205_06_media_index.sql
++++ b/supabase/migrations/20261205_07_media_index.sql
+@@ -1,7 +1,7 @@
+ -- ═══════════════════════════════════════════════════════════════════════════
+ -- Chat Pro: the index the media policies need.            (PHASE 1: NOT APPLIED)
+ --
+--- 20261205_05 made the buckets private and keyed object access on
++-- 06 made the buckets private and keyed object access on
+ -- `m.media_path = storage.objects.name`. That comparison runs once per object
+ -- read, and nothing indexes media_path, so every signed-URL request and every
+ -- attachment delete would scan messages. This adds the index and nothing else.
+@@ -28,7 +28,7 @@
+ -- should be deleting group media on read, and a membership-keyed delete would
+ -- let any member remove any other member's photo.
+ --
+--- ORDER: after 20261205_05_media_lifecycle.sql.
++-- ORDER: after 20261205_06_media_lifecycle.sql.
+ -- ROLLBACK: drop index if exists public.idx_messages_media_path;
+ -- ═══════════════════════════════════════════════════════════════════════════
+ 
+diff --git a/supabase/migrations/20261205_07_group_retention.sql b/supabase/migrations/20261205_08_group_retention.sql
+similarity index 97%
+rename from supabase/migrations/20261205_07_group_retention.sql
+rename to supabase/migrations/20261205_08_group_retention.sql
+index 9e84f24..2570a41 100644
+--- a/supabase/migrations/20261205_07_group_retention.sql
++++ b/supabase/migrations/20261205_08_group_retention.sql
+@@ -47,8 +47,8 @@
+ -- Run it only when the client reads group history from the device, and count
+ -- the rows it would affect before running it.
+ --
+--- ORDER: after 20261205_06_media_index.sql.
+--- ROLLBACK: restore messages_queue_guard() from 20261205_04 (the group branch
++-- ORDER: after 20261205_07_media_index.sql.
++-- ROLLBACK: restore messages_queue_guard() from 05 (the group branch
+ -- stamps nothing there), restore the expires_at column comment, and
+ --   update public.messages set expires_at = null where to_id is null;
+ -- to un-expire rows already stamped.
+diff --git a/supabase/migrations/20261205_08_policy_decisions.sql b/supabase/migrations/20261205_09_policy_decisions.sql
+similarity index 96%
+rename from supabase/migrations/20261205_08_policy_decisions.sql
+rename to supabase/migrations/20261205_09_policy_decisions.sql
+index 9e049fa..88a838a 100644
+--- a/supabase/migrations/20261205_08_policy_decisions.sql
++++ b/supabase/migrations/20261205_09_policy_decisions.sql
+@@ -29,6 +29,6 @@
+ begin;
+ 
+ comment on policy messages_select on public.messages is
+-  'Queue rows (to_id set): sender or named recipient, and a block between the pair hides them. Group rows (to_id null): conversation membership only, so blocking never hides a member''s group messages. That asymmetry is deliberate - see migration 20261205_08.';
++  'Queue rows (to_id set): sender or named recipient, and a block between the pair hides them. Group rows (to_id null): conversation membership only, so blocking never hides a member''s group messages. That asymmetry is deliberate - see migration 09.';
+ 
+ commit;
+diff --git a/supabase/migrations/20261205_09_surface_media.sql b/supabase/migrations/20261205_10_surface_media.sql
+similarity index 99%
+rename from supabase/migrations/20261205_09_surface_media.sql
+rename to supabase/migrations/20261205_10_surface_media.sql
+index c448c18..c5c46cd 100644
+--- a/supabase/migrations/20261205_09_surface_media.sql
++++ b/supabase/migrations/20261205_10_surface_media.sql
+@@ -52,7 +52,7 @@
+ --     orphan sweep (TypeScript) and the client. They have to agree, and the
+ --     three accepted stored forms are listed in purge-orphan-media/index.ts.
+ --
+--- ORDER: after 20261205_08_policy_decisions.sql. Rides with 05 at stage 3.
++-- ORDER: after 20261205_09_policy_decisions.sql. Rides with 06 at stage 3.
+ -- ROLLBACK: drop the six policies added here, drop the seven columns and the
+ --   seven indexes, drop public.media_path_of(), and restore the two storage
+ --   policies from 05 (owner_id without the cast).
+diff --git a/supabase/migrations/20261205_10_media_rules.sql b/supabase/migrations/20261205_11_media_rules.sql
+similarity index 98%
+rename from supabase/migrations/20261205_10_media_rules.sql
+rename to supabase/migrations/20261205_11_media_rules.sql
+index 1ddafd3..a28b695 100644
+--- a/supabase/migrations/20261205_10_media_rules.sql
++++ b/supabase/migrations/20261205_11_media_rules.sql
+@@ -22,7 +22,7 @@
+ --   bytes the sweep keeps. Change them together, and change the list of
+ --   accepted forms in the sweep's header with them.
+ --
+--- ORDER: after 20261205_09_surface_media.sql.
++-- ORDER: after 20261205_10_surface_media.sql.
+ -- ROLLBACK: nothing to roll back; this migration changes no structure.
+ -- ═══════════════════════════════════════════════════════════════════════════
+ 
+diff --git a/supabase/migrations/20261205_11_drop_instant_media.sql b/supabase/migrations/20261205_12_drop_instant_media.sql
+similarity index 97%
+rename from supabase/migrations/20261205_11_drop_instant_media.sql
+rename to supabase/migrations/20261205_12_drop_instant_media.sql
+index f31d7fc..27bd7f2 100644
+--- a/supabase/migrations/20261205_11_drop_instant_media.sql
++++ b/supabase/migrations/20261205_12_drop_instant_media.sql
+@@ -25,7 +25,7 @@
+ -- cannot drift apart again. The predicate to reuse is the one in 09:
+ -- is_uuid_text(author_id), which is instants_select.
+ --
+--- ORDER: after 20261205_10_media_rules.sql. Rides with 09 at stage 3.
++-- ORDER: after 20261205_11_media_rules.sql. Rides with 10 at stage 3.
+ -- ROLLBACK: re-add the column, the index and the policy exactly as 09 has
+ -- them. Nothing is lost, because nothing wrote the column.
+ -- ═══════════════════════════════════════════════════════════════════════════
+diff --git a/supabase/tests/rls_test.sql b/supabase/tests/rls_test.sql
+index 057a287..486ced2 100644
+--- a/supabase/tests/rls_test.sql
++++ b/supabase/tests/rls_test.sql
+@@ -1,4 +1,4 @@
+--- Run after: supabase/tests/00_mock_supabase.sql, supabase/schema.sql and both
++-- Run after: supabase/tests/20261205_00_mock_supabase.sql, supabase/schema.sql and both
+ -- migrations in supabase/migrations, all on an empty database.
+ -- CI: .github/workflows/sql-rls-tests.yml. Locally: psql -f, then read the
+ -- PASS/FAIL notices; any FAIL or error fails the run.
+@@ -216,7 +216,7 @@ select t.eq(coalesce((select '33333333-3333-3333-3333-333333333333' = any(liked_
+ 
+ -- 8. storage
+ set role anon;
+-select t.eq((select count(*)::int from storage.objects), 0, '8.1 media is not readable without signing in (buckets are private since 20261205_05)');
++select t.eq((select count(*)::int from storage.objects), 0, '8.1 media is not readable without signing in (buckets are private since 06)');
+ select t.err($q$insert into storage.objects (bucket_id, name) values ('chat-pro-media','anon/x.jpg')$q$, '8.2 anon cannot upload');
+ reset role;
+ set role authenticated;
+@@ -259,7 +259,7 @@ select t.eq(public.auth_rate_limited('probe', 1, interval '1 hour'), false, '10.
+ select t.eq(public.auth_rate_limited('probe', 1, interval '1 hour'), true, '10.4 the rate limiter counts attempts');
+ reset role;
+ 
+--- 11. sealed message bodies (20261205_03)
++-- 11. sealed message bodies (04)
+ select t.eq((select data_type || ':' || coalesce(character_maximum_length::text, 'none')
+                from information_schema.columns
+               where table_schema = 'public' and table_name = 'messages' and column_name = 'body'),
+@@ -341,7 +341,7 @@ select t.eq((select count(*)::int from public.messages
+             '12.6 leaving the conversation removes read access immediately');
+ reset role;
+ 
+--- 13. the delivery queue (20261205_04)
++-- 13. the delivery queue (05)
+ set role authenticated;
+ set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+ insert into public.messages (conversation_id, sender_id, to_id, body)
+@@ -371,7 +371,7 @@ insert into public.messages (conversation_id, sender_id, body)
+ values ('aaaaaaaa-0000-0000-0000-000000000003','11111111-1111-1111-1111-111111111111','group message');
+ select t.eq((select expires_at - now() between interval '29 days' and interval '30 days'
+                from public.messages where body = 'group message'), true,
+-            '13.11 a group message gets the 30-day retention (20261205_07)');
++            '13.11 a group message gets the 30-day retention (08)');
+ select t.err($q$insert into public.messages (conversation_id, sender_id, to_id, body)
+                 values ('aaaaaaaa-0000-0000-0000-000000000003','11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222','x')$q$,
+          '13.12 a group message cannot carry a queue recipient');
+@@ -404,7 +404,7 @@ select t.eq((select count(*)::int from public.messages where body = 'stale'), 0,
+ select t.eq((select count(*)::int from public.messages where body = 'group message'), 1, '13.23 the purge leaves non-queue rows alone');
+ select t.eq((select count(*)::int from public.messages where body = 'second'), 1, '13.24 the purge leaves live queue rows alone');
+ 
+--- 14. attachment bytes follow the message (20261205_05)
++-- 14. attachment bytes follow the message (06)
+ select t.eq((select count(*)::int from storage.buckets where public), 0,
+             '14.1 no bucket is public any more');
+ set role authenticated;
+@@ -471,7 +471,7 @@ select t.eq((select count(*)::int from public.messages where body = 'survived th
+             '14.13 unblocking makes the surviving row readable again');
+ reset role;
+ 
+--- 15. the media index, and group attachments (20261205_06)
++-- 15. the media index, and group attachments (07)
+ select t.eq((select count(*)::int from pg_indexes
+               where schemaname = 'public' and tablename = 'messages'
+                 and indexname = 'idx_messages_media_path'), 1,
+@@ -500,7 +500,7 @@ select t.affect($q$delete from storage.objects
+                 '15.5 the uploader deletes their own group attachment');
+ reset role;
+ 
+--- 16. group retention, and the blocking decision (20261205_07, 20261205_08)
++-- 16. group retention, and the blocking decision (08, 09)
+ set role authenticated;
+ set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+ insert into public.messages (conversation_id, sender_id, body)
+@@ -550,7 +550,7 @@ select t.eq((select obj_description(p.oid, 'pg_policy') is not null
+                 and p.polrelid = 'public.messages'::regclass), true,
+             '16.9 the blocking decision is recorded on the policy object');
+ 
+--- 17. media that is not a message (20261205_09)
++-- 17. media that is not a message (10)
+ select t.eq(public.media_path_of('https://x.supabase.co/storage/v1/object/public/chat-pro-media/avatars/u/a.jpg'),
+             'avatars/u/a.jpg', '17.1 a public URL resolves to its object path');
+ select t.eq(public.media_path_of('https://x.supabase.co/storage/v1/object/sign/chat-pro-media/chats/u/b.jpg?token=1'),
+@@ -703,7 +703,7 @@ select t.eq((select count(*)::int from storage.objects
+             '17.21 a non-member does not');
+ reset role;
+ 
+--- 18. the two rules a future reader has to know (20261205_10)
++-- 18. the two rules a future reader has to know (11)
+ select t.eq((select col_description('public.profiles'::regclass,
+                                     (select attnum from pg_attribute
+                                       where attrelid = 'public.profiles'::regclass
