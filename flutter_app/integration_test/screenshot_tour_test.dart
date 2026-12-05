@@ -837,6 +837,14 @@ void main() {
               timeout: const Duration(seconds: 30));
           await _pumpFor(tester, const Duration(seconds: 2));
           await _shot(tester, '09_thread');
+          // Security number screen: the shield in the one-to-one app bar
+          // added by the design patch. Back out only if it actually opened.
+          if (await _tapIf(tester, find.byTooltip('Security number'))) {
+            await _settle(tester, ms: 2500);
+            await _shot(tester, '09d_security_number');
+            await _backOne(tester);
+            await _settle(tester, ms: 1500);
+          }
 
           final composer = find.descendant(
             of: find.byType(ChatScreen),
@@ -1002,6 +1010,8 @@ void main() {
           await _settingsRow(
               tester, 'Storage and data', '18e_settings_storage');
           await _settingsRow(tester, 'App language', '18f_settings_language');
+          await _settingsRow(
+              tester, 'Encryption', '18g_settings_encryption');
           await _popToShell(tester); // out of settings to the shell
         });
 
