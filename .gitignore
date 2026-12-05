@@ -7,3 +7,6 @@ flutter_app/build/
 flutter_app/.dart_tool/
 flutter_app/.flutter-plugins
 flutter_app/.flutter-plugins-dependencies
+
+# Release keystore is injected at build time from a repository secret, never committed
+chat-pro-release.p12
