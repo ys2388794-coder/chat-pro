@@ -227,13 +227,12 @@ Future<void> _uiSignIn(
       await _tap(tester, find.textContaining('email code'),
           'email code sign-in button');
     }
-    await _require(tester, find.byType(AlertDialog), 'sign-in code dialog',
+    // The code dialog is a plain Dialog titled "Check your email".
+    await _require(tester, find.text('Check your email'), 'sign-in code dialog',
         timeout: const Duration(seconds: 30));
     await _enter(tester, find.byType(EditableText).last, '424242',
         'sign-in code field');
-    if (!await _tapIf(tester, find.text('Continue'))) {
-      await _tapIf(tester, find.text('Verify'));
-    }
+    await _tap(tester, find.text('Verify'), 'code dialog Verify');
   } else {
     await _enter(
         tester, find.byType(EditableText).at(1), password!, 'password field');
