@@ -305,8 +305,8 @@ jobs:
         with:
           # 4.1.2 is published as a PRE-RELEASE on its own tag so the
           # 4.1.1 release (chat-pro-build-113) stays Latest and downloadable.
-          tag_name: chat-pro-build-4.1.4
-          name: Chat Pro 4.1.2 (pre-release, build 4.1.4)
+          tag_name: chat-pro-build-4.1.5
+          name: Chat Pro 4.1.2 (pre-release, build 4.1.5)
           target_commitish: release/4.1.2
           prerelease: true
           make_latest: false
