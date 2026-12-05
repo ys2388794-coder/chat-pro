@@ -120,12 +120,16 @@ class AccountSwitcherSheet extends ConsumerWidget {
               destructive: true,
               onTap: () async {
                 final active = await db.accountsDao.getActiveAccount();
-                if (active != null) {
-                  await db.accountsDao.removeAccount(active.uid);
+                // No local row is not "nothing to do": the Supabase session
+                // and its stored token still have to go, which signOut does
+                // with a null uid (it falls back to the live session's user).
+                final activeUid = active?.uid;
+                if (activeUid != null) {
+                  await db.accountsDao.removeAccount(activeUid);
                 }
                 ref.read(relayRepositoryProvider).stopInboxListener();
                 ref.read(webRtcP2pServiceProvider).stopSignaling();
-                await ref.read(authServiceProvider).signOut(uid: active.uid);
+                await ref.read(authServiceProvider).signOut(uid: activeUid);
                 if (context.mounted) Navigator.of(context).pop();
               },
             ),

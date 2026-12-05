@@ -140,9 +140,8 @@ class SupabaseAuthService {
     if (!ident.contains('@')) {
       final session = await _signInWithUsername(ident, password);
       if (session == null) throw const AuthFailure('invalid_credentials');
-      final user = session.user;
-      if (user == null) throw const AuthFailure('invalid_credentials');
-      return _finish(user);
+      // Session.user is non-null; a missing session is the only failure case.
+      return _finish(session.user);
     }
     try {
       final res = await _auth.signInWithPassword(email: ident, password: password);

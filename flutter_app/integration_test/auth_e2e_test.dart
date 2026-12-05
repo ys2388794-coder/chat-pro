@@ -3,6 +3,7 @@ import 'package:chat_pro/core/config/app_config.dart';
 import 'package:chat_pro/core/supabase/supabase_service.dart';
 import 'package:chat_pro/features/auth/session_store.dart';
 import 'package:chat_pro/features/auth/supabase_auth_service.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
@@ -27,9 +28,12 @@ void main() {
   const run = bool.fromEnvironment('E2E_RUN', defaultValue: false);
   final configured =
       AppConfig.supabaseUrl.isNotEmpty && AppConfig.supabaseAnonKey.isNotEmpty;
-  final skip = !configured
+  // testWidgets takes a bool skip, so the reason is logged rather than passed
+  // through the parameter.
+  final skipReason = !configured
       ? 'No SUPABASE_URL / SUPABASE_ANON_KEY dart-defines: auth e2e skipped.'
       : (!run ? 'Set E2E_RUN=1 to create accounts on the project in SUPABASE_URL.' : null);
+  if (skipReason != null) debugPrint(skipReason);
 
   testWidgets('sign up, username sign-in, session restore', (tester) async {
     final stamp = DateTime.now().millisecondsSinceEpoch;
@@ -82,5 +86,5 @@ void main() {
 
     await auth.signOut(uid: uid);
     expect(await store.read(uid), isNull);
-  }, skip: skip);
+  }, skip: skipReason != null);
 }

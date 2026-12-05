@@ -2053,12 +2053,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             .read(relayRepositoryProvider)
             .fetchAndCachePeerProfile(me.uid, _targetUid, forceRefresh: true);
       } catch (_) {}
+      // The header title is the only name this screen is guaranteed to have
+      // when the profile lookup fails, and it can be null.
+      final peerTitle = widget.title ?? '';
       await ref.read(friendServiceProvider).sendRequest(
         myUid: me.uid,
         peerProfile: {
           'uid': _targetUid,
-          'username': profile?['username'] ?? widget.title.replaceAll('@', ''),
-          'displayName': profile?['displayName'] ?? widget.title,
+          'username': profile?['username'] ?? peerTitle.replaceAll('@', ''),
+          'displayName': profile?['displayName'] ??
+              (peerTitle.isEmpty ? _targetUid : peerTitle),
           'avatar': profile?['avatar'] ?? widget.avatar,
           'identityKey': profile?['identityKey'] ?? '',
         },
