@@ -65,6 +65,11 @@
      "run": "flutter gen-l10n\ndart run build_runner build --delete-conflicting-outputs\n"
     },
     {
+     "name": "Force Kotlin language version 2.0 for all subprojects",
+     "working-directory": "./flutter_app",
+     "run": "python3 - <<'PY'\nfrom pathlib import Path\np = Path('android/build.gradle.kts')\ns = p.read_text()\nif 'KotlinVersion.KOTLIN_2_0' in s:\n    print('already patched')\n    raise SystemExit(0)\nblock = '''\nsubprojects {\n    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {\n        compilerOptions.languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)\n    }\n}\n'''\np.write_text(s + block)\nprint('patched android/build.gradle.kts')\nPY\ntail -8 android/build.gradle.kts\n"
+    },
+    {
      "name": "Run screenshot tour on Android emulator",
      "uses": "reactivecircus/android-emulator-runner@v2",
      "env": {
