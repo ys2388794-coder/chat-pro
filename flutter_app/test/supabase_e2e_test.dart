@@ -25,14 +25,26 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const run = bool.fromEnvironment('E2E_RUN', defaultValue: false);
+  // E2E_RUN is read as text on purpose: bool.fromEnvironment only understands
+  // the literals true/false, so `--dart-define=E2E_RUN=1` would silently read
+  // as false and skip a suite someone believed was running.
+  const e2eFlag = String.fromEnvironment('E2E_RUN');
+  final e2eOn = e2eFlag == '1' || e2eFlag.toLowerCase() == 'true';
   final configured =
       AppConfig.supabaseUrl.isNotEmpty && AppConfig.supabaseAnonKey.isNotEmpty;
-  final skip = !configured
-      ? 'No SUPABASE_URL / SUPABASE_ANON_KEY dart-defines: backend test skipped.'
-      : (!run ? 'Set E2E_RUN=1 to write to the project in SUPABASE_URL.' : null);
+  // Not asked to run: skip, with the reason. Asked to run but misconfigured:
+  // the body fails below, because that is a broken preflight, not a pass.
+  final skip = e2eOn
+      ? null
+      : 'E2E_RUN is not set, so this suite did not run. It writes to a real '
+          'backend: pass --dart-define=E2E_RUN=1 (or =true) together with '
+          'SUPABASE_URL and SUPABASE_ANON_KEY for a disposable environment.';
 
   test('friends-only messaging end to end', () async {
+    if (!configured) {
+      fail('E2E_RUN is set but SUPABASE_URL / SUPABASE_ANON_KEY are missing. '
+          'That is a preflight failure, not a skipped test.');
+    }
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final password = 'e2e-pass-$stamp';
     final aliceEmail = 'e2e+alice+$stamp@example.com';
