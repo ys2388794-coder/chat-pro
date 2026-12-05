@@ -46,6 +46,29 @@ String _setting(String key, {String compiled = ''}) {
   return Platform.environment[key] ?? '';
 }
 
+/// In-memory [GotrueAsyncStorage] for the PKCE flow.
+///
+/// A device build gets this from supabase_flutter (shared_preferences). This
+/// suite runs under plain `dart test`, where no plugin storage exists and every
+/// client starts signed out anyway, so the verifier lives in a map for the
+/// length of the run.
+class _MemoryAsyncStorage extends GotrueAsyncStorage {
+  final Map<String, String> _items = <String, String>{};
+
+  @override
+  Future<String?> getItem({required String key}) async => _items[key];
+
+  @override
+  Future<void> setItem({required String key, required String value}) async {
+    _items[key] = value;
+  }
+
+  @override
+  Future<void> removeItem({required String key}) async {
+    _items.remove(key);
+  }
+}
+
 void main() {
   // E2E_RUN is read as text on purpose: bool.fromEnvironment only understands
   // the literals true/false, so `E2E_RUN=1` would silently read as false and
@@ -83,13 +106,20 @@ void main() {
     const carolName = 'e2e_carol';
     const noSuchId = '00000000-0000-0000-0000-000000000000';
 
-    // A plain Dart client keeps no session of its own: there is no plugin
-    // storage behind it, so every client below starts signed out and holds
-    // only what this test hands it. Nothing to switch off for that, and no
-    // options needed - supabase 2.16.5's SupabaseClient takes the url, the
-    // anon key and named option objects, and AuthClientOptions has no
-    // persistSession at all.
-    SupabaseClient client() => SupabaseClient(supabaseUrl, supabaseAnonKey);
+    // supabase 2.16.5 defaults AuthClientOptions.authFlowType to
+    // AuthFlowType.pkce, and the PKCE flow keeps a code verifier through
+    // pkceAsyncStorage; with no storage the first auth call throws
+    // `'_asyncStorage != null'`. On a device supabase_flutter hands it
+    // shared_preferences. This suite is a plain `dart test` with no plugins, so
+    // it hands it an in-memory store instead of switching PKCE off: the app's
+    // client is PKCE, and the test client should keep the same auth shape.
+    SupabaseClient client() => SupabaseClient(
+          supabaseUrl,
+          supabaseAnonKey,
+          authOptions: AuthClientOptions(
+            pkceAsyncStorage: _MemoryAsyncStorage(),
+          ),
+        );
 
     final alice = client();
     final bob = client();
@@ -314,7 +344,13 @@ void main() {
       //    up: an anon client would get zero rows here, not an error.
       final bobSession = bob.auth.currentSession;
       expect(bobSession, isNotNull, reason: 'bob must still hold a session');
-      final bobRestarted = SupabaseClient(supabaseUrl, supabaseAnonKey);
+      final bobRestarted = SupabaseClient(
+        supabaseUrl,
+        supabaseAnonKey,
+        authOptions: AuthClientOptions(
+          pkceAsyncStorage: _MemoryAsyncStorage(),
+        ),
+      );
       await bobRestarted.auth.setSession(
         bobSession!.refreshToken!,
         accessToken: bobSession.accessToken,
