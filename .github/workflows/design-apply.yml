@@ -11,7 +11,7 @@ on:
       bundle:
         description: Path of the patch bundle inside that branch
         required: true
-        default: patches/all.patch
+        default: 1-patches-all.patch
 jobs:
   apply:
     runs-on: ubuntu-latest
