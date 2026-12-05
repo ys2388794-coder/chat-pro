@@ -1,0 +1,60 @@
+name: Auth branch analyze and tests
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: Ref to check out
+        required: false
+        default: auth/supabase-auth
+        type: string
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.target_ref }}
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Prepare Flutter asset directories
+        working-directory: ./flutter_app
+        run: mkdir -p assets/images assets/stickers assets/avatars
+      - name: Install dependencies
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          if ! flutter pub get > /tmp/pub.log 2>&1; then tail -n 30 /tmp/pub.log; exit 1; fi
+          tail -n 5 /tmp/pub.log
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Analyze
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub --no-fatal-infos > /tmp/an.log 2>&1
+          st=$?
+          set -e
+          cat /tmp/an.log
+          {
+            echo "## analyze exit ${st}"
+            echo '```'
+            grep -nE '^[[:space:]]*error[[:space:]]*•' /tmp/an.log | head -120 || true
+            echo '```'
+            echo '### all analyzer lines'
+            echo '```'
+            grep -nE '^[[:space:]]*(error|warning)[[:space:]]*•' /tmp/an.log | head -200 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if grep -qE '^[[:space:]]*error[[:space:]]*•' /tmp/an.log; then echo "::error::analyze reported errors"; exit 1; fi
+          exit ${st}
