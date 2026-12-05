@@ -227,13 +227,7 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                 child: _loading
                     ? const Center(child: CircularProgressIndicator())
                     : _communities.isEmpty
-                        ? Center(
-                            child: Column(mainAxisSize: MainAxisSize.min, children: [
-                              Icon(Icons.hub_outlined, size: 54, color: theme.colorScheme.outline),
-                              const SizedBox(height: 10),
-                              const Text('No Mega-Communities yet. Create one up to 5,000 members!'),
-                            ]),
-                          )
+                        ? const CommunitiesEmptyState()
                         : ListView.separated(
                             padding: const EdgeInsets.all(16),
                             itemCount: _communities.length,
@@ -274,6 +268,32 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
           ),
         );
       },
+    );
+  }
+}
+/// Empty state for the Mega-Communities list: centred, with a horizontal inset
+/// so the copy does not run to the left edge of a narrow screen.
+class CommunitiesEmptyState extends StatelessWidget {
+  const CommunitiesEmptyState({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.hub_outlined, size: 54, color: theme.colorScheme.outline),
+            const SizedBox(height: 10),
+            const Text(
+              'No Mega-Communities yet. Create one up to 5,000 members!',
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

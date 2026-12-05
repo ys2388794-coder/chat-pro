@@ -28,6 +28,13 @@ import '../theme/app_theme.dart';
 import '../widgets/startup_screen.dart';
 
 final themeModeProvider = StateProvider<ThemeMode>((_) => ThemeMode.system);
+
+/// Vertical footprint of the bottom dock above the safe area: the nav pill, the
+/// 14pt gap this shell leaves under it, and the 8pt slot the fallback chip
+/// keeps when real glass is on. A screen that floats a control near the bottom
+/// insets by this much so the dock never paints over it.
+const double kGlassDockClearance = kGlassNavPillHeight + 14 + 8;
+
 final localeProvider = StateProvider<Locale?>((_) => null);
 
 /// Root Gatekeeper handling:

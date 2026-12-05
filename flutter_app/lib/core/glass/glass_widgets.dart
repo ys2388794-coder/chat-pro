@@ -394,6 +394,9 @@ class GlassInputBar extends StatelessWidget {
   }
 }
 
+/// Height of the dock's nav pill. The pill paints at exactly this height.
+const double kGlassNavPillHeight = 64;
+
 /// Floating bottom navigation pill. Items are laid out with directional
 /// semantics, so the order mirrors automatically in RTL.
 ///
@@ -453,7 +456,7 @@ class _GlassNavPillState extends State<GlassNavPill>
     return LiquidGlassSurface(
       borderRadius: 28,
       grouped: widget.grouped,
-      height: 64,
+      height: kGlassNavPillHeight,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: LayoutBuilder(
         builder: (context, constraints) {
