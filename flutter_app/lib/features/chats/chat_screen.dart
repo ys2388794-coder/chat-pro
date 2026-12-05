@@ -36,6 +36,7 @@ import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/one_time_tip.dart';
 import '../calls/call_screen.dart';
 import '../social/contact_actions.dart';
+import '../social/friend_service.dart';
 import '../stickers/sticker_studio_screen.dart';
 import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
@@ -111,6 +112,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// One inline notice slot on the thread, in place of a SnackBar.
   String? _notice;
+  // Direct chats need a mutual friendship under RLS. When the peer is not a
+  // friend the thread stops trying to open a conversation and offers the
+  // friendship step instead.
+  bool _needsFriend = false;
+  String _friendState = 'none'; // none | requested_out | requested_in
   Timer? _noticeTimer;
 
   void _showNotice(String message) {
@@ -216,6 +222,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     try {
       final me = await _me();
       if (me == null) return;
+      // Friends-only: a direct conversation needs a mutual friendship, so ask
+      // the database first instead of letting the insert fail.
+      if (!_isGroup) {
+        final status = await ref.read(friendServiceProvider).status(me.uid, _targetUid);
+        if (status != FriendStatus.friends) {
+          if (mounted) {
+            setState(() {
+              _needsFriend = true;
+              _friendState = switch (status) {
+                FriendStatus.requestedOut => 'requested_out',
+                FriendStatus.requestedIn => 'requested_in',
+                _ => 'none',
+              };
+            });
+          }
+          return;
+        }
+        if (mounted && _needsFriend) setState(() => _needsFriend = false);
+      }
       final chat = ref.read(supabaseChatServiceProvider);
       final convId = _groupRemoteId ??
           await chat.ensureDirectConversation(myUid: me.uid, peerUid: _targetUid);
@@ -1498,6 +1523,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ),
             if (_notice != null) _noticeLine(),
+            if (_needsFriend) _friendGate(),
             _composer(theme),
           ],
         ),
@@ -1976,6 +2002,79 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ],
       ),
     );
+  }
+
+  /// The step that is missing before this thread can exist: a friend request,
+  /// or accepting the one the peer already sent.
+  Widget _friendGate() {
+    final et = EditorialTokens.of(context);
+    final label = switch (_friendState) {
+      'requested_out' => _isArabic ? 'تم إرسال طلب الصداقة. المحادثة تفتح بعد القبول.' : 'Friend request sent. This chat opens when they accept.',
+      'requested_in' => _isArabic ? 'أرسل لك طلب صداقة. اقبله لبدء المحادثة.' : 'They sent you a friend request. Accept it to chat.',
+      _ => _isArabic ? 'المحادثات للأصدقاء فقط.' : 'Chats are for friends.',
+    };
+    final action = switch (_friendState) {
+      'none' => (_isArabic ? 'إضافة صديق' : 'Add friend', _sendFriendRequest),
+      'requested_in' => (_isArabic ? 'قبول' : 'Accept', _acceptFriendRequest),
+      _ => (null, null),
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(28, 0, 28, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label, style: TextStyle(fontSize: 12, color: et.inkFaint)),
+          ),
+          if (action.$1 != null)
+            TextButton(
+              onPressed: action.$2,
+              child: Text(action.$1!),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _sendFriendRequest() async {
+    final me = await _me();
+    if (me == null) return;
+    try {
+      Map<String, dynamic>? profile;
+      try {
+        profile = await ref
+            .read(relayRepositoryProvider)
+            .fetchAndCachePeerProfile(me.uid, _targetUid, forceRefresh: true);
+      } catch (_) {}
+      await ref.read(friendServiceProvider).sendRequest(
+        myUid: me.uid,
+        peerProfile: {
+          'uid': _targetUid,
+          'username': profile?['username'] ?? widget.title.replaceAll('@', ''),
+          'displayName': profile?['displayName'] ?? widget.title,
+          'avatar': profile?['avatar'] ?? widget.avatar,
+          'identityKey': profile?['identityKey'] ?? '',
+        },
+      );
+      if (mounted) setState(() => _friendState = 'requested_out');
+    } catch (e) {
+      _showNotice(friendlyErrorMessage(e, isArabic: _isArabic));
+    }
+  }
+
+  Future<void> _acceptFriendRequest() async {
+    final me = await _me();
+    if (me == null) return;
+    try {
+      await ref.read(friendServiceProvider).acceptRequest(me.uid, _targetUid);
+      if (!mounted) return;
+      setState(() {
+        _needsFriend = false;
+        _friendState = 'none';
+      });
+      await _initRemoteSync();
+    } catch (e) {
+      _showNotice(friendlyErrorMessage(e, isArabic: _isArabic));
+    }
   }
 
   /// Inline notice above the composer. Replaces the SnackBar this screen used

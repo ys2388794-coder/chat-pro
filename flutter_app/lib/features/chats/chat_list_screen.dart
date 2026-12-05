@@ -22,7 +22,6 @@ import '../social/notes_widget.dart';
 import '../social/stories_screen.dart';
 import 'chat_screen.dart';
 import 'editorial_chat_list.dart';
-import 'message_requests_screen.dart';
 import 'find_friends_screen.dart';
 
 /// The chat list app bar title: avatar, product name and handle.
@@ -914,11 +913,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           onLongPress: (i) => _showChatActions(me, chats[i]),
                           scrollController: null,
                           onNewChat: () => _startChat(context),
-                          onRequests: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => MessageRequestsScreen(meUid: me.uid),
-                            ),
-                          ),
+                          // No message-requests inbox: chats are friends-only,
+                          // so a non-friend cannot open a conversation to be
+                          // requested. Friend requests live in Find Friends.
+                          onRequests: null,
                         );
                       },
                     );

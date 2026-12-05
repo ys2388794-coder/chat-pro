@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/db/app_database.dart';
 import '../../core/supabase/supabase_chat_service.dart';
 import '../../core/supabase/supabase_service.dart';
+import 'friend_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../chats/chat_service.dart';
@@ -937,6 +938,22 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
       return;
     }
 
+    // A reply opens a direct conversation, which needs a mutual friendship.
+    // Say so instead of letting the insert fail as a generic error.
+    try {
+      final status = await ref.read(friendServiceProvider).status(me.uid, peerUid);
+      if (status != FriendStatus.friends) {
+        if (!mounted) return;
+        setState(() {
+          _sendingReply = false;
+          _replyStatus = 'not_friends';
+        });
+        return;
+      }
+    } catch (_) {
+      // If the check itself fails, let the send try and report its own error.
+    }
+
     // 2. Send over Supabase. A failure here means nothing was delivered.
     Map<String, dynamic> sent;
     try {
@@ -1039,11 +1056,13 @@ class _FriendNoteSheetState extends ConsumerState<FriendNoteSheet> {
     if (status == null) return const SizedBox.shrink();
     final t = EditorialTokens.of(context);
     final failed = status == 'failed';
-    final attention = failed || status == 'blocked' || status == 'sent_unsynced';
+    final attention =
+        failed || status == 'blocked' || status == 'not_friends' || status == 'sent_unsynced';
     final user = widget.note.username.toUpperCase();
     final label = switch (status) {
       'failed' => 'NOT SENT',
       'blocked' => 'NOT SENT. UNBLOCK @$user FIRST',
+      'not_friends' => 'NOT SENT. ADD @$user AS A FRIEND TO REPLY',
       'sent_unsynced' => 'SENT TO @$user. NOT IN YOUR CHAT YET, OPEN THE CHAT TO SYNC',
       _ => 'SENT TO @$user',
     };
