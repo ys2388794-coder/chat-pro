@@ -11,11 +11,11 @@ on:
       app_ref:
         description: "App source ref under test (branch or tag)"
         required: false
-        default: "6711e7e8a1d7c4d13c1ac4462b06ff9c4f14317b"
+        default: "0121b3838ed7b24ae87821b2c590006700cfad6b"
       build_label:
         description: "Build label prefixed to every frame filename"
         required: false
-        default: "418"
+        default: "417"
 
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
       - name: Checkout the app source under test
         uses: actions/checkout@v5
         with:
-          ref: ${{ inputs.app_ref || '6711e7e8a1d7c4d13c1ac4462b06ff9c4f14317b' }}
+          ref: ${{ inputs.app_ref || '0121b3838ed7b24ae87821b2c590006700cfad6b' }}
           fetch-depth: 1
 
       - name: Overlay the tour harness from screenshot-tour
@@ -121,7 +121,7 @@ jobs:
       - name: Run screenshot tour on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
-          BUILD_LABEL: ${{ inputs.build_label || '418' }}
+          BUILD_LABEL: ${{ inputs.build_label || '417' }}
           CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
