@@ -567,7 +567,55 @@ void main() {
         }
 
         addTearDown(() async {
-          // Best-effort cleanup of every Supabase row/object this test made.
+          // Rows the tour itself created go first, in their own try: the
+          // seeded-message cleanup below can throw, and it must not take the
+          // community and friendship rows down with it.
+          try {
+            final client = supabase.client;
+            final made = await client
+                .from('communities')
+                .select('id')
+                .eq('owner_id', alice.id)
+                .eq('name', 'Tour Community');
+            final madeIds = [
+              for (final row in (made as List)) (row as Map)['id'] as String,
+            ];
+            for (final id in madeIds) {
+              await client
+                  .from('community_channels')
+                  .delete()
+                  .eq('community_id', id);
+              await client
+                  .from('community_members')
+                  .delete()
+                  .eq('community_id', id);
+              await client.from('communities').delete().eq('id', id);
+            }
+            final left = await client
+                .from('communities')
+                .select('id')
+                .eq('owner_id', alice.id)
+                .eq('name', 'Tour Community');
+            // ignore: avoid_print
+            print('TOUR-CLEANUP communities removed=${madeIds.length} '
+                'remaining=${(left as List).length}');
+            await client
+                .from('contacts')
+                .delete()
+                .eq('owner_id', alice.id)
+                .eq('peer_id', bob.id);
+            await client
+                .from('contacts')
+                .delete()
+                .eq('owner_id', bob.id)
+                .eq('peer_id', alice.id);
+            // ignore: avoid_print
+            print('TOUR-CLEANUP friendship rows removed');
+          } catch (e) {
+            // ignore: avoid_print
+            print('TOUR-CLEANUP failed: $e');
+          }
+          // Best-effort cleanup of the rest of the rows this test made.
           try {
             final client = supabase.client;
             await client
@@ -598,35 +646,12 @@ void main() {
                   .from(SupabaseStorageService.bucket)
                   .remove([imageObjectPath!]);
             }
-            final made = await client
-                .from('communities')
-                .select('id')
-                .eq('owner_id', alice.id)
-                .eq('name', 'Tour Community');
-            final madeIds = [
-              for (final row in (made as List)) (row as Map)['id'] as String,
-            ];
-            if (madeIds.isNotEmpty) {
-              await client
-                  .from('community_channels')
-                  .delete()
-                  .inFilter('community_id', madeIds);
-              await client
-                  .from('community_members')
-                  .delete()
-                  .inFilter('community_id', madeIds);
-              await client
-                  .from('communities')
-                  .delete()
-                  .inFilter('id', madeIds);
-              // ignore: avoid_print
-              print('TOUR-CLEANUP removed ${madeIds.length} Tour Community '
-                  'and its groups');
-            } else {
-              // ignore: avoid_print
-              print('TOUR-CLEANUP no Tour Community to remove');
-            }
-          } catch (_) {}
+            // ignore: avoid_print
+            print('TOUR-CLEANUP seeded messages and storage removed');
+          } catch (e) {
+            // ignore: avoid_print
+            print('TOUR-CLEANUP seed cleanup failed: $e');
+          }
         });
 
         // ── Launch the real app ─────────────────────────────────────
@@ -766,17 +791,21 @@ void main() {
             await _tap(tester, find.text('Bob Tour'), 'open conversation');
           } else {
             // The seeded conversation is not in the local list yet, so reach
-            // Bob the way a real user would: Find Friends, add, message.
-            // The New Chat FAB sits under the glass dock on this build and
-            // cannot be tapped, so reach the directory through the hub.
-            await _tap(tester, find.byTooltip('Communities & Groups'),
-                'hub button');
-            await _require(
-                tester, find.text('Communities & Updates'), 'hub screen');
-            await _tapIf(tester, find.text('Groups'));
-            await _pumpFor(tester, const Duration(seconds: 1));
-            await _tap(tester, find.text('Find friends'), 'Find friends row');
-            await _require(tester, find.text('Find Friends'), 'find friends');
+            // Bob the way a real user would. In 4.1.7 the New Chat button
+            // opens Find Friends directly; the hub route is the fallback for
+            // builds where the button still sits under the dock.
+            if (!await _tapIf(
+                tester, find.byTooltip('New Chat / Find Friends'))) {
+              await _tap(tester, find.byTooltip('Communities & Groups'),
+                  'hub button');
+              await _require(
+                  tester, find.text('Communities & Updates'), 'hub screen');
+              await _tapIf(tester, find.text('Groups'));
+              await _pumpFor(tester, const Duration(seconds: 1));
+              await _tapIf(tester, find.text('Find friends'));
+            }
+            await _require(tester, find.text('Find Friends'), 'find friends',
+                timeout: const Duration(seconds: 25));
             await _pumpFor(tester, const Duration(seconds: 1));
             await _shot(tester, '04b_find_friends');
             await _enter(tester, find.byType(EditableText).last,
@@ -784,10 +813,12 @@ void main() {
             await _require(tester, find.text('Bob Tour'), 'bob in directory',
                 timeout: const Duration(seconds: 30));
             await _shot(tester, '04c_find_friends_result');
-            await _tap(tester, find.text('Add Friend'), 'Add Friend button');
-            await _require(tester, find.text('Cancel Request'),
-                'request sent state',
-                timeout: const Duration(seconds: 20));
+            // The friendship is seeded before launch, so the row may already
+            // offer Message and no Add Friend control at all.
+            if (await _tapIf(tester, find.text('Add Friend'))) {
+              await _waitFor(tester, find.text('Cancel Request'),
+                  timeout: const Duration(seconds: 20));
+            }
             // 4.1.7 hides the Message button for non-friends, so a pending
             // request may leave no Message control on the row. Try it, then
             // fall back to opening the person and messaging from there.
