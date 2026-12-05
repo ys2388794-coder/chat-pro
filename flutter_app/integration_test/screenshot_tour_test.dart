@@ -121,15 +121,18 @@ Future<void> _backOne(WidgetTester tester) async {
   await _pumpFor(tester, const Duration(milliseconds: 900));
 }
 
-/// Pops until the bottom dock (Chats + Calls tabs) is visible again.
+/// Pops until the bottom dock is visible, then selects the Chats tab so
+/// the tour is back on the chat list (the Profile tab also has a Settings
+/// icon, so a Settings tooltip alone does not prove we are on Chats).
 Future<void> _popToShell(WidgetTester tester) async {
   for (var i = 0; i < 7; i++) {
     final onShell = find.text('Calls').evaluate().isNotEmpty &&
-        find.text('Chats').evaluate().isNotEmpty &&
-        find.byTooltip('Settings').evaluate().isNotEmpty;
-    if (onShell) return;
+        find.text('Chats').evaluate().isNotEmpty;
+    if (onShell) break;
     await _backOne(tester);
   }
+  await _tapIf(tester, find.text('Chats').last);
+  await _pumpFor(tester, const Duration(milliseconds: 800));
 }
 
 Finder _fieldByLabel(String label) =>
@@ -535,9 +538,11 @@ void main() {
           } else {
             // The seeded conversation is not in the local list yet, so reach
             // Bob the way a real user would: Find Friends, add, message.
-            if (!await _tapIf(
-                tester, find.byTooltip('New Chat / Find Friends'))) {
-              await _tap(tester, find.text('NEW CHAT'), 'NEW CHAT button');
+            // The empty state's own NEW CHAT button pushes the same
+            // FindFriendsScreen as the FAB, and it is always hit-testable.
+            if (!await _tapIf(tester, find.text('NEW CHAT'))) {
+              await _tap(tester, find.byTooltip('New Chat / Find Friends'),
+                  'FAB');
             }
             await _require(tester, find.text('Find Friends'), 'find friends');
             await _pumpFor(tester, const Duration(seconds: 1));
