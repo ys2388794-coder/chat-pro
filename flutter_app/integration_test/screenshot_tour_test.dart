@@ -772,7 +772,17 @@ void main() {
             await _require(tester, find.text('Cancel Request'),
                 'request sent state',
                 timeout: const Duration(seconds: 20));
-            await _tap(tester, find.text('Message'), 'Message button');
+            // 4.1.7 hides the Message button for non-friends, so a pending
+            // request may leave no Message control on the row. Try it, then
+            // fall back to opening the person and messaging from there.
+            if (!await _tapIf(tester, find.text('Message'))) {
+              // ignore: avoid_print
+              print('TOUR-NOTE no Message button on the directory row');
+              if (await _tapIf(tester, find.text('Bob Tour').last)) {
+                await _settle(tester, ms: 2000);
+                await _tapIf(tester, find.text('Message'));
+              }
+            }
           }
           await _require(tester, find.byType(ChatScreen), 'chat screen',
               timeout: const Duration(seconds: 20));
