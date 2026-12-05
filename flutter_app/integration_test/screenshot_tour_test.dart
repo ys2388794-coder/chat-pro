@@ -488,8 +488,10 @@ void main() {
         // ── Chat list (real seeded conversation + notes tray) ───────
         final bobVisible = await _waitFor(tester, find.textContaining('Bob'),
             timeout: const Duration(seconds: 45));
+        // Always capture the chat list: it is the proof frame for the dock
+        // and the New Chat button.
+        await _shot(tester, '04_chat_list');
         if (bobVisible) {
-          await _shot(tester, '04_chat_list');
           await _try(tester, 'chat_search', () async {
             final listSearch = find.descendant(
               of: find.byType(ChatListScreen),
@@ -575,6 +577,9 @@ void main() {
           const uiMsg = 'Just sent this from the tour';
           await _enter(tester, composer, uiMsg, 'composer draft');
           await _shot(tester, '10_composer');
+          // The keyboard covers the send control, so unfocus first.
+          await tester.tapAt(const Offset(200, 380));
+          await _pumpFor(tester, const Duration(seconds: 1));
           await _tap(tester, find.byIcon(Icons.send_rounded), 'send button');
           await _require(tester, find.text(uiMsg), 'sent bubble',
               timeout: const Duration(seconds: 20));
