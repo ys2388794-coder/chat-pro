@@ -41,12 +41,11 @@ jobs:
       - name: Build the database from scratch
         run: |
           set -euo pipefail
-          for f in \
-            supabase/tests/00_mock_supabase.sql \
-            supabase/schema.sql \
-            supabase/migrations/20261205_01_identity_supabase_auth.sql \
-            supabase/migrations/20261205_02_rls_policies.sql
-          do
+          psql -q -v ON_ERROR_STOP=1 -d postgres -f supabase/tests/00_mock_supabase.sql
+          psql -q -v ON_ERROR_STOP=1 -d postgres -f supabase/schema.sql
+          # Every migration, in filename order, so a new one is covered without
+          # editing this workflow.
+          for f in $(ls supabase/migrations/*.sql | sort); do
             echo "== $f"
             psql -q -v ON_ERROR_STOP=1 -d postgres -f "$f"
           done
