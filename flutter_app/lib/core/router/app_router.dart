@@ -1,10 +1,10 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/auth/auth_screen.dart';
+import '../../features/auth/supabase_auth_service.dart';
 import '../../features/calls/call_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/calls/calls_screen.dart';
@@ -50,6 +50,8 @@ class AppRootGate extends ConsumerStatefulWidget {
 
 class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingObserver {
   String? _listenersStartedUid;
+  Future<void>? _supabaseReady;
+  bool _supabaseInitDone = false;
   bool _onboardingPending = false;
   StreamSubscription<P2pEvent>? _callEventSub;
   bool _callScreenOpen = false;
@@ -170,6 +172,28 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
           return const AuthScreen();
         }
 
+        // The local account row is only a UI cache. It is valid only while
+        // the Supabase session is for the same user: a build upgraded from
+        // the Clerk era, or a revoked session, lands on sign-in instead.
+        final supabase = ref.read(supabaseServiceProvider);
+        if (!supabase.isReady && !_supabaseInitDone) {
+          _supabaseReady ??= supabase.ensureInitialized().catchError((_) {}).whenComplete(() {
+            _supabaseInitDone = true;
+            if (mounted) setState(() {});
+          });
+          return const StartupSplashScreen(message: 'Opening your conversations');
+        }
+        // If initialization failed (offline / misconfigured) the cached
+        // account stays usable, as before; the check runs only when ready.
+        if (supabase.isReady &&
+            ref.read(authServiceProvider).currentUser?.id != active.uid) {
+          _listenersStartedUid = null;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            unawaited(ref.read(appDatabaseProvider).accountsDao.removeAccount(active.uid));
+          });
+          return const AuthScreen();
+        }
+
         if (_listenersStartedUid != active.uid) {
           _listenersStartedUid = active.uid;
           WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -177,40 +201,11 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
               ref.read(relayRepositoryProvider).startInboxListener(active.uid);
               ref.read(webRtcP2pServiceProvider).startSignaling(active.uid);
               _listenForIncomingCalls(active);
-              // Link this device to the Clerk user for OneSignal push,
+              // Link this device to the user for OneSignal push,
               // through the single serialized service (never a direct
               // plugin call).
               unawaited(OneSignalService.instance.setIdentity(active.uid));
               unawaited(ref.read(supabaseServiceProvider).touchPresence(active.uid));
-              // Auto-sync the profile on startup when authenticated so the
-              // user stays discoverable (unique username + last_seen).
-              unawaited(() async {
-                try {
-                  final supabase = ref.read(supabaseServiceProvider);
-                  final synced = await supabase.syncClerkProfile(
-                    userId: active.uid,
-                    username: active.username,
-                    displayName: active.displayName,
-                    email: active.email,
-                    avatarUrl: active.avatar,
-                    identityKey: active.publicKey,
-                  );
-                  if (synced != active.username) {
-                    await ref.read(appDatabaseProvider).accountsDao.upsertAndActivate(
-                          LocalAccountsCompanion(
-                            uid: Value(active.uid),
-                            email: Value(active.email),
-                            username: Value(synced),
-                            displayName: Value(active.displayName),
-                            avatar: Value(active.avatar),
-                            publicKey: Value(active.publicKey),
-                          ),
-                        );
-                  }
-                } catch (_) {
-                  // Profile sync retries on next sign-in / foreground.
-                }
-              }());
               // Keep presence fresh while the app is in the foreground.
               Timer.periodic(const Duration(seconds: 60), (_) async {
                 await ref.read(supabaseServiceProvider).touchPresence(active.uid);

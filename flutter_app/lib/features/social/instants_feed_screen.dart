@@ -92,7 +92,7 @@ class _InstantsFeedScreenState extends ConsumerState<InstantsFeedScreen> {
     final likes = (post['like_count'] as int? ?? 0) + 1;
     setState(() => post['like_count'] = likes);
     try {
-      await supabaseService.client.from('instants_posts').update({'like_count': likes}).eq('id', id);
+      await supabaseService.client.rpc('like_instant', params: {'p_post_id': id});
     } catch (_) {}
   }
 

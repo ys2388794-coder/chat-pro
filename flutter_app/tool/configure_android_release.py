@@ -454,8 +454,6 @@ def configure_ios_flutter_gpu():
 
 
 def main():
-    configure_web_auth_callback()
-    configure_deep_link()
     remove_google_services()
     configure_gradle_memory()
     configure_release_build()

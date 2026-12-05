@@ -7,7 +7,7 @@ void main() {
   group('friendlyErrorMessage', () {
     test('backend-unavailable shows its exact reason, never a catch-all', () {
       final withReason = friendlyErrorMessage(
-        const BackendUnavailableException('Clerk network error: SocketException: failed host lookup'),
+        const BackendUnavailableException('Auth network error: SocketException: failed host lookup'),
         isArabic: false,
       );
       // Network failures map to the friendly offline message (EN/AR).
@@ -22,20 +22,20 @@ void main() {
       expect(bare, isNot(contains('Cloud service is currently unavailable')));
     });
 
-    test('unmapped Clerk API error is shown verbatim with HTTP status', () {
+    test('unmapped Auth API error is shown verbatim with HTTP status', () {
       final msg = friendlyErrorMessage(
         const AuthFailure(
           'some_unmapped_error',
           'Something odd.',
-          'Clerk said something unusual.',
+          'Auth said something unusual.',
           422,
         ),
         isArabic: false,
       );
-      expect(msg, 'Clerk said something unusual. (HTTP 422)');
+      expect(msg, 'Auth said something unusual. (HTTP 422)');
     });
 
-    test('known Clerk codes map to friendly messages even with API text', () {
+    test('known Auth codes map to friendly messages even with API text', () {
       final msg = friendlyErrorMessage(
         const AuthFailure(
           'form_password_incorrect',
@@ -48,7 +48,7 @@ void main() {
       expect(msg, contains('Incorrect email or password'));
     });
 
-    test('maps Clerk wrong-password code when no API message is attached', () {
+    test('maps Auth wrong-password code when no API message is attached', () {
       final msg = friendlyErrorMessage(
         const AuthFailure('form_password_incorrect'),
         isArabic: false,
@@ -57,7 +57,7 @@ void main() {
       expect(msg, isNot(contains('form_password_incorrect')));
     });
 
-    test('maps Clerk duplicate identifier to sign-in guidance (AR)', () {
+    test('maps Auth duplicate identifier to sign-in guidance (AR)', () {
       final msg = friendlyErrorMessage(
         const AuthFailure('form_identifier_exists'),
         isArabic: true,

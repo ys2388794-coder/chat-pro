@@ -1020,7 +1020,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     if (_me != null && _isOwnProfile)
                       _detailRow(Icons.email_outlined, 'Email', _me!.email),
                     _detailRow(Icons.alternate_email_rounded, 'Username', '@$_username'),
-                    _detailRow(Icons.lock_outline_rounded, 'Account', 'Clerk-secured account'),
+                    _detailRow(Icons.lock_outline_rounded, 'Account', 'Secured account'),
                   ],
                 ),
               ),

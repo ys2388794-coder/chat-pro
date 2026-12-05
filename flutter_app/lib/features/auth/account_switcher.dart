@@ -7,7 +7,7 @@ import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/theme/editorial_tokens.dart';
 import 'auth_screen.dart';
 import '../settings/settings_ui.dart';
-import 'clerk_auth_service.dart';
+import 'supabase_auth_service.dart';
 
 /// Multi-Account Switcher modal & tile allowing seamless local switching between
 /// multiple signed-in profiles on the same device without losing local SQLite histories.
@@ -107,7 +107,7 @@ class AccountSwitcherSheet extends ConsumerWidget {
                 }
                 ref.read(relayRepositoryProvider).stopInboxListener();
                 ref.read(webRtcP2pServiceProvider).stopSignaling();
-                await ref.read(clerkAuthServiceProvider).signOut();
+                await ref.read(authServiceProvider).signOut();
                 if (context.mounted) Navigator.of(context).pop();
               },
             ),

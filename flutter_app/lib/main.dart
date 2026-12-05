@@ -15,7 +15,7 @@ import 'core/supabase/supabase_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/widgets/home_widget_service.dart';
 import 'core/widgets/startup_screen.dart';
-import 'features/auth/clerk_auth_service.dart';
+import 'features/auth/supabase_auth_service.dart';
 import 'features/chats/chat_service.dart';
 import 'l10n/app_localizations.dart';
 
@@ -25,7 +25,7 @@ Future<void> main() async {
   await precacheRealGlass();
 
   // Free push via OneSignal. Initialize through the single service
-  // (memoized, awaited) BEFORE Clerk init and before runApp, so the
+  // (memoized, awaited) BEFORE auth init and before runApp, so the
   // plugin is ready before anything can call into it. Skipped
   // internally when push is not configured.
   await OneSignalService.instance.initialize();
@@ -52,7 +52,7 @@ Future<void> main() async {
 }
 
 /// Renders Flutter's branded first frame synchronously. Platform services
-/// (Supabase, Clerk session restore, notifications) initialize afterward
+/// (Supabase, session restore, notifications) initialize afterward
 /// and are deliberately best-effort so none can hold the native splash
 /// screen or prevent the first Flutter frame from appearing.
 class ChatProBootstrap extends StatefulWidget {
@@ -107,15 +107,15 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
       debugPrint('Supabase will initialize on demand: $error\n$stackTrace');
     }
 
-    // Restore the persisted Clerk session (identity only — users must
-    // authenticate online with Clerk; there is no offline bypass).
+    // Supabase restores its persisted session during initialize(); read it
+    // once so the router gate below sees a settled value.
     try {
       await container
-          .read(clerkAuthServiceProvider)
+          .read(authServiceProvider)
           .restoreSession()
           .timeout(const Duration(seconds: 6));
     } catch (error, stackTrace) {
-      debugPrint('Clerk session restore skipped: $error\n$stackTrace');
+      debugPrint('Session restore skipped: $error\n$stackTrace');
     }
 
     unawaited(_initializeNotifications());

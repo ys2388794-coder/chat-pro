@@ -1,6 +1,6 @@
 import 'dart:async';
 
-/// Raised when the backend (Clerk / Supabase / storage) cannot be reached
+/// Raised when the backend (Supabase / storage) cannot be reached
 /// or is not configured yet. [reason] carries the exact underlying cause
 /// (network exception, missing config, HTTP failure) and is shown to the
 /// user verbatim — there is intentionally no generic catch-all message.
@@ -14,8 +14,7 @@ class BackendUnavailableException implements Exception {
       reason.isEmpty ? 'BackendUnavailableException' : reason;
 }
 
-/// Raised when Clerk asks for an extra verification step
-/// (`needs_first_factor` / `email_code`) during sign-in.
+/// Raised when sign-in needs an extra email-code verification step.
 class VerificationNeededException implements Exception {
   const VerificationNeededException(
     this.flowId, {
@@ -23,13 +22,11 @@ class VerificationNeededException implements Exception {
     this.secondFactor = false,
   });
 
-  /// Clerk sign-in (or sign-up) id to continue.
+  /// Identifier of the flow to continue.
   final String flowId;
   final bool isSignIn;
 
-  /// True when Clerk wants a *second* factor (Device Trust /
-  /// `needs_second_factor` / `needs_client_trust`) rather than a first
-  /// factor — completion uses `attempt_second_factor`.
+  /// True when a second factor is wanted rather than a first factor.
   final bool secondFactor;
 
   @override
@@ -50,20 +47,19 @@ class UserFacingException implements Exception {
   String toString() => english;
 }
 
-/// A structured auth/backend failure. When it originates from the Clerk
-/// API, [clerkMessage] holds the exact `errors[0].long_message` (or
-/// `message`) and [httpStatus] the HTTP status — both are displayed to
+/// A structured auth/backend failure. When it originates from the auth
+/// server, [serverMessage] holds the exact server `message` and [httpStatus] the HTTP status — both are displayed to
 /// the user verbatim so failures are crystal clear.
 class AuthFailure implements Exception {
   const AuthFailure(this.code,
-      [this.detail = '', this.clerkMessage, this.httpStatus, this.paramName]);
+      [this.detail = '', this.serverMessage, this.httpStatus, this.paramName]);
 
   final String code;
   final String detail;
-  final String? clerkMessage;
+  final String? serverMessage;
   final int? httpStatus;
 
-  /// Clerk `meta.param_name`: which form field the error is about.
+  /// Which form field the error is about (e.g. `username`).
   final String? paramName;
 
   @override
@@ -96,7 +92,7 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
     }
     return reason.isNotEmpty
         ? reason
-        : 'Backend is not configured for this build (missing CLERK_PUBLISHABLE_KEY / SUPABASE_URL / SUPABASE_ANON_KEY).';
+        : 'Backend is not configured for this build (missing SUPABASE_URL / SUPABASE_ANON_KEY).';
   }
   if (error is TimeoutException) {
     return isArabic
@@ -107,7 +103,7 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
   final code = error is AuthFailure ? error.code.toLowerCase() : '';
   final text = ('${error.toString()} '
           '${error is AuthFailure ? error.detail : ''} '
-          '${error is AuthFailure ? (error.clerkMessage ?? '') : ''}')
+          '${error is AuthFailure ? (error.serverMessage ?? '') : ''}')
       .toLowerCase();
 
   bool has(String needle) => code.contains(needle) || text.contains(needle);
@@ -117,10 +113,10 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
       has('service_not_configured') ||
       has('assistant_not_configured') ||
       has('not_configured')) {
-    return 'Backend is not configured for this build (missing CLERK_PUBLISHABLE_KEY / SUPABASE_URL / SUPABASE_ANON_KEY).';
+    return 'Backend is not configured for this build (missing SUPABASE_URL / SUPABASE_ANON_KEY).';
   }
 
-  // Google sign-in via Clerk is still being set up on the server.
+  // Google sign-in is still being set up on the server.
   if (has('oauth') && (has('not_configured') || has('not enabled') || has('disabled'))) {
     return isArabic
         ? 'تسجيل الدخول عبر جوجل غير مفعّل حالياً، يمكنك الدخول بالبريد الإلكتروني وكلمة المرور.'
@@ -128,16 +124,16 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
   }
 
   // Errors about the username field are never email errors: decide them
-  // from Clerk's own code / param_name before any loose text matching.
+  // from the error code / param_name before any loose text matching.
   final isUsernameField = error is AuthFailure &&
       (error.paramName == 'username' || code.startsWith('form_username'));
   if (isUsernameField) {
-    if (code == 'form_identifier_exists') {
+    if (code == 'form_identifier_exists' || code == 'username_taken') {
       return isArabic
           ? 'اسم المستخدم هذا مستخدم بالفعل. اختر اسماً آخر.'
           : 'That username is already taken. Please choose another one.';
     }
-    final detail = (error as AuthFailure).clerkMessage ?? error.detail;
+    final detail = (error as AuthFailure).serverMessage ?? error.detail;
     return detail.isNotEmpty
         ? '$detail (username)'
         : (isArabic
@@ -152,8 +148,9 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'A previous sign-in was still open. Please try again.';
   }
 
-  // Clerk: wrong password / unknown account (kept vague on purpose).
+  // wrong password / unknown account (kept vague on purpose).
   if (has('form_password_incorrect') ||
+      has('invalid_credentials') ||
       has('form_identifier_not_found') ||
       has('invalid-credential') ||
       has('wrong-password')) {
@@ -162,8 +159,10 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'Incorrect email or password. Please try again.';
   }
 
-  // Clerk: identifier already registered.
+  // identifier already registered.
   if (has('form_identifier_exists') ||
+      has('user_already_exists') ||
+      has('email_exists') ||
       has('email-already-in-use') ||
       has('already registered')) {
     return isArabic
@@ -171,7 +170,7 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : "This email is already registered. Please tap 'Sign In' below.";
   }
 
-  // Clerk: password appeared in a data breach (compromised-password
+  // password appeared in a data breach (compromised-password
   // rejection is enabled) — must choose a different one.
   if (has('form_password_pwned') ||
       has('pwned') ||
@@ -183,22 +182,22 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'This password appeared in a known data breach and cannot be used. Please choose a completely different password.';
   }
 
-  // Clerk: password below the minimum length (8 on this instance).
-  if (has('form_password_length_too_short')) {
+  // password below the minimum length (8 on this instance).
+  if (has('form_password_length_too_short') || has('weak_password')) {
     return isArabic
         ? 'كلمة المرور قصيرة جداً — يجب أن تكون 8 أحرف على الأقل.'
         : 'Password is too short — it must be at least 8 characters.';
   }
 
-  // Clerk: verification code expired.
-  if (has('form_code_expired') || has('code') && has('expired') || has('verification') && has('expired')) {
+  // verification code expired.
+  if (has('form_code_expired') || has('otp_expired') || has('code') && has('expired') || has('verification') && has('expired')) {
     return isArabic
         ? 'انتهت صلاحية رمز التحقق. اطلب رمزاً جديداً وحاول مرة أخرى.'
         : 'That verification code has expired. Request a new code and try again.';
   }
 
-  // Clerk: rate limited (HTTP 429 / too many attempts).
-  if (has('too_many') || has('rate_limit') || has('rate limit') || has('429')) {
+  // rate limited (HTTP 429 / too many attempts).
+  if (has('too_many') || has('rate_limit') || has('over_request_rate_limit') || has('over_email_send_rate_limit') || has('rate limit') || has('429')) {
     return isArabic
         ? 'محاولات كثيرة جداً. انتظر قليلاً ثم حاول مرة أخرى.'
         : 'Too many attempts. Please wait a moment and try again.';
@@ -225,7 +224,7 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'That username is not valid. Use letters and numbers only (3–24 characters).';
   }
 
-  if (has('form_code_incorrect') || has('verification') && has('incorrect')) {
+  if (has('form_code_incorrect') || has('otp_incorrect') || has('verification') && has('incorrect')) {
     return isArabic
         ? 'رمز التحقق غير صحيح. تحقق من بريدك وحاول مجدداً.'
         : 'That verification code is incorrect. Check your email and try again.';
@@ -252,14 +251,14 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'Connection problem. Please check your internet and try again.';
   }
 
-  // Unmapped Clerk API errors are shown verbatim, with the HTTP status.
+  // Unmapped auth errors are shown verbatim, with the HTTP status.
   if (error is AuthFailure &&
-      error.clerkMessage != null &&
-      error.clerkMessage!.isNotEmpty) {
+      error.serverMessage != null &&
+      error.serverMessage!.isNotEmpty) {
     final status = error.httpStatus;
     return status == null
-        ? error.clerkMessage!
-        : '${error.clerkMessage} (HTTP $status)';
+        ? error.serverMessage!
+        : '${error.serverMessage} (HTTP $status)';
   }
 
   // Anything else: surface the exact exception so the failure is clear.

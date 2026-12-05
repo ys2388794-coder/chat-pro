@@ -32,7 +32,7 @@ class OneSignalService {
   /// Memoized initialization. Safe to call from anywhere, any number
   /// of times; only the first call runs the plugin init, and every
   /// caller awaits the same future. Call this in `main()` before
-  /// Clerk init and before `runApp`, and in the integration-test
+  /// auth init and before `runApp`, and in the integration-test
   /// harness via `setUpAll` (pumpWidget does not run `main()`).
   Future<void> initialize() => _initFuture ??= _doInitialize();
 

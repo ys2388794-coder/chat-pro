@@ -812,19 +812,17 @@ class _NoteComposerSheetState extends ConsumerState<NoteComposerSheet> {
   }
 }
 
-/// Read-modify-write helper for the notes array columns (liked_by/viewed_by).
+/// Adds/removes the signed-in user in a note's liked_by / viewed_by. Done in
+/// the database (`note_set_flag`): under RLS a client cannot write another
+/// user's note row. [uid] is unused; the database uses auth.uid().
 Future<void> _appendNoteArray(String authorId, String column, String uid, {required bool add}) async {
   try {
     await supabaseService.ensureInitialized();
-    final row = await supabaseService.client
-        .from('notes')
-        .select(column)
-        .eq('author_id', authorId)
-        .maybeSingle();
-    final current = List<String>.from((row?[column] as List?) ?? const []);
-    if (add && !current.contains(uid)) current.add(uid);
-    if (!add) current.remove(uid);
-    await supabaseService.client.from('notes').update({column: current}).eq('author_id', authorId);
+    await supabaseService.client.rpc('note_set_flag', params: {
+      'p_author': authorId,
+      'p_column': column,
+      'p_add': add,
+    });
   } catch (_) {}
 }
 

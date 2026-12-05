@@ -119,15 +119,10 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
           .eq('user_id', me.uid)
           .maybeSingle();
       if (existing == null) {
-        await supabaseService.client.from('community_members').insert({
-          'community_id': comId,
-          'user_id': me.uid,
-          'role': 'member',
-        });
-        final count = (com['member_count'] as int? ?? 1) + 1;
+        // Server-side: adds the membership and recounts members (a client
+        // may not write another user's community row under RLS).
         await supabaseService.client
-            .from('communities')
-            .update({'member_count': count}).eq('id', comId);
+            .rpc('join_community', params: {'p_community_id': comId});
       }
     } catch (_) {
       // Opening channels still works for public communities.

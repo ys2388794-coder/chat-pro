@@ -4,8 +4,6 @@ import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:app_links/app_links.dart';
-import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/user_friendly_error.dart';
@@ -17,10 +15,10 @@ import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
-import 'clerk_auth_service.dart';
+import 'supabase_auth_service.dart';
 
-/// Sign-in / sign-up powered exclusively by Clerk (Email+Password, with
-/// Google OAuth handled by Clerk's hosted flow). An internet connection is
+/// Sign-in / sign-up on Supabase Auth (email + password, and native Google
+/// sign-in with no browser). An internet connection is
 /// required — there is no offline bypass. Every error shown here is a
 /// polite bilingual message; developer codes never reach the screen.
 class AuthScreen extends ConsumerStatefulWidget {
@@ -32,7 +30,7 @@ class AuthScreen extends ConsumerStatefulWidget {
   ConsumerState<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObserver {
+class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
@@ -53,94 +51,10 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
 
   bool get _isArabic => mounted && Localizations.localeOf(context).languageCode == 'ar';
 
-  bool _googlePending = false;
-  final Set<String> _handledCallbacks = <String>{};
-
-  StreamSubscription<Uri>? _deepLinkSub;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _deepLinkSub = AppLinks().uriLinkStream.listen(
-      (uri) => unawaited(_handleDeepLink(uri)),
-      onError: (_) {},
-    );
-    unawaited(() async {
-      try {
-        final initial = await AppLinks().getInitialLink();
-        if (initial != null) await _handleDeepLink(initial);
-      } catch (_) {}
-    }());
-  }
-
-  /// Handles the `chatpro://oauth-callback` return from Google sign-in:
-  /// completes the Clerk sign-in and syncs the user to Supabase
-  /// `public.profiles` (via [_completeSignIn]).
-  Future<void> _handleDeepLink(Uri uri) async {
-    if (uri.scheme != 'chatpro' || uri.host != 'oauth-callback') return;
-    // Never drop the callback because another call is busy: the nonce
-    // is single-use, so dedupe on it instead.
-    final nonce = uri.queryParameters['rotating_token_nonce'] ?? uri.toString();
-    if (!_handledCallbacks.add(nonce)) return;
-    _googlePending = false;
-    setState(() {
-      _busy = true;
-      _busyAction = 'google';
-    });
-    try {
-      final clerk = ref.read(clerkAuthServiceProvider);
-      final user = await clerk.completeGoogleOAuthFromUri(uri);
-      if (user != null) {
-        await _completeSignIn(user);
-        return;
-      }
-      if (mounted) {
-        setState(() => _notice = _isArabic
-            ? 'أكمل تسجيل الدخول في المتصفح — ستعود إلى التطبيق تلقائياً عند الانتهاء.'
-            : 'Continue in your browser — you will return to the app automatically when done.');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = _friendly(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _googlePending && !_busy) {
-      _googlePending = false;
-      unawaited(_tryFinishGoogleSignIn());
-    }
-  }
-
-  Future<void> _tryFinishGoogleSignIn() async {
-    setState(() => _busy = true);
-    try {
-      final user = await ref.read(clerkAuthServiceProvider).tryCompleteGoogleSignIn();
-      if (user != null) {
-        await _completeSignIn(user);
-        return;
-      }
-      if (mounted) {
-        setState(() => _notice = _isArabic
-            ? 'أكمل تسجيل الدخول في المتصفح — ستعود إلى التطبيق تلقائياً عند الانتهاء.'
-            : 'Continue in your browser — you will return to the app automatically when done.');
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = _friendly(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
   String _friendly(Object error) => friendlyErrorMessage(error, isArabic: _isArabic);
 
   @override
   void dispose() {
-    unawaited(_deepLinkSub?.cancel() ?? Future<void>.value());
-    WidgetsBinding.instance.removeObserver(this);
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
     _usernameCtrl.dispose();
@@ -150,7 +64,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
     super.dispose();
   }
 
-  Future<void> _completeSignIn(ClerkUser user) async {
+  Future<void> _completeSignIn(AuthUser user) async {
     final db = ref.read(appDatabaseProvider);
     final e2ee = ref.read(e2eeServiceProvider);
     final relay = ref.read(relayRepositoryProvider);
@@ -164,7 +78,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       if (!mounted) return;
       final verified = await _promptTotpDialog(totpSecret);
       if (!verified) {
-        await ref.read(clerkAuthServiceProvider).signOut();
+        await ref.read(authServiceProvider).signOut();
         throw const UserFacingException(
           english: 'Two-factor verification was cancelled or the code was incorrect.',
           arabic: 'تم إلغاء التحقق بخطوتين أو أن الرمز غير صحيح.',
@@ -173,26 +87,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
     }
 
     final pubKey = await e2ee.ensureIdentity();
-    final handle = user.username
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9_.]'), '');
-    final truncated = handle.length > 24 ? handle.substring(0, 24) : handle;
-    final finalHandle = truncated.length < 3 ? '${truncated}123' : truncated;
+    // The profile row and its unique username were created by the
+    // database trigger when the account was created; adopt them as-is.
+    final finalHandle = user.username;
     final displayName = user.displayName.isNotEmpty ? user.displayName : finalHandle;
     final avatar = user.avatarUrl.isNotEmpty ? user.avatarUrl : _selectedAvatar;
 
-    // Sync the Clerk profile into Supabase (required — no offline bypass).
-    // The server guarantees a unique, discoverable username; adopt whatever
-    // final handle it stored (it may add a suffix on collision).
-    // Link this device to the Clerk user so OneSignal can push incoming
-    // messages, friend requests and calls while the app is closed —
+    // Link this device to the user so OneSignal can push incoming
+    // messages, friend requests and calls while the app is closed,
     // through the single serialized service (never a direct plugin call).
     unawaited(OneSignalService.instance.setIdentity(user.id));
-    final syncedHandle = await supabase.syncClerkProfile(
-      userId: user.id,
-      username: finalHandle,
+    await supabase.updateMyProfile(
       displayName: displayName,
-      email: user.email,
       avatarUrl: avatar,
       identityKey: pubKey,
     );
@@ -201,13 +107,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       LocalAccountsCompanion(
         uid: Value(user.id),
         email: Value(user.email),
-        username: Value(syncedHandle),
+        username: Value(finalHandle),
         displayName: Value(displayName),
         avatar: Value(avatar),
         publicKey: Value(pubKey),
       ),
     );
-    await db.settingsDao.setString('auth_provider', 'clerk');
+    await db.settingsDao.setString('auth_provider', 'supabase');
 
     try {
       relay.startInboxListener(user.id);
@@ -321,34 +227,20 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
     });
 
     try {
-      final clerk = ref.read(clerkAuthServiceProvider);
-      ClerkUser user;
+      final auth = ref.read(authServiceProvider);
+      AuthUser user;
 
       if (_isRegister) {
         final desiredUser = _usernameCtrl.text.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
-        // Friendly heads-up if the handle is taken in our directory; Clerk
-        // remains the source of truth and validates again server-side.
-        try {
-          final available = await ref.read(relayRepositoryProvider).isUsernameAvailable(desiredUser);
-          if (!available) {
-            throw UserFacingException(
-              english: 'Username @$desiredUser is already taken. Please choose another one.',
-              arabic: 'اسم المستخدم @$desiredUser مستخدم بالفعل. اختر اسماً آخر.',
-            );
-          }
-        } on UserFacingException {
-          rethrow;
-        } catch (error) {
-          debugPrint('Username directory check skipped: $error');
-        }
-
-        final result = await clerk.signUp(
+        final result = await auth.signUp(
           email: _emailCtrl.text.trim(),
           password: _passwordCtrl.text,
           username: desiredUser,
           displayName: _displayNameCtrl.text.trim(),
+          avatar: _selectedAvatar,
         );
-        if (result.needsVerification && result.signUpId != null) {
+        if (result.needsVerification) {
+          // Only when the project still has email confirmation on.
           if (!mounted) return;
           final code = await _promptVerificationCode();
           if (code == null || code.isEmpty) {
@@ -357,34 +249,21 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
               arabic: 'تم إلغاء التحقق من البريد. يمكنك طلب رمز جديد بالمحاولة مرة أخرى.',
             );
           }
-          user = await clerk.verifySignUpCode(signUpId: result.signUpId!, code: code);
+          user = await auth.verify(
+            email: _emailCtrl.text.trim(),
+            code: code,
+            signUp: true,
+          );
         } else if (result.user != null) {
           user = result.user!;
         } else {
           throw const BackendUnavailableException();
         }
       } else {
-        try {
-          user = await clerk.signIn(
-            identifier: _emailCtrl.text.trim(),
-            password: _passwordCtrl.text,
-          );
-        } on VerificationNeededException catch (v) {
-          // Clerk asked for an email code (needs_first_factor).
-          if (!mounted) return;
-          final code = await _promptVerificationCode();
-          if (code == null || code.isEmpty) {
-            throw UserFacingException(
-              english: 'Email verification was cancelled. You can request a new code by trying again.',
-              arabic: 'تم إلغاء التحقق من البريد. يمكنك طلب رمز جديد بالمحاولة مرة أخرى.',
-            );
-          }
-          user = await clerk.verifySignInCode(
-            signInId: v.flowId,
-            code: code,
-            secondFactor: v.secondFactor,
-          );
-        }
+        user = await auth.signIn(
+          identifier: _emailCtrl.text.trim(),
+          password: _passwordCtrl.text,
+        );
       }
 
       await _completeSignIn(user);
@@ -392,7 +271,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       if (mounted) {
         setState(() {
           final text = e.toString().toLowerCase();
-          if (_isRegister && (text.contains('identifier_exists') || text.contains('already'))) {
+          if (_isRegister &&
+              e is AuthFailure &&
+              (e.code == 'user_already_exists' || e.code == 'email_exists')) {
+            _isRegister = false;
+          } else if (_isRegister && text.contains('already registered')) {
             _isRegister = false;
           }
           _error = _friendly(e);
@@ -408,7 +291,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
     }
   }
 
-  /// Passwordless sign-in / forgotten-password recovery via email code.
+  /// Passwordless sign-in via email code. Hidden unless the build sets
+  /// EMAIL_CODE_ENABLED (it needs working email delivery).
   Future<void> _signInWithEmailCode() async {
     final identifier = _emailCtrl.text.trim();
     if (!identifier.contains('@')) {
@@ -424,25 +308,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       _notice = null;
     });
     try {
-      final clerk = ref.read(clerkAuthServiceProvider);
-      try {
-        await clerk.startEmailCodeSignIn(identifier: identifier);
-      } on VerificationNeededException catch (v) {
-        if (!mounted) return;
-        final code = await _promptVerificationCode();
-        if (code == null || code.isEmpty) {
-          throw UserFacingException(
-            english: 'Email verification was cancelled. You can request a new code by trying again.',
-            arabic: 'تم إلغاء التحقق من البريد. يمكنك طلب رمز جديد بالمحاولة مرة أخرى.',
-          );
-        }
-        final user = await clerk.verifySignInCode(
-          signInId: v.flowId,
-          code: code,
-          secondFactor: v.secondFactor,
-        );
-        await _completeSignIn(user);
-      }
+      final auth = ref.read(authServiceProvider);
+      await auth.startEmailCode(identifier: identifier);
+      if (!mounted) return;
+      final code = await _promptVerificationCode();
+      if (code == null || code.isEmpty) return;
+      final user = await auth.verify(email: identifier, code: code);
+      await _completeSignIn(user);
     } catch (e) {
       if (mounted) setState(() => _error = _friendly(e));
     } finally {
@@ -463,41 +335,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
       _notice = null;
     });
     try {
-      final clerk = ref.read(clerkAuthServiceProvider);
-      final target = await clerk.startGoogleOAuth();
-      if (target == null) throw const BackendUnavailableException(
-          'Google sign-in could not be started. Please use email instead.');
-      // In-app Chrome Custom Tab that owns the chatpro:// callback and
-      // returns it here directly (no dependence on Chrome handing a
-      // custom-scheme redirect to the app, nor on AppLinks).
-      final result = await FlutterWebAuth2.authenticate(
-        url: target.toString(),
-        callbackUrlScheme: 'chatpro',
-      );
-      final callback = Uri.parse(result);
-      final nonce =
-          callback.queryParameters['rotating_token_nonce'] ?? callback.toString();
-      _handledCallbacks.add(nonce);
-      final user = await clerk.completeGoogleOAuthFromUri(callback);
-      if (user == null) {
-        throw UserFacingException(
-          english: 'Google sign-in did not complete. Please try again, or sign in with your email.',
-          arabic: 'لم يكتمل تسجيل الدخول عبر جوجل. حاول مرة أخرى أو سجّل الدخول بالبريد الإلكتروني.',
-        );
-      }
+      // Native Google chooser, then the ID token goes straight to
+      // Supabase: no browser tab, no redirect, no callback handoff.
+      final user = await ref.read(authServiceProvider).signInWithGoogle();
+      if (user == null) return; // chooser dismissed: not an error
       await _completeSignIn(user);
     } catch (e) {
-      final text = e.toString().toLowerCase();
-      if (mounted) {
-        setState(() {
-          if (text.contains('canceled') || text.contains('cancelled')) {
-            // User closed the tab: not an error.
-            _error = null;
-          } else {
-            _error = _friendly(e);
-          }
-        });
-      }
+      if (mounted) setState(() => _error = _friendly(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -550,8 +394,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                       const SizedBox(height: 4),
                       Text(
                         _isArabic
-                            ? 'تسجيل آمن عبر Clerk'
-                            : 'Secure sign-in by Clerk',
+                            ? 'تسجيل دخول آمن'
+                            : 'Secure sign-in',
                         textAlign: TextAlign.center,
                         style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                       ),
@@ -785,7 +629,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> with WidgetsBindingObse
                               ),
                         label: Text(_isArabic ? 'المتابعة عبر جوجل' : 'Continue with Google'),
                       ),
-                      if (!_isRegister) ...[
+                      if (!_isRegister && AppConfig.emailCodeEnabled) ...[
                         const SizedBox(height: 4),
                         TextButton.icon(
                           onPressed: _busy ? null : _signInWithEmailCode,

@@ -55,6 +55,8 @@ class RelayRepository {
     return (usage['writes'] ?? 0) >= 16000;
   }
 
+  /// Publishes the E2EE identity key and display fields on the signed-in
+  /// user's own profile row. `uid` must be the current Supabase user.
   Future<void> publishUserStub({
     required String uid,
     required String username,
@@ -62,11 +64,8 @@ class RelayRepository {
     required String identityKey,
     String avatar = '🦊',
   }) async {
-    await _supabase.syncClerkProfile(
-      userId: uid,
-      username: username.trim().toLowerCase().replaceAll(RegExp(r'^@'), ''),
+    await _supabase.updateMyProfile(
       displayName: displayName.trim(),
-      email: '',
       avatarUrl: avatar,
       identityKey: identityKey,
     );

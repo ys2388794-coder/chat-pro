@@ -124,68 +124,25 @@ class SupabaseService {
     }
   }
 
-  /// Cleans a raw handle into a valid username: lowercase letters, digits,
-  /// '_' or '.', 3–24 chars. Falls back to 'user'.
-  static String cleanUsername(String raw) {
-    var clean = raw.trim().toLowerCase();
-    clean = clean.replaceAll(RegExp(r'^@'), '');
-    clean = clean.replaceAll(RegExp(r'[^a-z0-9_.]'), '');
-    if (clean.length > 24) clean = clean.substring(0, 24);
-    return clean.length < 3 ? 'user' : clean;
-  }
-
-  /// Derives a username candidate from an email address or display name.
-  static String usernameFromIdentity({required String email, required String displayName}) {
-    final fromEmail = email.split('@').first;
-    if (fromEmail.isNotEmpty) return cleanUsername(fromEmail);
-    return cleanUsername(displayName.replaceAll(RegExp(r'\s+'), ''));
-  }
-
-  /// Upserts the signed-in Clerk user into the `profiles` table so chats,
-  /// usernames and presence stay in sync across devices. Guarantees a
-  /// unique username (appends a numeric suffix on collision) and returns
-  /// the final username stored.
-  Future<String> syncClerkProfile({
-    required String userId,
-    required String username,
-    required String displayName,
-    required String email,
-    String avatarUrl = '',
-    String identityKey = '',
+  /// Updates the signed-in user's own profile row. The row itself is
+  /// created by the `on_auth_user_created` database trigger (with the
+  /// username); the client only fills in the fields it owns. RLS lets a
+  /// user write only `profiles.id = auth.uid()`.
+  Future<void> updateMyProfile({
+    String? displayName,
+    String? avatarUrl,
+    String? identityKey,
   }) async {
     await ensureInitialized();
-
-    var candidate = cleanUsername(username);
-    if (candidate == 'user' && username.trim().length < 3) {
-      candidate = usernameFromIdentity(email: email, displayName: displayName);
-    }
-
-    for (var attempt = 0; attempt < 12; attempt++) {
-      final taken = await client
-          .from('profiles')
-          .select('id')
-          .eq('username', candidate)
-          .limit(1);
-      final rows = taken as List;
-      final takenByOther = rows.isNotEmpty && rows.first['id'] != userId;
-      if (!takenByOther) break;
-      final suffix = '${(attempt + 2) * 7 + candidate.length}';
-      final base = candidate.length + suffix.length > 24
-          ? candidate.substring(0, 24 - suffix.length)
-          : candidate;
-      candidate = '$base$suffix';
-    }
-
-    await client.from('profiles').upsert({
-      'id': userId,
-      'username': candidate,
-      'display_name': displayName,
-      'email': email,
-      'avatar_url': avatarUrl,
-      'identity_key': identityKey,
+    final uid = client.auth.currentUser?.id;
+    if (uid == null) throw const BackendUnavailableException('Not signed in.');
+    final patch = <String, dynamic>{
+      if (displayName != null && displayName.isNotEmpty) 'display_name': displayName,
+      if (avatarUrl != null && avatarUrl.isNotEmpty) 'avatar_url': avatarUrl,
+      if (identityKey != null && identityKey.isNotEmpty) 'identity_key': identityKey,
       'last_seen': DateTime.now().toUtc().toIso8601String(),
-    });
-    return candidate;
+    };
+    await client.from('profiles').update(patch).eq('id', uid);
   }
 
   Future<void> touchPresence(String userId) async {
