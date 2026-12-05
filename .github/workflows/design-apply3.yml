@@ -1,0 +1,141 @@
+name: Design stage apply v3
+permissions:
+  contents: write
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to apply the patch bundle to
+        required: true
+        default: design/dark-trust-stage-3
+      bundle:
+        description: Path of the patch bundle inside that branch
+        required: true
+        default: 6-patches-all.patch
+      push_tree:
+        description: Commit and push the applied tree (true or false)
+        required: true
+        default: "true"
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.branch }}
+          fetch-depth: 1
+      - name: Show bundle
+        run: |
+          set -euo pipefail
+          ls -l "${{ inputs.bundle }}"
+          md5sum "${{ inputs.bundle }}"
+          echo "diff sections: $(grep -c '^diff --git' "${{ inputs.bundle }}")"
+          git log --oneline -1
+      - name: Split and apply sections
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/sections
+          awk '/^diff --git/{n++} {print > ("/tmp/sections/s" n ".patch")}' "${{ inputs.bundle }}"
+          fail=0
+          for f in $(ls /tmp/sections/s*.patch | sort -V); do
+            target=$(grep -m1 '^diff --git' "$f" | awk '{print $3}')
+            echo "--- $f -> $target"
+            if git apply --check "$f"; then
+              git apply "$f"
+              echo "applied $f"
+            else
+              echo "::error title=patch failed::$f ($target) did not apply"
+              { echo "### patch failed $f ($target)"; git apply --check "$f" 2>&1 | head -20; } >> "$GITHUB_STEP_SUMMARY"
+              fail=1
+              break
+            fi
+          done
+          if [ "$fail" != "0" ]; then exit 1; fi
+          echo "touched paths:"
+          git status --porcelain | head -200
+          if git status --porcelain | awk '{print $2}' | grep -vE '^(flutter_app/|patches/|supabase/migrations/|supabase/tests/)'; then
+            echo "::error title=path bug::a patch touched a path outside flutter_app/"
+            exit 1
+          fi
+          { echo "### patch bundle"; echo "sections applied: $(ls /tmp/sections/s*.patch | wc -l)"; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Generate code
+        working-directory: ./flutter_app
+        run: |
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+      - name: Analyze
+        id: analyze
+        continue-on-error: true
+        working-directory: ./flutter_app
+        run: |
+          set -uo pipefail
+          flutter pub get
+          set +e
+          flutter analyze > /tmp/analyze.log 2>&1
+          ec=$?
+          set -e
+          errs=$(grep -cE '^ *error' /tmp/analyze.log || true)
+          echo "analyze exit $ec error lines $errs"
+          {
+            echo "### analyze exit $ec / error lines $errs"
+            grep -E '^ *error' /tmp/analyze.log | head -40 || true
+            grep -E '^ *warning' /tmp/analyze.log | head -10 || true
+            grep -E 'issues? found|No issues found' /tmp/analyze.log || true
+            echo "--- analyze tail"
+            tail -n 15 /tmp/analyze.log
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "errors=$errs" >> "$GITHUB_OUTPUT"
+      - name: Test
+        id: test
+        continue-on-error: true
+        working-directory: ./flutter_app
+        run: |
+          set -uo pipefail
+          set +e
+          flutter test > /tmp/test.log 2>&1
+          ec=$?
+          set -e
+          echo "test exit $ec"
+          {
+            echo "### test exit $ec"
+            grep -E 'All tests passed|Some tests failed' /tmp/test.log | tail -5 || true
+            grep -E '^[0-9]+:[0-9]+ ' /tmp/test.log | tail -5 || true
+            echo "--- test tail"
+            tail -n 15 /tmp/test.log
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "exit=$ec" >> "$GITHUB_OUTPUT"
+      - name: Commit and push
+        if: ${{ inputs.push_tree == 'true' }}
+        run: |
+          set -uo pipefail
+          rm -rf patches
+          rm -f "${{ inputs.bundle }}"
+          git config user.name "design-stage-bot"
+          git config user.email "design-stage-bot@users.noreply.github.com"
+          git add -A
+          set +e
+          git commit -m "design: Dark Trust integration tree" > /tmp/commit.log 2>&1
+          ce=$?
+          git push origin "HEAD:${{ inputs.branch }}" > /tmp/push.log 2>&1
+          pe=$?
+          set -e
+          echo "commit exit $ce"
+          tail -n 15 /tmp/commit.log
+          echo "push exit $pe"
+          tail -n 30 /tmp/push.log
+          {
+            echo "### commit exit $ce / push exit $pe"
+            echo "--- commit"
+            tail -n 10 /tmp/commit.log
+            echo "--- push"
+            tail -n 25 /tmp/push.log
+            echo "sha: $(git rev-parse HEAD)"
+            echo "remote tip: $(git ls-remote origin "refs/heads/${{ inputs.branch }}" 2>&1 | head -2)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$pe" != "0" ]; then exit 1; fi
