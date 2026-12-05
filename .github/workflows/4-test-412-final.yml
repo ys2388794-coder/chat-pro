@@ -6,6 +6,12 @@ name: 4.1.2 analyze and unit tests (final)
 
 on:
   workflow_dispatch:
+    inputs:
+      target_ref:
+        description: Branch or ref to check out
+        required: false
+        default: release/4.1.2
+        type: string
 
 permissions:
   contents: read
@@ -21,7 +27,7 @@ jobs:
         with:
           # This workflow is registered on main (workflow_dispatch needs the
           # file on the default branch) but tests the 4.1.2 branch code.
-          ref: release/4.1.2
+          ref: ${{ inputs.target_ref }}
 
       - name: Setup Java
         uses: actions/setup-java@v5
