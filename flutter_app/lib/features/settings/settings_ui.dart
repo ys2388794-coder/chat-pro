@@ -34,6 +34,7 @@ class SettingsPage extends StatelessWidget {
     this.subtitle,
     this.showBack = true,
     this.bottomPadding = 60,
+    this.titleSize,
   });
 
   final String title;
@@ -43,6 +44,9 @@ class SettingsPage extends StatelessWidget {
 
   /// Space under the last row. The index passes the list's dock clearance.
   final double bottomPadding;
+
+  /// Display title size, passed through to [SettingsHeader].
+  final double? titleSize;
   final List<Widget> children;
 
   @override
@@ -75,6 +79,7 @@ class SettingsPage extends StatelessWidget {
               eyebrow: eyebrow ?? tr(context, ar: 'الإعدادات', en: 'SETTINGS'),
               title: title,
               subtitle: subtitle,
+              titleSize: titleSize,
             ),
             ...children,
           ],
@@ -86,11 +91,24 @@ class SettingsPage extends StatelessWidget {
 
 /// Dateline, oversized light title, optional subtitle, hairline.
 class SettingsHeader extends StatelessWidget {
-  const SettingsHeader({super.key, required this.eyebrow, required this.title, this.subtitle});
+  const SettingsHeader({
+    super.key,
+    required this.eyebrow,
+    required this.title,
+    this.subtitle,
+    this.titleSize,
+  });
 
+  /// Small-caps line above the title. An empty string renders nothing: the
+  /// Settings index drops it, because a person already knows which app they
+  /// are in.
   final String eyebrow;
   final String title;
   final String? subtitle;
+
+  /// Defaults to the chat list's oversized display title. The index passes a
+  /// smaller one - a section list does not need to shout.
+  final double? titleSize;
 
   @override
   Widget build(BuildContext context) {
@@ -98,24 +116,25 @@ class SettingsHeader extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 20, EditorialTokens.rowPaddingH, 6),
-          child: Text(
-            eyebrow.toUpperCase(),
-            style: TextStyle(
-              fontSize: EditorialTokens.datelineSize,
-              letterSpacing: EditorialTokens.datelineTracking,
-              fontWeight: FontWeight.w500,
-              color: t.accent,
+        if (eyebrow.isNotEmpty)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 20, EditorialTokens.rowPaddingH, 6),
+            child: Text(
+              eyebrow.toUpperCase(),
+              style: TextStyle(
+                fontSize: EditorialTokens.datelineSize,
+                letterSpacing: EditorialTokens.datelineTracking,
+                fontWeight: FontWeight.w500,
+                color: t.accent,
+              ),
             ),
           ),
-        ),
         Padding(
           padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 0, EditorialTokens.rowPaddingH, 4),
           child: Text(
             title,
             style: TextStyle(
-              fontSize: EditorialTokens.titleSize,
+              fontSize: titleSize ?? EditorialTokens.titleSize,
               height: 1.05,
               fontWeight: FontWeight.w300,
               letterSpacing: EditorialTokens.titleTracking,
@@ -203,6 +222,7 @@ class SettingsRow extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.destructive = false,
+    this.icon,
   });
 
   final String title;
@@ -215,6 +235,10 @@ class SettingsRow extends StatelessWidget {
 
   /// Delete, remove, disable: coloured with the theme's error colour.
   final bool destructive;
+
+  /// Leading outline icon: the same family and stroke weight as the dock and
+  /// the chat list header.
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -232,6 +256,10 @@ class SettingsRow extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
+            if (icon != null) ...[
+              Icon(icon, size: 20, color: color),
+              const SizedBox(width: 14),
+            ],
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
