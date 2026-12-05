@@ -174,10 +174,8 @@ Future<void> _uiSignIn(
   while (sw.elapsed < const Duration(seconds: 45)) {
     if (shell.evaluate().isNotEmpty) return; // signed in, no code needed
     if (codeDialog.evaluate().isNotEmpty) {
-      final dialogField = find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.byType(TextField),
-      );
+      // The dialog field is the last EditableText in the tree.
+      final dialogField = find.byType(EditableText).last;
       await _enter(tester, dialogField, '424242', 'code dialog field');
       await _tap(tester, find.text('Verify'), 'code dialog Verify');
     }
@@ -412,7 +410,7 @@ void main() {
         // Chat-list search.
         final listSearch = find.descendant(
           of: find.byType(ChatListScreen),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         );
         await _enter(tester, listSearch, 'btour', 'chat list search');
         await _require(tester, find.text('Bob Tour'), 'search result',
@@ -447,7 +445,7 @@ void main() {
 
         final composer = find.descendant(
           of: find.byType(ChatScreen),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         );
         const uiMsg = 'Just sent this from the tour';
         await _enter(tester, composer, uiMsg, 'composer draft');
