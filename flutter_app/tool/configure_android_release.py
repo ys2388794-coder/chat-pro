@@ -1,9 +1,9 @@
 from pathlib import Path
+import os
 import re
 import shutil
 
 ANDROID = Path("android")
-IOS = Path("ios")
 
 
 def find_block(text: str, name: str, start: int = 0):
@@ -254,6 +254,60 @@ gradle.beforeProject { project ->
 '''
     root_build.write_text(text + workaround)
 
+SIGNING_ENV_VARS = (
+    "KEYSTORE_FILE",
+    "KEYSTORE_PASSWORD",
+    "KEY_ALIAS",
+    "KEY_PASSWORD",
+)
+
+
+def ensure_release_signing(text: str, kotlin: bool) -> str:
+    """Point the release build at the app's real keystore.
+
+    A release APK signed with the debug signing config gets a different
+    certificate on every machine, so it can never be installed over an
+    existing install: the user has to uninstall first, which wipes app data.
+    Fail loudly rather than fall back to debug.
+    """
+    missing = [name for name in SIGNING_ENV_VARS if not os.environ.get(name)]
+    if missing:
+        raise SystemExit(
+            "Release signing secrets are missing: "
+            + ", ".join(missing)
+            + ". The release APK must be signed with the app's real keystore "
+            "(chat-pro-release.p12). Set these repository secrets and re-run the "
+            "build. Refusing to sign a release APK with the debug key."
+        )
+    if "chatProRelease" in text:
+        return text
+    if kotlin:
+        block = (
+            "\n    signingConfigs {\n"
+            "        create(\"chatProRelease\") {\n"
+            "            storeFile = file(System.getenv(\"KEYSTORE_FILE\"))\n"
+            "            storePassword = System.getenv(\"KEYSTORE_PASSWORD\")\n"
+            "            keyAlias = System.getenv(\"KEY_ALIAS\")\n"
+            "            keyPassword = System.getenv(\"KEY_PASSWORD\")\n"
+            "        }\n"
+            "    }\n"
+        )
+    else:
+        block = (
+            "\n    signingConfigs {\n"
+            "        chatProRelease {\n"
+            "            storeFile file(System.getenv(\"KEYSTORE_FILE\"))\n"
+            "            storePassword System.getenv(\"KEYSTORE_PASSWORD\")\n"
+            "            keyAlias System.getenv(\"KEY_ALIAS\")\n"
+            "            keyPassword System.getenv(\"KEY_PASSWORD\")\n"
+            "        }\n"
+            "    }\n"
+        )
+    android_block = find_block(text, "android")
+    if android_block is None:
+        raise RuntimeError("Could not find android block in the Android app Gradle file")
+    return text[: android_block[0] + 1] + block + text[android_block[0] + 1 :]
+
 
 def configure_release_build():
     app = next(
@@ -265,6 +319,7 @@ def configure_release_build():
     kotlin = app.suffix == ".kts"
     text = enable_desugaring(app.read_text(), kotlin)
     text = configure_sdk_versions(text, kotlin)
+    text = ensure_release_signing(text, kotlin)
 
     build_types = find_block(text, "buildTypes")
     if build_types is None:
@@ -295,14 +350,14 @@ def configure_release_build():
     # release APK on launch. --split-per-abi alone keeps the arm64 APK ~45-50 MB.
     if kotlin:
         config = (
-            "\n            signingConfig = signingConfigs.getByName(\"debug\")\n"
+            "\n            signingConfig = signingConfigs.getByName(\"chatProRelease\")\n"
             "            isMinifyEnabled = false\n"
             "            isShrinkResources = false\n"
             "            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")\n"
         )
     else:
         config = (
-            "\n            signingConfig signingConfigs.debug\n"
+            "\n            signingConfig signingConfigs.chatProRelease\n"
             "            minifyEnabled false\n"
             "            shrinkResources false\n"
             "            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'\n"
@@ -315,44 +370,6 @@ def configure_release_build():
         f"Configured release signing, SDK compile 36/target 35/min 23, "
         f"minify/shrink disabled, ProGuard rules and desugaring in {app}"
     )
-
-
-def configure_web_auth_callback():
-    """Registers flutter_web_auth_2's CallbackActivity for
-    chatpro://oauth-callback. The Custom Tab hands the redirect straight to
-    this activity and the plugin returns it to Dart. It must run BEFORE
-    configure_deep_link(): that function skips when "chatpro" is already in
-    the manifest, so MainActivity does not get a second, competing filter
-    for the same URI (Android would otherwise pick MainActivity and the
-    plugin would never see the callback). Idempotent."""
-    manifest_path = "android/app/src/main/AndroidManifest.xml"
-    try:
-        with open(manifest_path, "r", encoding="utf-8") as fh:
-            text = fh.read()
-    except FileNotFoundError:
-        print("AndroidManifest.xml not found; web auth callback not configured")
-        return
-    if "flutter_web_auth_2.CallbackActivity" in text:
-        print("Web auth callback activity already present")
-        return
-    block = """
-        <activity
-            android:name="com.linusu.flutter_web_auth_2.CallbackActivity"
-            android:exported="true">
-            <intent-filter android:label="flutter_web_auth_2">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="chatpro" android:host="oauth-callback" />
-            </intent-filter>
-        </activity>
-"""
-    if "</application>" not in text:
-        raise RuntimeError("generated manifest has no </application>")
-    text = text.replace("</application>", block + "    </application>", 1)
-    with open(manifest_path, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    print("Configured flutter_web_auth_2 CallbackActivity for chatpro://oauth-callback")
 
 
 def configure_deep_link():
@@ -385,82 +402,13 @@ def configure_deep_link():
     print("Configured chatpro://oauth-callback deep link")
 
 
-
-def configure_flutter_gpu():
-    """Enable Impeller + Flutter GPU for the liquid-glass renderer.
-
-    `liquid_glass_renderer` draws real refraction through the Flutter GPU
-    geometry pipeline. Without these flags the engine silently falls back to
-    FakeGlass, which keeps the tint and the rim but loses refraction.
-
-    Android reads them from the <application> tag as meta-data:
-      io.flutter.embedding.android.EnableImpeller        (Impeller backend)
-      io.flutter.embedding.android.EnableFlutterGPU      (Flutter GPU API)
-      io.flutter.embedding.android.ImpellerBackend       = vulkan
-    Vulkan is requested explicitly because the geometry pass needs a real
-    driver; a device or emulator without one fails the probe instead of
-    rendering a wrong-looking surface, and the app shows the FakeGlass chip.
-    """
-    manifest_path = ANDROID / "app" / "src" / "main" / "AndroidManifest.xml"
-    if not manifest_path.is_file():
-        print("AndroidManifest.xml missing; Flutter GPU flags not configured")
-        return
-    text = manifest_path.read_text(encoding="utf-8")
-    entries = (
-        ("io.flutter.embedding.android.EnableImpeller", "true"),
-        ("io.flutter.embedding.android.EnableFlutterGPU", "true"),
-        ("io.flutter.embedding.android.ImpellerBackend", "vulkan"),
-    )
-    added = []
-    for name, value in entries:
-        if f'android:name="{name}"' in text:
-            continue
-        added.append(
-            f'        <meta-data android:name="{name}" android:value="{value}" />'
-        )
-    if not added:
-        print("Flutter GPU meta-data already present")
-        return
-    marker = "<application"
-    start = text.index(marker)
-    close = text.index(">", start) + 1
-    text = text[:close] + "\n" + "\n".join(added) + text[close:]
-    manifest_path.write_text(text, encoding="utf-8")
-    print(f"Enabled Impeller/Flutter GPU (vulkan) in {manifest_path}")
-
-
-def configure_ios_flutter_gpu():
-    """Same switch for iOS: FLTEnableFlutterGPU in Info.plist.
-
-    The iOS project is generated by `flutter create` on machines that build it,
-    so this is a no-op when it does not exist and is idempotent when it does.
-    """
-    plist = IOS / "Runner" / "Info.plist"
-    if not plist.is_file():
-        print("iOS Info.plist missing; FLTEnableFlutterGPU not configured")
-        return
-    text = plist.read_text(encoding="utf-8")
-    if "FLTEnableFlutterGPU" in text:
-        print("FLTEnableFlutterGPU already present")
-        return
-    marker = "</dict>"
-    if marker not in text:
-        print("Info.plist has no closing dict; FLTEnableFlutterGPU not configured")
-        return
-    entry = "\t<key>FLTEnableFlutterGPU</key>\n\t<true/>\n"
-    text = text.replace(marker, entry + marker, 1)
-    plist.write_text(text, encoding="utf-8")
-    print("Enabled FLTEnableFlutterGPU in Info.plist")
-
-
 def main():
+    configure_deep_link()
     remove_google_services()
     configure_gradle_memory()
     configure_release_build()
     disable_broken_release_lint()
     force_plugin_compile_sdk()
-    configure_flutter_gpu()
-    configure_ios_flutter_gpu()
 
 
 if __name__ == "__main__":
