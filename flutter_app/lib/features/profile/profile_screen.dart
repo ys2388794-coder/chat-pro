@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/storage/avatar_service.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../chats/chat_screen.dart';
