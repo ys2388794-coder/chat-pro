@@ -75,6 +75,35 @@ language sql stable security definer set search_path = public as $$
                  where owner_id = public.me() and peer_id = requester
                    and status in ('requested_in', 'friends'))
 $$;
+-- Accepted friendship = BOTH directional rows are 'friends'. A request leaves
+-- the pair as requested_out / requested_in, which never counts.
+create or replace function public.mutual_friends(other text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.contacts
+                 where owner_id = public.me() and peer_id = other and status = 'friends')
+     and exists (select 1 from public.contacts
+                 where owner_id = other and peer_id = public.me() and status = 'friends')
+$$;
+-- True when `other` has sent me a request (or we are already friends): the
+-- only state from which I may mark my own row 'friends'.
+create or replace function public.other_side_allows_friends(other text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.contacts
+                 where owner_id = other and peer_id = public.me()
+                   and status in ('requested_out', 'friends'))
+$$;
+-- Direct chats: every other member must still be a mutual friend of the
+-- sender. Groups and community channels are decided when members are added.
+create or replace function public.direct_peers_ok(c uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select case
+    when (select kind from public.conversations where id = c) <> 'direct' then true
+    else not exists (select 1 from public.conversation_members m
+                     where m.conversation_id = c and m.user_id <> public.me()
+                       and not public.mutual_friends(m.user_id))
+  end
+$$;
+
 create or replace function public.story_visible(author text, aud text, uids text[]) returns boolean
 language sql stable security definer set search_path = public as $$
   select author = public.me()
@@ -120,12 +149,16 @@ create policy contacts_select on public.contacts for select to authenticated
 create policy contacts_insert on public.contacts for insert to authenticated
   with check ((owner_id = public.me() and peer_id <> public.me() and status = 'requested_out')
            or (peer_id  = public.me() and owner_id <> public.me() and status = 'requested_in'));
--- Own row: freely. The other side's row: only to accept a request I received.
+-- Own row: yes, but it can become 'friends' only after the other side has
+-- sent a request (nobody can make themselves someone's friend). The other
+-- side's row: only to accept a request I received.
 create policy contacts_update on public.contacts for update to authenticated
   using (owner_id = public.me()
          or (peer_id = public.me() and public.has_incoming_request_from(owner_id)))
-  with check (owner_id = public.me()
-         or (peer_id = public.me() and status = 'friends' and public.has_incoming_request_from(owner_id)));
+  with check ((owner_id = public.me()
+               and (status <> 'friends' or public.other_side_allows_friends(peer_id)))
+           or (peer_id = public.me() and status = 'friends'
+               and public.has_incoming_request_from(owner_id)));
 create policy contacts_delete on public.contacts for delete to authenticated
   using (owner_id = public.me() or peer_id = public.me());
 
@@ -141,12 +174,18 @@ create policy conversations_delete on public.conversations for delete to authent
 
 create policy conv_members_select on public.conversation_members for select to authenticated
   using (user_id = public.me() or public.is_conv_member(conversation_id));
--- The creator adds the first members (including the peer of a direct chat);
--- admins add later; a community member may join that community's channels.
+-- FRIENDS-ONLY RULE. Members are added by the conversation creator or an
+-- admin, and every member other than the adder must be a mutual friend of the
+-- adder. A conversation row alone has no members, so the check lives here.
+-- The creator may add themself (self-chat, or the first row of any chat).
 create policy conv_members_insert on public.conversation_members for insert to authenticated
-  with check (public.is_conv_creator(conversation_id)
-           or public.is_conv_admin(conversation_id)
-           or (user_id = public.me() and public.can_self_join_conv(conversation_id)));
+  with check ((public.is_conv_creator(conversation_id) or public.is_conv_admin(conversation_id))
+              and (user_id = public.me() or public.mutual_friends(user_id)));
+-- Community channels are public rooms, not person-to-person chat. This policy
+-- lets a community member join that community's channels without being friends
+-- with the others. DROP THIS POLICY to forbid it (community chat then stops).
+create policy conv_members_join_community on public.conversation_members for insert to authenticated
+  with check (user_id = public.me() and public.can_self_join_conv(conversation_id));
 create policy conv_members_update on public.conversation_members for update to authenticated
   using (user_id = public.me() or public.is_conv_admin(conversation_id))
   with check (user_id = public.me() or public.is_conv_admin(conversation_id));
@@ -157,7 +196,8 @@ create policy conv_members_delete on public.conversation_members for delete to a
 create policy messages_select on public.messages for select to authenticated
   using (public.is_conv_member(conversation_id));
 create policy messages_insert on public.messages for insert to authenticated
-  with check (sender_id = public.me() and public.is_conv_member(conversation_id));
+  with check (sender_id = public.me() and public.is_conv_member(conversation_id)
+              and public.direct_peers_ok(conversation_id));
 create policy messages_update on public.messages for update to authenticated
   using (sender_id = public.me()) with check (sender_id = public.me());
 create policy messages_delete on public.messages for delete to authenticated
@@ -176,20 +216,21 @@ create policy starred_all on public.starred_messages for all to authenticated
 
 create policy scheduled_all on public.scheduled_messages for all to authenticated
   using (sender_id = public.me())
-  with check (sender_id = public.me() and public.is_conv_member(conversation_id));
+  with check (sender_id = public.me() and public.is_conv_member(conversation_id)
+              and public.direct_peers_ok(conversation_id));
 
--- ── relay inbox and call signalling: sender writes, recipient reads and deletes.
+-- ── relay inbox and call signalling: sender writes (to a mutual friend only), recipient reads and deletes.
 create policy relay_select on public.relay_messages for select to authenticated
   using (to_id = public.me() or from_id = public.me());
 create policy relay_insert on public.relay_messages for insert to authenticated
-  with check (from_id = public.me());
+  with check (from_id = public.me() and (to_id = public.me() or public.mutual_friends(to_id)));
 create policy relay_delete on public.relay_messages for delete to authenticated
   using (to_id = public.me() or from_id = public.me());
 
 create policy signals_select on public.call_signals for select to authenticated
   using (to_id = public.me() or from_id = public.me());
 create policy signals_insert on public.call_signals for insert to authenticated
-  with check (from_id = public.me());
+  with check (from_id = public.me() and (to_id = public.me() or public.mutual_friends(to_id)));
 create policy signals_delete on public.call_signals for delete to authenticated
   using (to_id = public.me() or from_id = public.me());
 
