@@ -307,7 +307,7 @@ def ensure_release_signing(text: str, kotlin: bool) -> str:
     android_block = find_block(text, "android")
     if android_block is None:
         raise RuntimeError("Could not find android block in the Android app Gradle file")
-    return text[: android_block[1]] + block + text[android_block[1] :]
+    return text[: android_block[0] + 1] + block + text[android_block[0] + 1 :]
 
 
 def configure_release_build():
