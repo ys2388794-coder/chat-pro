@@ -24,6 +24,73 @@ import 'editorial_chat_list.dart';
 import 'message_requests_screen.dart';
 import 'find_friends_screen.dart';
 
+/// The chat list app bar title: avatar, product name and handle.
+///
+/// Extracted from the AppBar so a narrow screen can be tested on its own. The
+/// handle is the long, user-chosen part, so it is the part that has to give:
+/// the text is flexible and ellipsised instead of taking its intrinsic width
+/// and overflowing under the five action buttons.
+class ChatListHeaderTitle extends StatelessWidget {
+  const ChatListHeaderTitle({
+    super.key,
+    required this.avatar,
+    required this.username,
+    required this.onTap,
+  });
+
+  final String avatar;
+  final String username;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CircleAvatar(
+            radius: 17,
+            backgroundColor: theme.colorScheme.primaryContainer,
+            child: Text(avatar, style: const TextStyle(fontSize: 18)),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        'Chat Pro',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+                  ],
+                ),
+                Text(
+                  '@$username',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class ChatListScreen extends ConsumerStatefulWidget {
   const ChatListScreen({super.key});
 
@@ -458,38 +525,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           backgroundColor: editorial.paper,
           appBar: AppBar(
             titleSpacing: 16,
-            title: InkWell(
-              borderRadius: BorderRadius.circular(12),
+            title: ChatListHeaderTitle(
+              avatar: me.avatar,
+              username: me.username,
               onTap: () => AccountSwitcherSheet.show(context),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircleAvatar(
-                    radius: 17,
-                    backgroundColor: theme.colorScheme.primaryContainer,
-                    child: Text(me.avatar, style: const TextStyle(fontSize: 18)),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            'Chat Pro',
-                            style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-                          ),
-                          const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
-                        ],
-                      ),
-                      Text(
-                        '@${me.username}',
-                        style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
             ),
             actions: [
               IconButton(

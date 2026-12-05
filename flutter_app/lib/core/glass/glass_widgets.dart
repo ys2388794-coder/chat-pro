@@ -471,12 +471,17 @@ class _GlassNavPillState extends State<GlassNavPill>
               final center = (_position + 0.5) * itemWidth;
               final left =
                   (rtl ? constraints.maxWidth - center : center) - itemWidth / 2;
-              return Stack(
+              // The pill is a rounded surface; an unclipped highlight paints
+              // over the 28px end caps and, mid-arc, above the top edge. Clip
+              // to the same radius and keep the travelling rect inside.
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(28),
+                child: Stack(
                 children: [
                   Positioned(
                     key: const ValueKey('nav-highlight'),
                     left: left + 6,
-                    top: 8 - lift,
+                    top: (8 - lift).clamp(0.0, 16.0),
                     width: math.max(0, itemWidth - 12),
                     height: 48,
                     child: DecoratedBox(
@@ -544,6 +549,7 @@ class _GlassNavPillState extends State<GlassNavPill>
                     ),
                   ),
                 ],
+                ),
               );
             },
           );
