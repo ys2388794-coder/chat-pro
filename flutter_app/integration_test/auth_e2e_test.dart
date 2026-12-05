@@ -25,17 +25,28 @@ import 'package:integration_test/integration_test.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  const run = bool.fromEnvironment('E2E_RUN', defaultValue: false);
+  // E2E_RUN is read as text on purpose: bool.fromEnvironment only understands
+  // the literals true/false, so `--dart-define=E2E_RUN=1` would silently read
+  // as false and skip a run someone believed was happening.
+  const e2eFlag = String.fromEnvironment('E2E_RUN');
+  final e2eOn = e2eFlag == '1' || e2eFlag.toLowerCase() == 'true';
   final configured =
       AppConfig.supabaseUrl.isNotEmpty && AppConfig.supabaseAnonKey.isNotEmpty;
   // testWidgets takes a bool skip, so the reason is logged rather than passed
-  // through the parameter.
-  final skipReason = !configured
-      ? 'No SUPABASE_URL / SUPABASE_ANON_KEY dart-defines: auth e2e skipped.'
-      : (!run ? 'Set E2E_RUN=1 to create accounts on the project in SUPABASE_URL.' : null);
+  // through the parameter. Not asked to run: skip. Asked to run but missing
+  // its environment: the body fails, because that is a broken preflight.
+  final skipReason = e2eOn
+      ? null
+      : 'E2E_RUN is not set, so this test did not run. Pass '
+          '--dart-define=E2E_RUN=1 (or =true) with SUPABASE_URL and '
+          'SUPABASE_ANON_KEY for a disposable environment.';
   if (skipReason != null) debugPrint(skipReason);
 
   testWidgets('sign up, username sign-in, session restore', (tester) async {
+    if (!configured) {
+      fail('E2E_RUN is set but SUPABASE_URL / SUPABASE_ANON_KEY are missing. '
+          'That is a preflight failure, not a skipped test.');
+    }
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final username = 'e2e$stamp'.substring(0, 20).toLowerCase();
     final email = 'e2e+$stamp@example.com';
