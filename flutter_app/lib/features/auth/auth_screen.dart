@@ -38,6 +38,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   final _totpCtrl = TextEditingController();
   final _codeCtrl = TextEditingController();
 
+  StreamSubscription<AuthUser>? _oauthSub;
   bool _isRegister = false;
   bool _busy = false;
   String? _busyAction; // email | google | code
@@ -53,7 +54,38 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   String _friendly(Object error) => friendlyErrorMessage(error, isArabic: _isArabic);
 
   @override
+  void initState() {
+    super.initState();
+    // The browser round trip finishes outside this app. supabase_flutter
+    // receives the deep link and stores the session; the service hands it to
+    // us here so the same post-auth path the email and native paths use runs
+    // for it too, instead of leaving a signed-in user on the sign-in screen.
+    _oauthSub = ref.read(authServiceProvider).oauthSessions.listen((user) async {
+      if (!mounted) return;
+      setState(() {
+        _busy = true;
+        _busyAction = 'google';
+        _error = null;
+        _notice = null;
+      });
+      try {
+        await _completeSignIn(user);
+      } catch (e) {
+        if (mounted) setState(() => _error = _friendly(e));
+      } finally {
+        if (mounted) {
+          setState(() {
+            _busy = false;
+            _busyAction = null;
+          });
+        }
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    _oauthSub?.cancel();
     _emailCtrl.dispose();
     _passwordCtrl.dispose();
     _usernameCtrl.dispose();
@@ -63,7 +95,113 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     super.dispose();
   }
 
-  Future<void> _completeSignIn(AuthUser user) async {
+  /// A profile is finished when it has both a handle and a display name.
+  /// Anything less - a fresh Google account, or a trigger handle nobody chose
+  /// - opens the setup step before the user reaches the inbox, and the handle
+  /// can be changed there rather than lived with.
+  bool _profileIsComplete(AuthUser user) =>
+      user.username.isNotEmpty && user.displayName.isNotEmpty;
+
+  Future<AuthUser> _ensureProfile(AuthUser user) async {
+    if (_profileIsComplete(user)) return user;
+    final chosen = await _promptProfileSetup(user);
+    if (chosen == null) {
+      throw const UserFacingException(
+        english: 'Finish your profile to continue.',
+        arabic: 'أكمل ملفك الشخصي للمتابعة.',
+      );
+    }
+    if (chosen.username != user.username) {
+      final problem = await ref.read(authServiceProvider).claimUsername(chosen.username);
+      if (problem != null) {
+        throw UserFacingException(
+          english: problem == 'username_taken'
+              ? 'That username is taken. Try another one.'
+              : 'That username is not valid. Use 3-24 letters, numbers, dots or underscores.',
+          arabic: problem == 'username_taken'
+              ? 'اسم المستخدم محجوز. جرّب اسماً آخر.'
+              : 'اسم المستخدم غير صالح. استخدم من 3 إلى 24 حرفاً أو رقماً أو نقطة أو شرطة سفلية.',
+        );
+      }
+    }
+    return AuthUser(
+      id: user.id,
+      username: chosen.username,
+      displayName: chosen.displayName.isEmpty ? chosen.username : chosen.displayName,
+      email: user.email,
+      avatarUrl: user.avatarUrl,
+    );
+  }
+
+  Future<({String username, String displayName})?> _promptProfileSetup(
+    AuthUser user,
+  ) async {
+    _usernameCtrl.text = user.username;
+    _displayNameCtrl.text = user.displayName;
+    return showDialog<({String username, String displayName})>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        String? dialogErr;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text(_isArabic ? 'أكمل ملفك' : 'Finish your profile'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  _isArabic
+                      ? 'تم تسجيل الدخول. أكمل اسم المستخدم والاسم الظاهر للبدء.'
+                      : 'You are signed in. Finish your username and display name to get started.',
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _usernameCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    prefixText: '@',
+                    labelText: 'username',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _displayNameCtrl,
+                  decoration: InputDecoration(
+                    labelText: _isArabic ? 'الاسم الظاهر (اختياري)' : 'Display name (optional)',
+                  ),
+                ),
+                if (dialogErr != null) ...[
+                  const SizedBox(height: 12),
+                  Text(dialogErr!, style: TextStyle(color: Theme.of(ctx).colorScheme.error)),
+                ],
+              ],
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () {
+                  final handle =
+                      _usernameCtrl.text.trim().toLowerCase().replaceAll(RegExp(r'^@'), '');
+                  if (!SupabaseAuthService.usernameRule.hasMatch(handle)) {
+                    setDialogState(() => dialogErr = _isArabic
+                        ? 'استخدم من 3 إلى 24 حرفاً أو رقماً أو نقطة أو شرطة سفلية.'
+                        : 'Use 3-24 letters, numbers, dots or underscores.');
+                    return;
+                  }
+                  Navigator.of(ctx).pop(
+                    (username: handle, displayName: _displayNameCtrl.text.trim()),
+                  );
+                },
+                child: Text(_isArabic ? 'متابعة' : 'Continue'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _completeSignIn(AuthUser rawUser) async {
+    final user = await _ensureProfile(rawUser);
     final db = ref.read(appDatabaseProvider);
     final e2ee = ref.read(e2eeServiceProvider);
     final relay = ref.read(relayRepositoryProvider);
@@ -326,6 +464,36 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     }
   }
 
+  /// Google sign-in through the system browser. It opens the page and
+  /// returns; the session arrives on [SupabaseAuthService.oauthSessions] and
+  /// is finished by the listener in initState.
+  Future<void> _continueWithGoogleInBrowser() async {
+    setState(() {
+      _busy = true;
+      _busyAction = 'google';
+      _error = null;
+      _notice = _isArabic
+          ? 'أكمل تسجيل الدخول في المتصفح ثم ارجع إلى التطبيق.'
+          : 'Finish signing in in the browser, then come back to the app.';
+    });
+    try {
+      await ref.read(authServiceProvider).signInWithOAuthBrowser();
+    } catch (e) {
+      if (mounted) setState(() => _error = _friendly(e));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _busyAction = null;
+        });
+      }
+    }
+  }
+
+  /// DEAD CODE: native Google sign-in, no longer reachable from the UI. The
+  /// browser path above replaced it. Kept so its removal is a separate,
+  /// reviewable change.
+  // ignore: unused_element
   Future<void> _signInWithGoogle() async {
     setState(() {
       _busy = true;
@@ -603,7 +771,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                       const SizedBox(height: 10),
                       if (AppConfig.googleSignInEnabled)
                       OutlinedButton.icon(
-                        onPressed: _busy ? null : _signInWithGoogle,
+                        onPressed: _busy ? null : _continueWithGoogleInBrowser,
                         icon: _busy && _busyAction == 'google'
                             ? const SizedBox(
                                 height: 20, width: 20,
