@@ -12,7 +12,12 @@ import '../chats/chat_screen.dart';
 /// `communities` + `community_members` + `community_channels`,
 /// with an Announcements channel and join/request flows.
 class CommunitiesScreen extends ConsumerStatefulWidget {
-  const CommunitiesScreen({super.key});
+  const CommunitiesScreen({super.key, this.embedded = false});
+
+  /// True when a parent screen already supplies the title and navigation (the
+  /// Communities hub tab). Drops this screen's app bar and keeps only the
+  /// create action, so the header does not stack under the hub's app bar.
+  final bool embedded;
 
   @override
   ConsumerState<CommunitiesScreen> createState() => _CommunitiesScreenState();
@@ -22,9 +27,14 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
   List<Map<String, dynamic>> _communities = [];
   bool _loading = true;
 
+  /// Read once, in initState. A future created in build() is a new object on
+  /// every frame, which resets its FutureBuilder to waiting every frame.
+  late Future<LocalAccount?> _account;
+
   @override
   void initState() {
     super.initState();
+    _account = ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
     _load();
   }
 
@@ -188,65 +198,80 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final db = ref.watch(appDatabaseProvider);
     final theme = Theme.of(context);
     return FutureBuilder<LocalAccount?>(
-      future: db.accountsDao.getActiveAccount(),
+      future: _account,
       builder: (context, accSnap) {
         final me = accSnap.data;
         if (me == null) return const Center(child: CircularProgressIndicator());
+        final createAction = IconButton(
+          tooltip: 'Create Community',
+          icon: const Icon(Icons.add_business_rounded),
+          onPressed: () => _createCommunityDialog(me),
+        );
         return Scaffold(
-          appBar: AppBar(title: const Text('Mega-Communities'), actions: [
-            IconButton(
-              tooltip: 'Create Community',
-              icon: const Icon(Icons.add_business_rounded),
-              onPressed: () => _createCommunityDialog(me),
-            ),
-          ]),
-          body: _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _communities.isEmpty
-                  ? const CommunitiesEmptyState()
-                  : ListView.separated(
-                      padding: const EdgeInsets.all(16),
-                      itemCount: _communities.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 10),
-                      itemBuilder: (_, i) {
-                        final d = _communities[i];
-                        final count = d['member_count'] as int? ?? 1;
-                        final avatar = (d['avatar_url'] as String?)?.isNotEmpty == true
-                            ? d['avatar_url'] as String
-                            : '🌐';
-                        return FlatSurfaceCard(
-                          onTap: () => _joinCommunity(me, d),
-                          child: Row(children: [
-                            UserAvatar(
-                              avatar: avatar,
-                              radius: 24,
-                              backgroundColor: theme.colorScheme.secondaryContainer,
-                              emojiSize: 22,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text(d['name'] as String? ?? 'Community',
-                                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                                Text('$count / 5,000 members · ${d['description'] ?? ''}',
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-                              ]),
-                            ),
-                            const Icon(Icons.chevron_right_rounded),
-                          ]),
-                        );
-                      },
-                    ),
+          appBar: widget.embedded
+              ? null
+              : AppBar(title: const Text('Mega-Communities'), actions: [createAction]),
+          body: Column(
+            children: [
+              if (widget.embedded)
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 10, top: 4),
+                    child: createAction,
+                  ),
+                ),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _communities.isEmpty
+                        ? const CommunitiesEmptyState()
+                        : ListView.separated(
+                            padding: const EdgeInsets.all(16),
+                            itemCount: _communities.length,
+                            separatorBuilder: (_, __) => const SizedBox(height: 10),
+                            itemBuilder: (_, i) {
+                              final d = _communities[i];
+                              final count = d['member_count'] as int? ?? 1;
+                              final avatar = (d['avatar_url'] as String?)?.isNotEmpty == true
+                                  ? d['avatar_url'] as String
+                                  : '🌐';
+                              return FlatSurfaceCard(
+                                onTap: () => _joinCommunity(me, d),
+                                child: Row(children: [
+                                  UserAvatar(
+                                    avatar: avatar,
+                                    radius: 24,
+                                    backgroundColor: theme.colorScheme.secondaryContainer,
+                                    emojiSize: 22,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                      Text(d['name'] as String? ?? 'Community',
+                                          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                                      Text('$count / 5,000 members · ${d['description'] ?? ''}',
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                                    ]),
+                                  ),
+                                  const Icon(Icons.chevron_right_rounded),
+                                ]),
+                              );
+                            },
+                          ),
+              ),
+            ],
+          ),
         );
       },
     );
   }
 }
+
 /// Empty state for the Mega-Communities list: centred, with a horizontal inset
 /// so the copy does not run to the left edge of a narrow screen.
 class CommunitiesEmptyState extends StatelessWidget {
