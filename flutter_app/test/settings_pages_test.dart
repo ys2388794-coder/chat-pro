@@ -228,4 +228,13 @@ void main() {
       expect(await db.settingsDao.getString('mute_calls'), 'true');
     });
   });
+
+  testWidgets('the mute-messages row writes the key the message path reads', (tester) async {
+    await pump(tester, const SettingsNotificationsPage());
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Mute all message notifications'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(await db.settingsDao.getString('mute_messages'), 'true');
+    });
+  });
 }

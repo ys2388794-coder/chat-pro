@@ -341,6 +341,12 @@ class RelayRepository {
       );
 
       final existing = await _db.chatsDao.getConversation(myUid, senderUid);
+      // A muted chat still stores the message and updates the preview; it just
+      // does not raise the unread badge, which is the only message alert this
+      // app draws on the device. Tray notifications come from the OneSignal
+      // send-push function, so silencing those is a server change.
+      final silenced = await _isConversationSilenced(senderUid);
+      final unread = existing?.unreadCount ?? 0;
       await _db.chatsDao.upsertConversation(
         ConversationsCompanion(
           id: Value(senderUid),
@@ -350,7 +356,7 @@ class RelayRepository {
           avatar: Value(peer?['avatar'] as String? ?? '🦊'),
           lastMessagePreview: Value(_previewForType(messageType, body)),
           lastMessageAt: Value(now),
-          unreadCount: Value((existing?.unreadCount ?? 0) + 1),
+          unreadCount: Value(silenced ? unread : unread + 1),
           isPinned: Value(existing?.isPinned ?? false),
           isLocked: Value(existing?.isLocked ?? false),
         ),
@@ -359,6 +365,24 @@ class RelayRepository {
       await ack();
     } catch (_) {
       // Keep the envelope so it can be retried later.
+    }
+  }
+
+  /// True when this conversation is muted, globally or on its own.
+  ///
+  /// Global mute is the `mute_messages` switch on Settings > Notifications;
+  /// per-chat mute is the `mute_until_<conversationId>` timestamp the chat menu
+  /// and the contact info screen already write. A settings read that fails
+  /// leaves the message unmuted rather than swallowing the alert.
+  Future<bool> _isConversationSilenced(String conversationId) async {
+    try {
+      final settings = _db.settingsDao;
+      if (await settings.getString('mute_messages') == 'true') return true;
+      final raw = await settings.getString('mute_until_$conversationId');
+      final until = DateTime.tryParse(raw ?? '');
+      return until != null && until.isAfter(DateTime.now());
+    } catch (_) {
+      return false;
     }
   }
 

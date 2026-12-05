@@ -658,6 +658,7 @@ class SettingsNotificationsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsNotificationsPageState extends ConsumerState<SettingsNotificationsPage> {
+  bool _muteMessages = false;
   bool _muteCalls = false;
 
   @override
@@ -668,9 +669,11 @@ class _SettingsNotificationsPageState extends ConsumerState<SettingsNotification
 
   Future<void> _load() async {
     final dao = ref.read(appDatabaseProvider).settingsDao;
+    final m = (await dao.getString('mute_messages')) == 'true';
     final c = (await dao.getString('mute_calls')) == 'true';
     if (!mounted) return;
     setState(() {
+      _muteMessages = m;
       _muteCalls = c;
     });
   }
@@ -685,6 +688,21 @@ class _SettingsNotificationsPageState extends ConsumerState<SettingsNotification
     return SettingsPage(
       title: tr(context, ar: 'الإشعارات', en: 'Notifications'),
       children: [
+        SettingsLabel(tr(context, ar: 'الرسائل', en: 'Messages')),
+        SettingsSwitchRow(
+          title: tr(
+            context,
+            ar: 'كتم كل إشعارات الرسائل',
+            en: 'Mute all message notifications',
+          ),
+          subtitle: tr(
+            context,
+            ar: 'الرسائل تصل وتُخزَّن، لكنها لا ترفع عدّاد غير المقروء. المحادثات المكتومة وحدها تبقى صامتة أيضاً.',
+            en: 'Messages still arrive and are stored, but they do not raise the unread badge. Chats you muted one by one stay silent too.',
+          ),
+          value: _muteMessages,
+          onChanged: (v) => _set('mute_messages', v, () => _muteMessages = v),
+        ),
         SettingsLabel(tr(context, ar: 'المكالمات', en: 'Calls')),
         SettingsSwitchRow(
           title: tr(context, ar: 'كتم كل المكالمات الواردة', en: 'Mute all incoming calls'),
