@@ -10,7 +10,6 @@ import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/calls/calls_screen.dart';
 import '../../features/chats/chat_list_screen.dart';
 import '../../features/communities/communities_screen.dart';
-import '../../features/social/groups/groups_screen.dart';
 import '../../features/profile/profile_screen.dart';
 import '../../features/social/instants_feed_screen.dart';
 import '../../features/social/stories_screen.dart';
@@ -427,14 +426,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
 }
 
 /// Communities & Updates hub page (pushed from the Chats app bar):
-/// Communities, Groups, 24h Stories.
+/// Communities (each one holding its own groups) and 24h Stories.
 class CommunitiesHubScreen extends StatelessWidget {
   const CommunitiesHubScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 2,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('Communities & Updates'),
@@ -442,7 +441,6 @@ class CommunitiesHubScreen extends StatelessWidget {
             isScrollable: true,
             tabs: [
               Tab(text: 'Communities'),
-              Tab(text: 'Groups'),
               Tab(text: 'Stories'),
             ],
           ),
@@ -450,7 +448,6 @@ class CommunitiesHubScreen extends StatelessWidget {
         body: const TabBarView(
           children: [
             CommunitiesScreen(embedded: true),
-            GroupsScreen(embedded: true),
             StoriesScreen(embedded: true),
           ],
         ),

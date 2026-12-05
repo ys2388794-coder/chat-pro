@@ -9,7 +9,6 @@ import '../../../core/theme/editorial_tokens.dart';
 import '../../../core/widgets/editorial_states.dart';
 import '../../chats/chat_screen.dart';
 import '../../chats/find_friends_screen.dart';
-import '../../communities/communities_screen.dart';
 
 class _GroupEntry {
   _GroupEntry(this.row, this.members);
@@ -644,15 +643,6 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _SectionLabel(_t(context, 'DISCOVER', 'اكتشف')),
-                      // The hub already has a Communities tab.
-                      if (!widget.embedded)
-                        _EntryRow(
-                          title: _t(context, 'Communities', 'المجتمعات'),
-                          subtitle: _t(context, 'Large communities with channels', 'مجتمعات كبيرة بقنوات فرعية'),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(builder: (_) => const CommunitiesScreen()),
-                          ),
-                        ),
                       _EntryRow(
                         title: _t(context, 'Find friends', 'إضافة أصدقاء'),
                         subtitle: _t(context, 'By username, phone or contact', 'باسم المستخدم أو الهاتف أو جهات الاتصال'),
