@@ -442,9 +442,9 @@ class CommunitiesHubScreen extends StatelessWidget {
         ),
         body: const TabBarView(
           children: [
-            CommunitiesScreen(embedded: true),
+            CommunitiesScreen(),
             GroupsScreen(embedded: true),
-            StoriesScreen(embedded: true),
+            StoriesScreen(),
           ],
         ),
       ),
