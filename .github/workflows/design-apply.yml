@@ -38,11 +38,12 @@ jobs:
           for f in $(ls /tmp/sections/s*.patch | sort -V); do
             target=$(grep -m1 '^diff --git' "$f" | awk '{print $3}')
             echo "--- $f -> $target"
-            if git apply -F0 --check "$f"; then
-              git apply -F0 "$f"
+            if git apply --check "$f"; then
+              git apply "$f"
               echo "applied $f"
             else
               echo "::error title=patch failed::$f ($target) did not apply"
+              { echo "### patch failed $f ($target)"; git apply --check "$f" 2>&1 | head -20; } >> "$GITHUB_STEP_SUMMARY"
               fail=1
               break
             fi
