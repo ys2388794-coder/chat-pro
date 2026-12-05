@@ -509,6 +509,22 @@ void main() {
           senderName: alice.displayName,
         );
 
+        // ── Seed the friendship so the Message control is live ─────
+        // 4.1.7 hides Message for non-friends. The tour account and its peer
+        // are friends in the test database, which is the same write the
+        // accept-request flow makes; the tearDown removes the rows again.
+        try {
+          await supabase.client.from('contacts').upsert([
+            {'owner_id': alice.id, 'peer_id': bob.id, 'status': 'friends'},
+            {'owner_id': bob.id, 'peer_id': alice.id, 'status': 'friends'},
+          ]);
+          // ignore: avoid_print
+          print('TOUR-SEED friendship alice<->bob');
+        } catch (e) {
+          // ignore: avoid_print
+          print('TOUR-NOTE friendship seed failed: $e');
+        }
+
         // ── Seed a community so the detail screen has real content ──
         // Created through the app's own backend, exactly like the create
         // dialog does, and deleted again in the tearDown.
