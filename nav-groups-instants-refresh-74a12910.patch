@@ -1,0 +1,2747 @@
+diff --git a/flutter_app/lib/core/config/giphy_key.dart b/flutter_app/lib/core/config/giphy_key.dart
+new file mode 100644
+index 0000000..63c239f
+--- /dev/null
++++ b/flutter_app/lib/core/config/giphy_key.dart
+@@ -0,0 +1,20 @@
++/// GIPHY's free-tier key, built in so GIF search works on a fresh install
++/// instead of asking him to paste a key first.
++///
++/// The free tier allows 100 requests an hour, so a 429 is a normal rate limit
++/// and is retried quietly rather than shown as a failure.
++///
++/// A key saved in Settings still wins: [resolveGiphyKey] returns the stored
++/// value whenever it is not empty, so a pasted key (or a future replacement)
++/// overrides this one without touching code.
++const String kDefaultGiphyKey = '0nG2i2Qy9Y406WbTjToRM2QgV9wbclv9';
++
++/// Settings key holding the user's own GIPHY key, if they saved one.
++const String kGiphyKeySetting = 'byo_giphy_key';
++
++/// The key to send to GIPHY: the stored override when there is one, otherwise
++/// the built-in free-tier key.
++String resolveGiphyKey(String? stored) {
++  final trimmed = stored?.trim() ?? '';
++  return trimmed.isEmpty ? kDefaultGiphyKey : trimmed;
++}
+diff --git a/flutter_app/lib/core/glass/motion_spec.dart b/flutter_app/lib/core/glass/motion_spec.dart
+index 5ac8c0d..e50537e 100644
+--- a/flutter_app/lib/core/glass/motion_spec.dart
++++ b/flutter_app/lib/core/glass/motion_spec.dart
+@@ -68,8 +68,10 @@ class MotionSpec {
+ 
+   // ------------------------------------------------------------- hick / fitts
+   //
+-  // Hick's law: at most four destinations in the bottom nav.
+-  static const int maxDestinations = 4;
++  // Hick's law says fewer destinations are faster to choose. The owner's own
++  // list asks for five (Chats, Groups, Calls, Search, Profile), so five is the
++  // ceiling here and nothing may add a sixth without removing one.
++  static const int maxDestinations = 5;
+ 
+   /// Fitts's law + Von Restorff: the primary action is the only filled
+   /// control, and every target is at least this big.
+diff --git a/flutter_app/lib/core/net/fetch_timeout.dart b/flutter_app/lib/core/net/fetch_timeout.dart
+new file mode 100644
+index 0000000..3e9eb11
+--- /dev/null
++++ b/flutter_app/lib/core/net/fetch_timeout.dart
+@@ -0,0 +1,33 @@
++import 'dart:async';
++
++/// How long any screen-level fetch waits before it gives up.
++///
++/// A screen that loads from the server must always be able to end: an
++/// unanswered request lands on the retry state instead of a spinner that
++/// never stops. Twelve seconds is longer than a slow mobile round trip and
++/// shorter than a user's patience.
++const Duration kFetchTimeout = Duration(seconds: 12);
++
++/// Thrown when a fetch runs past [kFetchTimeout].
++class FetchTimeout implements Exception {
++  const FetchTimeout(this.label);
++
++  /// What was being fetched, so the retry copy can name it.
++  final String label;
++
++  @override
++  String toString() => 'Timed out loading $label';
++}
++
++/// Runs [future] with [kFetchTimeout] and fails with [FetchTimeout] instead of
++/// hanging. Every server read that a screen waits on goes through this.
++Future<T> withFetchTimeout<T>(
++  Future<T> future, {
++  String label = 'data',
++  Duration timeout = kFetchTimeout,
++}) {
++  return future.timeout(
++    timeout,
++    onTimeout: () => throw FetchTimeout(label),
++  );
++}
+diff --git a/flutter_app/lib/core/router/app_router.dart b/flutter_app/lib/core/router/app_router.dart
+index 440c041..0796fae 100644
+--- a/flutter_app/lib/core/router/app_router.dart
++++ b/flutter_app/lib/core/router/app_router.dart
+@@ -12,12 +12,14 @@ import '../../features/chats/chat_list_screen.dart';
+ import '../../features/communities/communities_screen.dart';
+ import '../../features/social/groups/groups_screen.dart';
+ import '../../features/profile/profile_screen.dart';
+-import '../../features/social/instants_feed_screen.dart';
++import '../../features/chats/find_friends_screen.dart';
++import '../../features/social/status_strip.dart';
+ import '../../features/social/stories_screen.dart';
+ import '../db/app_database.dart';
+ import '../glass/glass_backdrop.dart';
+ import '../glass/glass_settings.dart';
+ import '../glass/glass_widgets.dart';
++import '../glass/motion_spec.dart';
+ import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
+ import '../push/one_signal_service.dart';
+ import '../network/relay_repository.dart';
+@@ -332,13 +334,45 @@ class _AppLockScreenState extends ConsumerState<_AppLockScreen> {
+   }
+ }
+ 
+-/// Floating-capsule navigation shell (Telegram-style pill bar):
+-///  0: Chats (with total unread badge) + stories/notes tray
+-///  1: Instants (first-class feed tab, Instagram-style)
++/// One shell page that survives being swiped away from.
++///
++/// Without this the [PageView] disposes a page once it is more than one screen
++/// away, and coming back to Chats would rebuild the list, re-run its streams
++/// and lose the scroll position.
++class _TabPage extends StatefulWidget {
++  const _TabPage({required this.child});
++
++  final Widget child;
++
++  @override
++  State<_TabPage> createState() => _TabPageState();
++}
++
++class _TabPageState extends State<_TabPage> with AutomaticKeepAliveClientMixin {
++  @override
++  bool get wantKeepAlive => true;
++
++  @override
++  Widget build(BuildContext context) {
++    super.build(context);
++    return widget.child;
++  }
++}
++
++/// Floating-capsule navigation shell (Telegram-style pill bar), five pages:
++///  0: Chats
++///  1: Groups (with the 24h statuses merged in at the top)
+ ///  2: Calls
+-///  3: Profile (avatar destination)
+-/// Communities/Groups/Stories live on inside Chats via the hub button.
+-/// The single Gemini assistant lives pinned inside the Chats tab.
++///  3: Search (find friends by username, phone or contact)
++///  4: Profile (avatar destination)
++///
++/// The pages live in a [PageView], so a horizontal swipe moves between them
++/// the way a page moves, and tapping the pill animates to the same place. Each
++/// page is kept alive, so a swipe back to Chats finds the list where it was.
++///
++/// Instants is not a page any more: it is a popup over the Chats screen.
++/// Communities live on inside Groups. The single assistant lives pinned
++/// inside the Chats tab.
+ class MainNavigationShell extends ConsumerStatefulWidget {
+   const MainNavigationShell({super.key});
+ 
+@@ -348,6 +382,40 @@ class MainNavigationShell extends ConsumerStatefulWidget {
+ 
+ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
+   int _tabIndex = 0;
++  final PageController _pages = PageController();
++
++  /// The five pages, in the order the bar shows them.
++  static const List<({IconData icon, String label})> _destinations = [
++    (icon: Icons.chat_bubble_outline_rounded, label: 'Chats'),
++    (icon: Icons.group_outlined, label: 'Groups'),
++    (icon: Icons.call_outlined, label: 'Calls'),
++    (icon: Icons.search_rounded, label: 'Search'),
++    (icon: Icons.person_outline_rounded, label: 'Profile'),
++  ];
++
++  @override
++  void dispose() {
++    _pages.dispose();
++    super.dispose();
++  }
++
++  /// Tapping the bar moves the page, not just the highlight: the same motion
++  /// a swipe produces, so the two ways of changing page feel like one thing.
++  void _select(int index) {
++    if (index == _tabIndex) return;
++    setState(() => _tabIndex = index);
++    if (!_pages.hasClients) return;
++    _pages.animateToPage(
++      index,
++      duration: MotionSpec.select,
++      curve: MotionSpec.selectCurve,
++    );
++  }
++
++  void _onSwipe(int index) {
++    if (index == _tabIndex) return;
++    setState(() => _tabIndex = index);
++  }
+ 
+   @override
+   Widget build(BuildContext context) {
+@@ -370,13 +438,23 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
+             removeBottom: true,
+             child: Scaffold(
+               extendBody: true,
+-              body: IndexedStack(
+-                index: _tabIndex,
++              body: PageView(
++                controller: _pages,
++                onPageChanged: _onSwipe,
++                // The pages are whole screens with their own horizontal
++                // gestures only where they want them; the page itself snaps.
++                physics: const PageScrollPhysics(),
+                 children: const [
+-                  ChatListScreen(),
+-                  InstantsFeedScreen(),
+-                  CallsScreen(),
+-                  ProfileScreen(),
++                  _TabPage(child: ChatListScreen()),
++                  _TabPage(
++                    child: GroupsScreen(
++                      statusStrip: StatusStrip(),
++                      showDiscover: false,
++                    ),
++                  ),
++                  _TabPage(child: CallsScreen()),
++                  _TabPage(child: FindFriendsScreen()),
++                  _TabPage(child: ProfileScreen()),
+                 ],
+               ),
+             ),
+@@ -414,14 +492,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
+                             ),
+                             child: GlassNavPill(
+                               grouped: glass.glassActive,
+-                              items: const [
+-                                (icon: Icons.chat_bubble_outline_rounded, label: 'Chats'),
+-                                (icon: Icons.play_circle_outline_rounded, label: 'Instants'),
+-                                (icon: Icons.call_outlined, label: 'Calls'),
+-                                (icon: Icons.person_outline_rounded, label: 'Profile'),
+-                              ],
++                              items: _destinations,
+                               selectedIndex: _tabIndex,
+-                              onSelected: (i) => setState(() => _tabIndex = i),
++                              onSelected: _select,
+                             ),
+                           ),
+                         ),
+diff --git a/flutter_app/lib/features/calls/calls_screen.dart b/flutter_app/lib/features/calls/calls_screen.dart
+index 83ea004..608456b 100644
+--- a/flutter_app/lib/features/calls/calls_screen.dart
++++ b/flutter_app/lib/features/calls/calls_screen.dart
+@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
+ 
+ import '../../core/auth/user_friendly_error.dart';
+ import '../../core/db/app_database.dart';
++import '../../core/net/fetch_timeout.dart';
+ import '../../core/glass/liquid_glass_surface.dart';
+ import '../../core/network/relay_repository.dart';
+ import '../../core/network/webrtc_p2p_service.dart';
+@@ -112,13 +113,16 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
+         // The contact list is secondary: calls still load without it.
+       }
+       final supabase = ref.read(supabaseServiceProvider);
+-      await supabase.ensureInitialized();
+-      final rows = await supabase.client
+-          .from('calls')
+-          .select()
+-          .or('caller_id.eq.${me.uid},callee_id.eq.${me.uid}')
+-          .order('created_at', ascending: false)
+-          .limit(60);
++      await withFetchTimeout(supabase.ensureInitialized(), label: 'calls');
++      final rows = await withFetchTimeout(
++        supabase.client
++            .from('calls')
++            .select()
++            .or('caller_id.eq.${me.uid},callee_id.eq.${me.uid}')
++            .order('created_at', ascending: false)
++            .limit(60),
++        label: 'calls',
++      );
+       final list = (rows as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+ 
+       final relay = ref.read(relayRepositoryProvider);
+@@ -153,6 +157,13 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
+       _profiles[uid]?['username'] as String? ??
+       (_isArabic ? 'مستخدم' : 'User');
+ 
++  /// Pull-to-refresh. Same fetch as first load, and it works from the failure
++  /// state: clearing the error first means the retry is the pull itself.
++  Future<void> _refresh() async {
++    if (mounted) setState(() => _error = null);
++    await _load();
++  }
++
+   /// Retry from the failure state: clear the error, show the skeleton, reload
+   /// through the existing [_load].
+   Future<void> _retry() async {
+@@ -362,7 +373,13 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
+         onPressed: () => _pickContactAndCall(),
+         child: const Icon(Icons.add_call, color: DarkTrust.canvas),
+       ),
+-      body: ListView(
++      body: RefreshIndicator(
++        color: DarkTrust.accent,
++        onRefresh: _refresh,
++        child: ListView(
++        // Always scrollable so a pull works from the failure and empty states
++        // as well: the pull is the way out of a stuck screen.
++        physics: const AlwaysScrollableScrollPhysics(),
+         // Clears the floating glass navigation pill.
+         padding: const EdgeInsets.only(bottom: 116),
+         children: [
+@@ -448,6 +465,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
+                 ),
+           ],
+         ],
++        ),
+       ),
+     );
+   }
+diff --git a/flutter_app/lib/features/chats/chat_list_screen.dart b/flutter_app/lib/features/chats/chat_list_screen.dart
+index 112bc1f..318eb7f 100644
+--- a/flutter_app/lib/features/chats/chat_list_screen.dart
++++ b/flutter_app/lib/features/chats/chat_list_screen.dart
+@@ -1,3 +1,5 @@
++import 'dart:async';
++
+ import 'package:drift/drift.dart' show Value;
+ import 'package:material_ui/material_ui.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+@@ -18,7 +20,7 @@ import '../settings/settings_screen.dart';
+ import '../social/friend_service.dart';
+ import '../ai/gemini_chat_screen.dart';
+ import '../social/notes_widget.dart';
+-import '../social/stories_screen.dart';
++import '../social/instants_popup.dart';
+ import 'chat_screen.dart';
+ import 'editorial_chat_list.dart';
+ import 'find_friends_screen.dart';
+@@ -118,6 +120,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+   final Map<String, DateTime> _mutedUntil = {};
+   List<Map<String, dynamic>> _remoteUsers = [];
+ 
++  /// How many Instants this device has not shown yet. Zero also means "the
++  /// count could not be read", which is why it never blocks anything.
++  int _unseenInstants = 0;
++
+   // Streams are created once and reused: StreamBuilder resubscribes whenever
+   // the stream instance differs, so building them in build() re-ran the query
+   // and re-emitted the list on every parent rebuild.
+@@ -160,6 +166,42 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+     // written but never read back, so archived chats reappeared after a
+     // restart.
+     _loadArchiveMuteState();
++    unawaited(_loadUnseenInstants());
++  }
++
++  Future<void> _loadUnseenInstants() async {
++    final count = await unseenInstantsCount(ref.read(appDatabaseProvider));
++    if (mounted && count != _unseenInstants) {
++      setState(() => _unseenInstants = count);
++    }
++  }
++
++  /// Pull-to-refresh for the list and everything it carries.
++  ///
++  /// The list itself is a live local stream, so the honest refresh is to drop
++  /// the cached streams (a new stream re-runs the query), re-read the device's
++  /// archive state, re-run the notes fetch behind the tray, and re-run the
++  /// remote search if one is open. It never throws: a pull that fails still
++  /// leaves the list usable.
++  Future<void> _refresh() async {
++    setState(() {
++      _accountsStream = null;
++      _contactsStream = null;
++      _contactsUid = null;
++      _openConversationsStream = null;
++      _lockedConversationsStream = null;
++      _conversationsUid = null;
++    });
++    await _loadArchiveMuteState();
++    ref.read(notesRefreshProvider.notifier).state++;
++    unawaited(_loadUnseenInstants());
++    final query = _searchCtrl.text.trim();
++    if (query.isNotEmpty) {
++      final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
++      if (me != null) await _onSearchChanged(query, me.uid);
++    }
++    // Give the fresh streams a beat to emit before the indicator retracts.
++    await Future<void>.delayed(const Duration(milliseconds: 400));
+   }
+ 
+   @override
+@@ -558,11 +600,33 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                   MaterialPageRoute<void>(builder: (_) => const CommunitiesHubScreen()),
+                 ),
+               ),
++              // Instants is a popup here now, not a tab: you glance once,
++              // leave a reaction, and it is done. The dot is only for posts
++              // this device has not shown yet.
+               IconButton(
+-                tooltip: 'Camera',
+-                icon: const Icon(Icons.camera_alt_outlined),
+-                onPressed: () => Navigator.of(context).push(
+-                  MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
++                tooltip: 'Instants',
++                onPressed: () async {
++                  await InstantsPopup.show(context);
++                  await _loadUnseenInstants();
++                },
++                icon: Stack(
++                  clipBehavior: Clip.none,
++                  children: [
++                    const Icon(Icons.bolt_rounded),
++                    if (_unseenInstants > 0)
++                      Positioned(
++                        right: -1,
++                        top: -1,
++                        child: Container(
++                          width: 8,
++                          height: 8,
++                          decoration: BoxDecoration(
++                            color: editorial.accent,
++                            shape: BoxShape.circle,
++                          ),
++                        ),
++                      ),
++                  ],
+                 ),
+               ),
+               PopupMenuButton<String>(
+@@ -791,7 +855,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+ 
+               // Active / Pinned / Locked Conversations List
+               Expanded(
+-                child: StreamBuilder<List<Contact>>(
++                child: RefreshIndicator(
++                  color: editorial.accent,
++                  backgroundColor: editorial.paper,
++                  onRefresh: _refresh,
++                  child: StreamBuilder<List<Contact>>(
+                   stream: _contactStream(me.uid),
+                   builder: (context, contactSnap) {
+                     final contactMap = {
+@@ -905,6 +973,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                       },
+                     );
+                   },
++                  ),
+                 ),
+               ),
+             ],
+diff --git a/flutter_app/lib/features/chats/editorial_chat_list.dart b/flutter_app/lib/features/chats/editorial_chat_list.dart
+index 0ca2c61..cf11a54 100644
+--- a/flutter_app/lib/features/chats/editorial_chat_list.dart
++++ b/flutter_app/lib/features/chats/editorial_chat_list.dart
+@@ -65,6 +65,9 @@ class EditorialChatList extends StatelessWidget {
+         children: [
+           CustomScrollView(
+         controller: scrollController,
++        // Always scrollable: the list is what the chat screen's pull-to-refresh
++        // attaches to, and an empty or short list must still accept the pull.
++        physics: const AlwaysScrollableScrollPhysics(),
+         slivers: [
+           if (leading != null)
+             SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 4), child: leading)),
+diff --git a/flutter_app/lib/features/settings/settings_pages.dart b/flutter_app/lib/features/settings/settings_pages.dart
+index 7e528bf..af4f09c 100644
+--- a/flutter_app/lib/features/settings/settings_pages.dart
++++ b/flutter_app/lib/features/settings/settings_pages.dart
+@@ -8,8 +8,6 @@ import 'package:qr_flutter/qr_flutter.dart';
+ import 'package:share_plus/share_plus.dart';
+ 
+ import '../../core/db/app_database.dart';
+-import '../../core/glass/glass_settings.dart';
+-import '../../core/glass/glass_tier.dart';
+ import '../../core/network/relay_repository.dart';
+ import '../../core/router/app_router.dart';
+ import '../../core/security/security_service.dart';
+@@ -18,6 +16,7 @@ import '../../core/widgets/home_widget_service.dart';
+ import '../auth/account_switcher.dart';
+ import '../migration/migration_and_import_screen.dart';
+ import 'settings_ui.dart';
++import '../../core/config/giphy_key.dart';
+ 
+ /// The Settings sub-pages, one per section of the index.
+ ///
+@@ -49,13 +48,16 @@ class SettingsAccountPage extends ConsumerWidget {
+           title: tr(context, ar: 'مفتاح GIPHY المجاني', en: 'GIPHY free API key'),
+           subtitle: tr(context, ar: 'يفعّل البحث عن الصور المتحركة في استوديو الملصقات', en: 'Enables GIF search in the sticker and GIF studio'),
+           onTap: () async {
+-            final existing = await db.settingsDao.getString('byo_giphy_key') ?? '';
++            // Shows the built-in key as already set, so the field is never
++            // empty on a fresh install.
++            final existing =
++                resolveGiphyKey(await db.settingsDao.getString(kGiphyKeySetting));
+             if (!context.mounted) return;
+             await _editKeyDialog(
+               context,
+               title: tr(context, ar: 'مفتاح GIPHY', en: 'GIPHY API key'),
+               current: existing,
+-              onSave: (v) => db.settingsDao.setString('byo_giphy_key', v),
++              onSave: (v) => db.settingsDao.setString(kGiphyKeySetting, v),
+             );
+           },
+         ),
+@@ -392,7 +394,7 @@ class SettingsChatsPage extends StatelessWidget {
+       children: [
+         SettingsRow(
+           title: tr(context, ar: 'المظهر', en: 'Appearance'),
+-          subtitle: tr(context, ar: 'السمة، الزجاج، ودجات الشاشة الرئيسية', en: 'Theme, glass, home screen widgets'),
++          subtitle: tr(context, ar: 'السمة وودجات الشاشة الرئيسية', en: 'Theme and home screen widgets'),
+           onTap: () => _push(context, const SettingsAppearancePage()),
+         ),
+       ],
+@@ -407,7 +409,6 @@ class SettingsAppearancePage extends ConsumerWidget {
+   Widget build(BuildContext context, WidgetRef ref) {
+     final db = ref.read(appDatabaseProvider);
+     final mode = ref.watch(themeModeProvider);
+-    final glass = ref.watch(glassSettingsProvider);
+     final ar = isArabic(context);
+ 
+     Widget themeRow(ThemeMode m, String arText, String enText) => SettingsRow(
+@@ -429,27 +430,6 @@ class SettingsAppearancePage extends ConsumerWidget {
+         // Only the choices that do something are offered.
+         themeRow(ThemeMode.system, 'حسب النظام', 'System'),
+         themeRow(ThemeMode.dark, 'داكن', 'Dark'),
+-        SettingsLabel(tr(context, ar: 'المؤثرات', en: 'Effects')),
+-        SettingsSwitchRow(
+-          title: tr(context, ar: 'تقليل المؤثرات البصرية', en: 'Reduce visual effects'),
+-          subtitle: tr(context, ar: 'أسطح مسطحة بتصميم Material 3، بدون زجاج', en: 'Flat Material 3 surfaces, no glass'),
+-          value: glass.reduceEffects,
+-          onChanged: (v) => glass.reduceEffects = v,
+-        ),
+-        SettingsLabel(tr(context, ar: 'جودة الزجاج', en: 'Glass quality')),
+-        for (final tier in GlassTier.values)
+-          SettingsRow(
+-            title: _tierLabel(tier, ar),
+-            subtitle: _tierDetail(tier, ar),
+-            onTap: glass.reduceEffects ? null : () => glass.setTier(tier),
+-            trailing: glass.tier == tier
+-                ? Icon(Icons.check, color: EditorialTokens.of(context).accent, size: 22)
+-                : const SizedBox(width: 22),
+-          ),
+-        if (glass.reduceEffects)
+-          SettingsNote(tr(context, ar: 'الأسطح مسطحة الآن، لذا لا يغيّر اختيار الجودة شيئًا.', en: 'Surfaces are flat right now, so the quality choice does not change anything.')),
+-        SettingsLabel(tr(context, ar: 'الأداء', en: 'Performance')),
+-        _GlassDiagnostics(ar: ar),
+         SettingsLabel(tr(context, ar: 'الشاشة الرئيسية', en: 'Home screen')),
+         SettingsRow(
+           title: tr(context, ar: 'مزامنة الودجات الآن', en: 'Sync widgets now'),
+@@ -464,52 +444,6 @@ class SettingsAppearancePage extends ConsumerWidget {
+   }
+ }
+ 
+-String _tierLabel(GlassTier t, bool ar) => switch (t) {
+-      GlassTier.full => ar ? 'كاملة' : 'Full',
+-      GlassTier.reduced => ar ? 'مخفضة' : 'Reduced',
+-      GlassTier.staticTexture => ar ? 'ثابتة' : 'Static',
+-    };
+-
+-String _tierDetail(GlassTier t, bool ar) => switch (t) {
+-      GlassTier.full => ar ? 'كل سطح يقرأ الخلفية' : 'Every surface samples the backdrop',
+-      GlassTier.reduced => ar ? 'زجاج بدون دمج ولا حركة هندسية' : 'Glass without the blend group or geometry motion',
+-      GlassTier.staticTexture => ar ? 'نسيج زجاجي جاهز، بدون قراءة الخلفية' : 'A baked glass texture, no backdrop sampling',
+-    };
+-
+-
+-/// Live frame rate and the tier actually in force.
+-///
+-/// The value is the package's own estimate (mean frame time over the last 45
+-/// frames), not a guess, and it comes from the shared monitor the provider
+-/// owns, so the row never runs a timer of its own.
+-class _GlassDiagnostics extends ConsumerWidget {
+-  const _GlassDiagnostics({required this.ar});
+-
+-  final bool ar;
+-
+-  @override
+-  Widget build(BuildContext context, WidgetRef ref) {
+-    final glass = ref.watch(glassSettingsProvider);
+-    // The provider owns the monitor's lifecycle (it starts it and stops it on
+-    // dispose). This row never starts or stops it and runs no timer of its
+-    // own: it reads the estimate once per build, which is enough for a
+-    // diagnostic. A periodic Timer here kept pumpAndSettle-based widget tests
+-    // spinning forever.
+-    final monitor = ref.watch(glassMonitorProvider);
+-    final fps = monitor.estimatedFps;
+-    final refraction = glass.realGlass.value;
+-    final state = glass.reduceEffects
+-        ? (ar ? 'مسطح' : 'Flat')
+-        : _tierLabel(glass.tier, ar);
+-    final suffix = refraction == false
+-        ? (ar ? ' · بدون انكسار' : ' · no refraction')
+-        : '';
+-    return SettingsRow(
+-      title: ar ? 'معدل الإطارات' : 'Live frame rate',
+-      subtitle: '${fps.round()} fps · $state$suffix',
+-    );
+-  }
+-}
+ 
+ // ---------------------------------------------------------- Notifications
+ 
+diff --git a/flutter_app/lib/features/social/groups/groups_screen.dart b/flutter_app/lib/features/social/groups/groups_screen.dart
+index bdcc6d5..22a5f22 100644
+--- a/flutter_app/lib/features/social/groups/groups_screen.dart
++++ b/flutter_app/lib/features/social/groups/groups_screen.dart
+@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ 
+ import '../../../core/auth/user_friendly_error.dart';
+ import '../../../core/db/app_database.dart';
++import '../../../core/net/fetch_timeout.dart';
+ import '../../../core/supabase/supabase_service.dart';
+ import '../../../core/theme/editorial_tokens.dart';
+ import '../../../core/widgets/editorial_states.dart';
+@@ -217,13 +218,29 @@ class _EntryRow extends StatelessWidget {
+ /// Groups (up to 256 members) backed by Supabase `conversations` +
+ /// `conversation_members`, with Admin roles and group settings.
+ class GroupsScreen extends ConsumerStatefulWidget {
+-  const GroupsScreen({super.key, this.embedded = false});
++  const GroupsScreen({
++    super.key,
++    this.embedded = false,
++    this.statusStrip,
++    this.showDiscover,
++  });
+ 
+   /// True when a parent screen already supplies the title and navigation (the
+   /// Communities hub tab). Drops the dateline and 56pt title and keeps only the
+   /// new-group action, so the header does not stack under the hub's app bar.
+   final bool embedded;
+ 
++  /// Content pinned under the title, above the group list. The shell passes the
++  /// 24h statuses here: Groups is where statuses live now.
++  final Widget? statusStrip;
++
++  /// Whether the Discover rows (Communities, Find friends) are shown. Null
++  /// follows [embedded]; the shell hides them because it has its own
++  /// destinations for both.
++  final bool? showDiscover;
++
++  bool get _discoverVisible => showDiscover ?? !embedded;
++
+   @override
+   ConsumerState<GroupsScreen> createState() => _GroupsScreenState();
+ }
+@@ -246,11 +263,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+     try {
+       final me = await _me();
+       if (me == null) return;
+-      await supabaseService.ensureInitialized();
+-      final memberships = await supabaseService.client
+-          .from('conversation_members')
+-          .select('conversation_id')
+-          .eq('user_id', me.uid);
++      await withFetchTimeout(supabaseService.ensureInitialized(), label: 'groups');
++      final memberships = await withFetchTimeout(
++        supabaseService.client
++            .from('conversation_members')
++            .select('conversation_id')
++            .eq('user_id', me.uid),
++        label: 'groups',
++      );
+       final ids = (memberships as List)
+           .map((r) => (r as Map)['conversation_id'] as String)
+           .toList();
+@@ -263,19 +283,25 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+         }
+         return;
+       }
+-      final convs = await supabaseService.client
+-          .from('conversations')
+-          .select()
+-          .inFilter('id', ids)
+-          .eq('kind', 'group')
+-          .order('created_at', ascending: false);
++      final convs = await withFetchTimeout(
++        supabaseService.client
++            .from('conversations')
++            .select()
++            .inFilter('id', ids)
++            .eq('kind', 'group')
++            .order('created_at', ascending: false),
++        label: 'groups',
++      );
+       final entries = <_GroupEntry>[];
+       for (final row in convs as List) {
+         final map = Map<String, dynamic>.from(row as Map);
+-        final members = await supabaseService.client
+-            .from('conversation_members')
+-            .select('user_id, role')
+-            .eq('conversation_id', map['id']);
++        final members = await withFetchTimeout(
++          supabaseService.client
++              .from('conversation_members')
++              .select('user_id, role')
++              .eq('conversation_id', map['id']),
++          label: 'groups',
++        );
+         entries.add(_GroupEntry(
+           map,
+           (members as List).map((m) => Map<String, dynamic>.from(m as Map)).toList(),
+@@ -297,6 +323,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+     }
+   }
+ 
++  /// Pull-to-refresh: re-runs the same fetch the screen started with. Rows
++  /// already on screen stay while it runs, so a failed refresh never blanks a
++  /// list the person can still use.
++  Future<void> _refresh() async {
++    if (mounted) setState(() => _error = null);
++    await _load();
++  }
++
+   /// Retry from the failure state: clear the error, show the skeleton, reload.
+   Future<void> _retry() async {
+     setState(() {
+@@ -572,7 +606,15 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+           backgroundColor: t.paper,
+           body: SafeArea(
+             bottom: false,
+-            child: CustomScrollView(
++            child: RefreshIndicator(
++              color: t.accent,
++              backgroundColor: t.paper,
++              onRefresh: _refresh,
++              child: CustomScrollView(
++              // Always scrollable so the pull works from the failure and empty
++              // states too: a stuck screen recovers by pulling, not by force
++              // quitting the app.
++              physics: const AlwaysScrollableScrollPhysics(),
+               slivers: [
+                 if (widget.embedded)
+                   SliverToBoxAdapter(
+@@ -622,6 +664,8 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+                       ),
+                     ),
+                   ),
++                if (widget.statusStrip != null)
++                  SliverToBoxAdapter(child: widget.statusStrip!),
+                 SliverToBoxAdapter(
+                   child: Divider(
+                     height: EditorialTokens.dividerThickness,
+@@ -635,9 +679,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+                   child: Column(
+                     crossAxisAlignment: CrossAxisAlignment.start,
+                     children: [
+-                      _SectionLabel(_t(context, 'DISCOVER', 'اكتشف')),
++                      if (widget._discoverVisible)
++                        _SectionLabel(_t(context, 'DISCOVER', 'اكتشف')),
+                       // The hub already has a Communities tab.
+-                      if (!widget.embedded)
++                      if (widget._discoverVisible)
+                         _EntryRow(
+                           title: _t(context, 'Communities', 'المجتمعات'),
+                           subtitle: _t(context, 'Large communities with channels', 'مجتمعات كبيرة بقنوات فرعية'),
+@@ -645,13 +690,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+                             MaterialPageRoute<void>(builder: (_) => const CommunitiesScreen()),
+                           ),
+                         ),
+-                      _EntryRow(
+-                        title: _t(context, 'Find friends', 'إضافة أصدقاء'),
+-                        subtitle: _t(context, 'By username, phone or contact', 'باسم المستخدم أو الهاتف أو جهات الاتصال'),
+-                        onTap: () => Navigator.of(context).push(
+-                          MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
++                      if (widget._discoverVisible)
++                        _EntryRow(
++                          title: _t(context, 'Find friends', 'إضافة أصدقاء'),
++                          subtitle: _t(context, 'By username, phone or contact', 'باسم المستخدم أو الهاتف أو جهات الاتصال'),
++                          onTap: () => Navigator.of(context).push(
++                            MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
++                          ),
+                         ),
+-                      ),
+                       _SectionLabel(_t(context, 'YOUR GROUPS', 'مجموعاتك')),
+                     ],
+                   ),
+@@ -700,6 +746,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+                   child: SizedBox(height: EditorialTokens.listBottomPadding),
+                 ),
+               ],
++              ),
+             ),
+           ),
+         );
+diff --git a/flutter_app/lib/features/social/instants_feed_screen.dart b/flutter_app/lib/features/social/instants_feed_screen.dart
+deleted file mode 100644
+index d23ef3c..0000000
+--- a/flutter_app/lib/features/social/instants_feed_screen.dart
++++ /dev/null
+@@ -1,230 +0,0 @@
+-import 'package:material_ui/material_ui.dart';
+-import 'package:flutter_riverpod/flutter_riverpod.dart';
+-import 'package:intl/intl.dart';
+-
+-import '../../core/db/app_database.dart';
+-import '../../core/supabase/supabase_service.dart';
+-import '../../core/theme/app_theme.dart';
+-import '../../core/widgets/user_avatar.dart';
+-
+-/// Posts / "Instants" lightweight social feed backed by Supabase `instants_posts`.
+-class InstantsFeedScreen extends ConsumerStatefulWidget {
+-  const InstantsFeedScreen({super.key});
+-
+-  @override
+-  ConsumerState<InstantsFeedScreen> createState() => _InstantsFeedScreenState();
+-}
+-
+-class _InstantsFeedScreenState extends ConsumerState<InstantsFeedScreen> {
+-  final _postCtrl = TextEditingController();
+-  bool _posting = false;
+-  List<Map<String, dynamic>> _posts = [];
+-  bool _loading = true;
+-
+-  @override
+-  void initState() {
+-    super.initState();
+-    _load();
+-  }
+-
+-  @override
+-  void dispose() {
+-    _postCtrl.dispose();
+-    super.dispose();
+-  }
+-
+-  Future<void> _load() async {
+-    try {
+-      await supabaseService.ensureInitialized();
+-      final rows = await supabaseService.client
+-          .from('instants_posts')
+-          .select('*, profiles!instants_posts_author_id_fkey(username, display_name, avatar_url)')
+-          .order('created_at', ascending: false)
+-          .limit(50);
+-      if (mounted) {
+-        setState(() {
+-          _posts = (rows as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+-          _loading = false;
+-        });
+-      }
+-    } catch (_) {
+-      // Fallback: plain select without the profile join.
+-      try {
+-        final rows = await supabaseService.client
+-            .from('instants_posts')
+-            .select()
+-            .order('created_at', ascending: false)
+-            .limit(50);
+-        if (mounted) {
+-          setState(() {
+-            _posts = (rows as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+-            _loading = false;
+-          });
+-        }
+-      } catch (_) {
+-        if (mounted) setState(() => _loading = false);
+-      }
+-    }
+-  }
+-
+-  Future<void> _publishInstant(LocalAccount me) async {
+-    final text = _postCtrl.text.trim();
+-    if (text.isEmpty) return;
+-
+-    setState(() => _posting = true);
+-    try {
+-      await supabaseService.ensureInitialized();
+-      await supabaseService.client.from('instants_posts').insert({
+-        'author_id': me.uid,
+-        'text': text,
+-        'like_count': 0,
+-      });
+-      _postCtrl.clear();
+-      _load();
+-    } finally {
+-      if (mounted) setState(() => _posting = false);
+-    }
+-  }
+-
+-  Future<void> _like(Map<String, dynamic> post) async {
+-    final id = post['id'] as String?;
+-    if (id == null) return;
+-    final likes = (post['like_count'] as int? ?? 0) + 1;
+-    setState(() => post['like_count'] = likes);
+-    try {
+-      await supabaseService.client.rpc('like_instant', params: {'p_post_id': id});
+-    } catch (_) {}
+-  }
+-
+-  Future<void> _delete(Map<String, dynamic> post) async {
+-    final id = post['id'] as String?;
+-    if (id == null) return;
+-    try {
+-      await supabaseService.client.from('instants_posts').delete().eq('id', id);
+-      _load();
+-    } catch (_) {}
+-  }
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final db = ref.watch(appDatabaseProvider);
+-    final theme = Theme.of(context);
+-
+-    return FutureBuilder<LocalAccount?>(
+-      future: db.accountsDao.getActiveAccount(),
+-      builder: (context, accSnap) {
+-        final me = accSnap.data;
+-        if (me == null) return const Center(child: CircularProgressIndicator());
+-
+-        return Scaffold(
+-          appBar: AppBar(title: const Text('Instants Feed')),
+-          body: Column(
+-            children: [
+-              Padding(
+-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+-                child: FlatSurfaceCard(
+-                  padding: const EdgeInsets.all(12),
+-                  child: Column(
+-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+-                    children: [
+-                      TextField(
+-                        controller: _postCtrl,
+-                        maxLines: 3,
+-                        maxLength: 500,
+-                        decoration: const InputDecoration(
+-                          hintText: 'Share an Instant update with your network...',
+-                          border: InputBorder.none,
+-                          filled: false,
+-                        ),
+-                      ),
+-                      Align(
+-                        alignment: Alignment.centerRight,
+-                        child: FilledButton.icon(
+-                          onPressed: _posting ? null : () => _publishInstant(me),
+-                          icon: const Icon(Icons.send_rounded, size: 16),
+-                          label: const Text('Post Instant'),
+-                        ),
+-                      ),
+-                    ],
+-                  ),
+-                ),
+-              ),
+-              Expanded(
+-                child: _loading
+-                    ? const Center(child: CircularProgressIndicator())
+-                    : _posts.isEmpty
+-                        ? const Center(child: Text('No Instants posted yet.'))
+-                        : ListView.separated(
+-                            // Clears the floating glass navigation pill.
+-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 116),
+-                            itemCount: _posts.length,
+-                            separatorBuilder: (_, __) => const SizedBox(height: 10),
+-                            itemBuilder: (_, i) {
+-                              final d = _posts[i];
+-                              final profile = d['profiles'] as Map<String, dynamic>?;
+-                              final isMine = d['author_id'] == me.uid;
+-                              final ts = DateTime.tryParse(d['created_at'] as String? ?? '')?.toLocal() ??
+-                                  DateTime.now();
+-                              final likes = d['like_count'] as int? ?? 0;
+-
+-                              return FlatSurfaceCard(
+-                                child: Column(
+-                                  crossAxisAlignment: CrossAxisAlignment.start,
+-                                  children: [
+-                                    Row(
+-                                      children: [
+-                                        UserAvatar(
+-                                          avatar: profile?['avatar_url'] as String? ?? '🦊',
+-                                          radius: 18,
+-                                          backgroundColor: theme.colorScheme.surfaceContainerHigh,
+-                                        ),
+-                                        const SizedBox(width: 10),
+-                                        Expanded(
+-                                          child: Column(
+-                                            crossAxisAlignment: CrossAxisAlignment.start,
+-                                            children: [
+-                                              Text(
+-                                                profile?['display_name'] as String? ?? 'User',
+-                                                style: const TextStyle(fontWeight: FontWeight.w700),
+-                                              ),
+-                                              Text(
+-                                                '@${profile?['username'] ?? 'user'} · ${DateFormat.yMMMd().add_jm().format(ts)}',
+-                                                style: theme.textTheme.labelSmall?.copyWith(
+-                                                  color: theme.colorScheme.onSurfaceVariant,
+-                                                ),
+-                                              ),
+-                                            ],
+-                                          ),
+-                                        ),
+-                                        if (isMine)
+-                                          IconButton(
+-                                            icon: const Icon(Icons.delete_outline_rounded, size: 20),
+-                                            onPressed: () => _delete(d),
+-                                          ),
+-                                      ],
+-                                    ),
+-                                    const SizedBox(height: 10),
+-                                    Text(d['text'] as String? ?? '', style: const TextStyle(fontSize: 15)),
+-                                    const SizedBox(height: 8),
+-                                    Row(
+-                                      children: [
+-                                        TextButton.icon(
+-                                          onPressed: () => _like(d),
+-                                          icon: const Icon(Icons.favorite_border_rounded, size: 18),
+-                                          label: Text('$likes'),
+-                                        ),
+-                                      ],
+-                                    ),
+-                                  ],
+-                                ),
+-                              );
+-                            },
+-                          ),
+-              ),
+-            ],
+-          ),
+-        );
+-      },
+-    );
+-  }
+-}
+diff --git a/flutter_app/lib/features/social/instants_popup.dart b/flutter_app/lib/features/social/instants_popup.dart
+new file mode 100644
+index 0000000..8b7f325
+--- /dev/null
++++ b/flutter_app/lib/features/social/instants_popup.dart
+@@ -0,0 +1,646 @@
++import 'dart:convert';
++
++import 'package:material_ui/material_ui.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:intl/intl.dart';
++
++import '../../core/db/app_database.dart';
++import '../../core/net/fetch_timeout.dart';
++import '../../core/supabase/supabase_service.dart';
++import '../../core/theme/dark_trust.dart';
++
++/// What this device has already shown and how it reacted.
++///
++/// Instants are viewed once: the popup opens on what is new, and a post that
++/// has been seen does not come back. The record is local, like a read receipt
++/// on the device, and is capped so it cannot grow without bound.
++class InstantsSeen {
++  const InstantsSeen._();
++
++  static const String _seenKey = 'instants_seen_ids';
++  static const String _reactionKey = 'instants_reacted';
++  static const int _cap = 200;
++
++  static Future<List<String>> _readList(AppDatabase db, String key) async {
++    final raw = await db.settingsDao.getString(key);
++    if (raw == null || raw.isEmpty) return const [];
++    try {
++      final decoded = jsonDecode(raw);
++      if (decoded is List) return decoded.whereType<String>().toList();
++    } catch (_) {
++      // A corrupt record is treated as empty rather than crashing a screen.
++    }
++    return const [];
++  }
++
++  static Future<Set<String>> seen(AppDatabase db) async =>
++      (await _readList(db, _seenKey)).toSet();
++
++  static Future<void> markSeen(AppDatabase db, Iterable<String> ids) async {
++    if (ids.isEmpty) return;
++    final current = await _readList(db, _seenKey);
++    final merged = <String>[...ids, ...current.where((id) => !ids.contains(id))];
++    if (merged.length > _cap) merged.removeRange(_cap, merged.length);
++    await db.settingsDao.setString(_seenKey, jsonEncode(merged));
++  }
++
++  static Future<Map<String, String>> reactions(AppDatabase db) async {
++    final raw = await db.settingsDao.getString(_reactionKey);
++    if (raw == null || raw.isEmpty) return const {};
++    try {
++      final decoded = jsonDecode(raw);
++      if (decoded is Map) {
++        return {
++          for (final e in decoded.entries) e.key.toString(): e.value.toString(),
++        };
++      }
++    } catch (_) {
++      // Same rule as the seen list: bad data reads as no reactions.
++    }
++    return const {};
++  }
++
++  static Future<void> setReaction(AppDatabase db, String id, String emoji) async {
++    final current = await reactions(db);
++    current[id] = emoji;
++    final trimmed = current.entries.take(_cap).toList();
++    await db.settingsDao.setString(
++      _reactionKey,
++      jsonEncode({for (final e in trimmed) e.key: e.value}),
++    );
++  }
++}
++
++/// Loads the newest Instants and says how many of them this device has not
++/// shown yet. Used by the Chats screen for the dot on its entry point; any
++/// failure is "nothing new", never a blocking error.
++Future<List<Map<String, dynamic>>> fetchInstants({int limit = 30}) async {
++  await withFetchTimeout(
++    supabaseService.ensureInitialized(),
++    label: 'Instants',
++  );
++  final client = supabaseService.client;
++  try {
++    final rows = await withFetchTimeout(
++      client
++          .from('instants_posts')
++          .select('*, profiles!instants_posts_author_id_fkey(username, display_name, avatar_url)')
++          .order('created_at', ascending: false)
++          .limit(limit),
++      label: 'Instants',
++    );
++    return (rows as List)
++        .map((r) => Map<String, dynamic>.from(r as Map))
++        .toList();
++  } catch (_) {
++    // The profile join needs the foreign key; a database without it still
++    // has the posts themselves.
++    final rows = await withFetchTimeout(
++      client
++          .from('instants_posts')
++          .select()
++          .order('created_at', ascending: false)
++          .limit(limit),
++      label: 'Instants',
++    );
++    return (rows as List)
++        .map((r) => Map<String, dynamic>.from(r as Map))
++        .toList();
++  }
++}
++
++/// Number of Instants this device has not shown yet.
++Future<int> unseenInstantsCount(AppDatabase db) async {
++  try {
++    final posts = await fetchInstants(limit: 30);
++    final seen = await InstantsSeen.seen(db);
++    return posts
++        .map((p) => p['id'])
++        .whereType<String>()
++        .where((id) => !seen.contains(id))
++        .length;
++  } catch (_) {
++    return 0;
++  }
++}
++
++/// The Instants popup: a glance, a reaction, done.
++///
++/// It is deliberately not a feed page. It opens over whatever the person is
++/// looking at, shows the new Instants one at a time, lets them leave one
++/// reaction, and closes. What was shown is recorded on the way out.
++class InstantsPopup {
++  const InstantsPopup._();
++
++  static Future<void> show(BuildContext context) {
++    return showGeneralDialog<void>(
++      context: context,
++      barrierDismissible: true,
++      barrierLabel: 'Instants',
++      barrierColor: Colors.black.withValues(alpha: 0.55),
++      transitionDuration: const Duration(milliseconds: 240),
++      pageBuilder: (_, __, ___) => const _InstantsPopupPage(),
++      transitionBuilder: (context, animation, _, child) {
++        final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
++        return FadeTransition(
++          opacity: curved,
++          child: ScaleTransition(
++            scale: Tween<double>(begin: 0.94, end: 1).animate(curved),
++            child: child,
++          ),
++        );
++      },
++    );
++  }
++}
++
++class _InstantsPopupPage extends ConsumerStatefulWidget {
++  const _InstantsPopupPage();
++
++  @override
++  ConsumerState<_InstantsPopupPage> createState() => _InstantsPopupPageState();
++}
++
++class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
++  static const List<String> _emojis = ['❤️', '😂', '🔥', '👏', '😮'];
++
++  List<Map<String, dynamic>> _posts = const [];
++  Map<String, String> _reactions = const {};
++  bool _loading = true;
++  Object? _error;
++  int _index = 0;
++  String? _sentEmoji;
++  LocalAccount? _me;
++
++  bool get _isArabic =>
++      mounted && Localizations.localeOf(context).languageCode == 'ar';
++
++  @override
++  void initState() {
++    super.initState();
++    _load();
++  }
++
++  Future<void> _load() async {
++    setState(() {
++      _loading = true;
++      _error = null;
++    });
++    final db = ref.read(appDatabaseProvider);
++    try {
++      final posts = await fetchInstants();
++      _me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
++      final seen = await InstantsSeen.seen(db);
++      final reactions = await InstantsSeen.reactions(db);
++      // What is new comes first; a second open in the same session still has
++      // something to show rather than an empty popup.
++      final unseen = posts.where((p) => !seen.contains(p['id'])).toList();
++      final ordered = unseen.isEmpty ? posts : [...unseen, ...posts.where((p) => seen.contains(p['id']))];
++      if (!mounted) return;
++      setState(() {
++        _posts = ordered;
++        _reactions = reactions;
++        _loading = false;
++        _index = 0;
++      });
++      _markCurrentSeen();
++    } catch (e) {
++      if (!mounted) return;
++      setState(() {
++        _error = e;
++        _loading = false;
++      });
++    }
++  }
++
++  void _markCurrentSeen() {
++    if (_posts.isEmpty) return;
++    final id = _posts[_index.clamp(0, _posts.length - 1)]['id'];
++    if (id is String) {
++      InstantsSeen.markSeen(ref.read(appDatabaseProvider), [id]);
++    }
++  }
++
++  /// Posting still exists, it just lives where the popup is: one text box, no
++  /// feed page to land on afterwards.
++  Future<void> _compose() async {
++    final me = _me;
++    if (me == null) return;
++    final ctrl = TextEditingController();
++    final post = await showDialog<bool>(
++      context: context,
++      builder: (ctx) => AlertDialog(
++        backgroundColor: DarkTrust.surface,
++        title: Text(
++          _isArabic ? 'لقطة جديدة' : 'New Instant',
++          style: const TextStyle(color: DarkTrust.text),
++        ),
++        content: TextField(
++          controller: ctrl,
++          autofocus: true,
++          maxLines: 3,
++          maxLength: 500,
++          style: const TextStyle(color: DarkTrust.text),
++          decoration: InputDecoration(
++            hintText: _isArabic ? 'شارك تحديثًا مع شبكتك' : 'Share an update with your network',
++          ),
++        ),
++        actions: [
++          TextButton(
++            onPressed: () => Navigator.of(ctx).pop(false),
++            child: Text(_isArabic ? 'إلغاء' : 'Cancel'),
++          ),
++          FilledButton(
++            onPressed: () => Navigator.of(ctx).pop(true),
++            child: Text(_isArabic ? 'نشر' : 'Post'),
++          ),
++        ],
++      ),
++    );
++    final text = ctrl.text.trim();
++    ctrl.dispose();
++    if (post != true || text.isEmpty) return;
++    try {
++      await withFetchTimeout(
++        supabaseService.client.from('instants_posts').insert({
++          'author_id': me.uid,
++          'text': text,
++          'like_count': 0,
++        }),
++        label: 'Instant',
++      );
++      if (mounted) await _load();
++    } catch (_) {
++      if (mounted) {
++        ScaffoldMessenger.of(context).showSnackBar(
++          SnackBar(
++            content: Text(
++              _isArabic ? 'تعذّر النشر. حاول مرة أخرى.' : "Couldn't post. Try again.",
++            ),
++          ),
++        );
++      }
++    }
++  }
++
++  Future<void> _react(String emoji) async {
++    final post = _posts.isEmpty ? null : _posts[_index.clamp(0, _posts.length - 1)];
++    final id = post?['id'];
++    if (id is! String) return;
++    setState(() => _sentEmoji = emoji);
++    final db = ref.read(appDatabaseProvider);
++    await InstantsSeen.setReaction(db, id, emoji);
++    // The reaction is the app's existing one-per-post acknowledgement; the
++    // emoji itself stays on this device.
++    try {
++      await withFetchTimeout(
++        supabaseService.client.rpc('like_instant', params: {'p_post_id': id}),
++        label: 'Reaction',
++      );
++    } catch (_) {
++      // Offline or rate limited: the local record still shows the reaction.
++    }
++    if (!mounted) return;
++    await Future<void>.delayed(const Duration(milliseconds: 450));
++    if (!mounted) return;
++    _next();
++  }
++
++  void _next() {
++    if (_index + 1 >= _posts.length) {
++      Navigator.of(context).maybePop();
++      return;
++    }
++    setState(() {
++      _index += 1;
++      _sentEmoji = null;
++    });
++    _markCurrentSeen();
++  }
++
++  void _previous() {
++    if (_index == 0) return;
++    setState(() {
++      _index -= 1;
++      _sentEmoji = null;
++    });
++  }
++
++  Future<void> _close() async {
++    final db = ref.read(appDatabaseProvider);
++    await InstantsSeen.markSeen(db, _posts.map((p) => p['id']).whereType<String>());
++    if (mounted) Navigator.of(context).maybePop();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    return Center(
++      child: Padding(
++        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 40),
++        child: ConstrainedBox(
++          constraints: const BoxConstraints(maxWidth: 420),
++          child: Material(
++            color: Colors.transparent,
++            child: ClipRRect(
++              borderRadius: BorderRadius.circular(26),
++              child: Container(
++                decoration: BoxDecoration(
++                  color: DarkTrust.surface,
++                  borderRadius: BorderRadius.circular(26),
++                  border: Border.all(color: DarkTrust.hairline),
++                ),
++                child: RefreshIndicator(
++                  color: DarkTrust.accent,
++                  backgroundColor: DarkTrust.surface,
++                  onRefresh: _load,
++                  child: ListView(
++                    // Always scrollable so the pull works on the error state
++                    // and on a single short post too.
++                    physics: const AlwaysScrollableScrollPhysics(),
++                    padding: EdgeInsets.zero,
++                    children: [
++                      SizedBox(
++                        height: 520,
++                        child: _body(),
++                      ),
++                    ],
++                  ),
++                ),
++              ),
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++
++  Widget _body() {
++    if (_loading) {
++      return const Center(child: CircularProgressIndicator());
++    }
++    if (_error != null) {
++      return _ErrorState(
++        arabic: _isArabic,
++        message: _isArabic
++            ? 'تعذّر تحميل اللقطات.'
++            : "Couldn't load Instants.",
++        onRetry: _load,
++      );
++    }
++    if (_posts.isEmpty) {
++      return _EmptyState(arabic: _isArabic, onClose: _close);
++    }
++
++    final post = _posts[_index.clamp(0, _posts.length - 1)];
++    final profile = post['profiles'] as Map<String, dynamic>?;
++    final author = profile?['display_name'] as String? ??
++        profile?['username'] as String? ??
++        (profile == null ? (post['author_id'] as String? ?? '') : '');
++    final when = DateTime.tryParse(post['created_at'] as String? ?? '')?.toLocal();
++    final text = post['text'] as String? ?? '';
++    final reacted = _reactions[post['id']];
++
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        Padding(
++          padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
++          child: Row(
++            children: [
++              for (var i = 0; i < _posts.length.clamp(1, 8); i++)
++                Expanded(
++                  child: Padding(
++                    padding: const EdgeInsets.symmetric(horizontal: 2),
++                    child: Container(
++                      height: 2.5,
++                      decoration: BoxDecoration(
++                        color: i <= _index
++                            ? DarkTrust.accent
++                            : DarkTrust.hairline,
++                        borderRadius: BorderRadius.circular(2),
++                      ),
++                    ),
++                  ),
++                ),
++              IconButton(
++                tooltip: _isArabic ? 'لقطة جديدة' : 'New Instant',
++                icon: const Icon(Icons.edit_outlined, size: 20),
++                color: DarkTrust.text,
++                onPressed: _compose,
++              ),
++              IconButton(
++                tooltip: _isArabic ? 'إغلاق' : 'Close',
++                icon: const Icon(Icons.close_rounded, size: 20),
++                color: DarkTrust.text,
++                onPressed: _close,
++              ),
++            ],
++          ),
++        ),
++        Padding(
++          padding: const EdgeInsets.symmetric(horizontal: 16),
++          child: Row(
++            children: [
++              Container(
++                width: 34,
++                height: 34,
++                alignment: Alignment.center,
++                decoration: const BoxDecoration(
++                  color: DarkTrust.canvas,
++                  shape: BoxShape.circle,
++                ),
++                child: Text(
++                  (profile?['avatar_url'] as String?) ?? '🦊',
++                  style: const TextStyle(fontSize: 16),
++                ),
++              ),
++              const SizedBox(width: 10),
++              Expanded(
++                child: Column(
++                  crossAxisAlignment: CrossAxisAlignment.start,
++                  children: [
++                    Text(
++                      author.isEmpty ? (_isArabic ? 'مستخدم' : 'Someone') : author,
++                      maxLines: 1,
++                      overflow: TextOverflow.ellipsis,
++                      style: const TextStyle(
++                        color: DarkTrust.text,
++                        fontWeight: FontWeight.w700,
++                        fontSize: 14,
++                      ),
++                    ),
++                    if (when != null)
++                      Text(
++                        DateFormat.yMMMd().add_jm().format(when),
++                        style: TextStyle(
++                          color: DarkTrust.text.withValues(alpha: 0.55),
++                          fontSize: 11,
++                        ),
++                      ),
++                  ],
++                ),
++              ),
++            ],
++          ),
++        ),
++        Expanded(
++          child: GestureDetector(
++            behavior: HitTestBehavior.opaque,
++            onTapUp: (details) {
++              final width = context.size?.width ?? 0;
++              if (details.localPosition.dx < width / 3) {
++                _previous();
++              } else {
++                _next();
++              }
++            },
++            child: Padding(
++              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
++              child: Center(
++                child: SingleChildScrollView(
++                  child: Text(
++                    text,
++                    textAlign: TextAlign.center,
++                    style: const TextStyle(
++                      color: DarkTrust.text,
++                      fontSize: 22,
++                      height: 1.35,
++                      fontWeight: FontWeight.w600,
++                    ),
++                  ),
++                ),
++              ),
++            ),
++          ),
++        ),
++        if (_sentEmoji != null)
++          Padding(
++            padding: const EdgeInsets.only(bottom: 4),
++            child: Text(
++              _isArabic ? 'تم إرسال التفاعل $_sentEmoji' : 'Reaction sent $_sentEmoji',
++              textAlign: TextAlign.center,
++              style: TextStyle(color: DarkTrust.text.withValues(alpha: 0.6), fontSize: 12),
++            ),
++          ),
++        Padding(
++          padding: const EdgeInsets.fromLTRB(12, 6, 12, 14),
++          child: Row(
++            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
++            children: [
++              for (final emoji in _emojis)
++                _ReactionButton(
++                  emoji: emoji,
++                  selected: reacted == emoji,
++                  onTap: () => _react(emoji),
++                ),
++            ],
++          ),
++        ),
++      ],
++    );
++  }
++}
++
++class _ReactionButton extends StatelessWidget {
++  const _ReactionButton({
++    required this.emoji,
++    required this.selected,
++    required this.onTap,
++  });
++
++  final String emoji;
++  final bool selected;
++  final VoidCallback onTap;
++
++  @override
++  Widget build(BuildContext context) {
++    return Semantics(
++      button: true,
++      label: emoji,
++      child: InkResponse(
++        onTap: onTap,
++        radius: 26,
++        child: Container(
++          width: 44,
++          height: 44,
++          alignment: Alignment.center,
++          decoration: BoxDecoration(
++            color: selected
++                ? DarkTrust.accent.withValues(alpha: 0.18)
++                : Colors.transparent,
++            shape: BoxShape.circle,
++            border: Border.all(
++              color: selected ? DarkTrust.accent : Colors.transparent,
++            ),
++          ),
++          child: Text(emoji, style: const TextStyle(fontSize: 20)),
++        ),
++      ),
++    );
++  }
++}
++
++class _ErrorState extends StatelessWidget {
++  const _ErrorState({
++    required this.arabic,
++    required this.message,
++    required this.onRetry,
++  });
++
++  final bool arabic;
++  final String message;
++  final Future<void> Function() onRetry;
++
++  @override
++  Widget build(BuildContext context) {
++    return Center(
++      child: Column(
++        mainAxisSize: MainAxisSize.min,
++        children: [
++          Icon(Icons.cloud_off_rounded, size: 40, color: DarkTrust.text.withValues(alpha: 0.5)),
++          const SizedBox(height: 10),
++          Text(message, style: const TextStyle(color: DarkTrust.text)),
++          const SizedBox(height: 4),
++          Text(
++            arabic ? 'اسحب للأسفل للمحاولة مرة أخرى' : 'Pull down to try again',
++            style: TextStyle(color: DarkTrust.text.withValues(alpha: 0.5), fontSize: 12),
++          ),
++          const SizedBox(height: 10),
++          TextButton(
++            onPressed: () => onRetry(),
++            child: Text(arabic ? 'إعادة المحاولة' : 'Retry'),
++          ),
++        ],
++      ),
++    );
++  }
++}
++
++class _EmptyState extends StatelessWidget {
++  const _EmptyState({required this.arabic, required this.onClose});
++
++  final bool arabic;
++  final VoidCallback onClose;
++
++  @override
++  Widget build(BuildContext context) {
++    return Center(
++      child: Column(
++        mainAxisSize: MainAxisSize.min,
++        children: [
++          Icon(Icons.bolt_rounded, size: 40, color: DarkTrust.text.withValues(alpha: 0.5)),
++          const SizedBox(height: 10),
++          Text(
++            arabic ? 'لا توجد لقطات جديدة' : 'No new Instants',
++            style: const TextStyle(color: DarkTrust.text),
++          ),
++          const SizedBox(height: 10),
++          TextButton(
++            onPressed: onClose,
++            child: Text(arabic ? 'تم' : 'Done'),
++          ),
++        ],
++      ),
++    );
++  }
++}
+diff --git a/flutter_app/lib/features/social/notes/note_pickers.dart b/flutter_app/lib/features/social/notes/note_pickers.dart
+index b3e33c5..e91c319 100644
+--- a/flutter_app/lib/features/social/notes/note_pickers.dart
++++ b/flutter_app/lib/features/social/notes/note_pickers.dart
+@@ -122,6 +122,7 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
+   bool _loading = true;
+   bool _noKey = false;
+   bool _failed = false;
++  bool _rateLimited = false;
+   Set<String> _favIds = {};
+   late final NoteGifService _svc;
+   late final NoteLocalLists _lists;
+@@ -149,6 +150,7 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
+       _loading = true;
+       _failed = false;
+       _noKey = false;
++      _rateLimited = false;
+     });
+     try {
+       final favs = await _lists.read(NoteLocalLists.gifFavs);
+@@ -182,6 +184,12 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
+         _favIds = favs.map((e) => e['id'] as String).toSet();
+         _loading = false;
+       });
++    } on GiphyRateLimited {
++      if (!mounted || gen != _gen) return;
++      setState(() {
++        _rateLimited = true;
++        _loading = false;
++      });
+     } on NoGiphyKey {
+       if (!mounted || gen != _gen) return;
+       setState(() {
+@@ -270,6 +278,14 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
+               height: 24,
+               child: CircularProgressIndicator(strokeWidth: 2, color: DarkTrust.accent)));
+     }
++    if (_rateLimited) {
++      // A free-tier limit, said quietly: no error styling, no retry button.
++      return _stateMessage(
++        tr(context,
++            ar: 'جيفي مشغول دلوقتي. جرّب تاني بعد دقيقة.',
++            en: 'GIPHY is busy right now. Try again in a minute.'),
++      );
++    }
+     if (_failed) {
+       return _stateMessage(
+         tr(context, ar: 'مقدرناش نحمل الصور.', en: "Couldn't load GIFs."),
+diff --git a/flutter_app/lib/features/social/notes/note_services.dart b/flutter_app/lib/features/social/notes/note_services.dart
+index 738f9ce..a064bd6 100644
+--- a/flutter_app/lib/features/social/notes/note_services.dart
++++ b/flutter_app/lib/features/social/notes/note_services.dart
+@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
+ import 'package:http/http.dart' as http;
+ 
+ import '../../../core/db/app_database.dart';
++import '../../../core/config/giphy_key.dart';
+ 
+ // ── On-device lists: GIF recents/favourites, saved songs ────────────────────
+ // Kept in the local settings table, not on the server: they are personal
+@@ -85,19 +86,24 @@ class NoGiphyKey implements Exception {
+   const NoGiphyKey();
+ }
+ 
+-/// Reads the same on-device key the sticker studio uses (Settings > Account >
+-/// "GIPHY free API key", settings key byo_giphy_key). With no key it throws
+-/// [NoGiphyKey] and the sheet shows its empty state.
++/// GIPHY's free tier allows 100 requests an hour. A 429 is a rate limit, not a
++/// broken feature: the service retries once quietly and only surfaces this if
++/// the second attempt is limited too.
++class GiphyRateLimited implements Exception {
++  const GiphyRateLimited();
++}
++
++/// Uses the key saved in Settings (Settings > Account > "GIPHY free API key")
++/// when there is one, otherwise the built-in free-tier key from
++/// `core/config/giphy_key.dart`, so a fresh install can search GIFs without
++/// pasting anything. [NoGiphyKey] is kept for callers but is no longer thrown.
+ class NoteGifService {
+   NoteGifService(this._db, {http.Client? client}) : _http = client ?? http.Client();
+   final AppDatabase _db;
+   final http.Client _http;
+ 
+-  Future<String> _key() async {
+-    final k = (await _db.settingsDao.getString('byo_giphy_key'))?.trim() ?? '';
+-    if (k.isEmpty) throw const NoGiphyKey();
+-    return k;
+-  }
++  Future<String> _key() async =>
++      resolveGiphyKey(await _db.settingsDao.getString(kGiphyKeySetting));
+ 
+   Future<bool> hasKey() async {
+     try {
+@@ -121,7 +127,14 @@ class NoteGifService {
+       'rating': 'pg-13',
+       ...extra,
+     });
+-    final res = await _http.get(uri).timeout(const Duration(seconds: 12));
++    var res = await _http.get(uri).timeout(const Duration(seconds: 12));
++    if (res.statusCode == 429) {
++      // Free tier: one quiet retry, then a rate-limit result the sheet shows
++      // as a plain line rather than an error.
++      await Future<void>.delayed(const Duration(milliseconds: 900));
++      res = await _http.get(uri).timeout(const Duration(seconds: 12));
++      if (res.statusCode == 429) throw const GiphyRateLimited();
++    }
+     if (res.statusCode != 200) {
+       throw http.ClientException('GIPHY ${res.statusCode}', uri);
+     }
+diff --git a/flutter_app/lib/features/social/notes_widget.dart b/flutter_app/lib/features/social/notes_widget.dart
+index 4c6eeec..8d95a8e 100644
+--- a/flutter_app/lib/features/social/notes_widget.dart
++++ b/flutter_app/lib/features/social/notes_widget.dart
+@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import 'package:material_ui/material_ui.dart';
+ 
+ import '../../core/db/app_database.dart';
++import '../../core/net/fetch_timeout.dart';
+ import '../../core/supabase/supabase_service.dart';
+ import '../../core/theme/dark_trust.dart';
+ import 'notes/note_bubble.dart';
+@@ -361,6 +362,10 @@ class NoteThoughtBubble extends StatelessWidget {
+ }
+ 
+ /// Horizontal scrollable Notes Tray placed at the top of `ChatListScreen`.
++/// Bumped by a screen that wants the notes tray to re-fetch (the chat list's
++/// pull-to-refresh). The tray owns its fetch, so a counter is all it needs.
++final notesRefreshProvider = StateProvider<int>((_) => 0);
++
+ class NotesTray extends ConsumerStatefulWidget {
+   const NotesTray({super.key, required this.me});
+ 
+@@ -386,22 +391,31 @@ class _NotesTrayState extends ConsumerState<NotesTray> {
+   Future<_TrayData> _load() async {
+     List<SocialNoteModel> notes = const [];
+     try {
+-      await supabaseService.ensureInitialized();
+-      final rows = await supabaseService.client
+-          .from('notes')
+-          .select()
+-          .gt('expires_at', DateTime.now().toUtc().toIso8601String())
+-          .limit(40);
++      await withFetchTimeout(supabaseService.ensureInitialized(), label: 'notes');
++      final rows = await withFetchTimeout(
++        supabaseService.client
++            .from('notes')
++            .select()
++            .gt('expires_at', DateTime.now().toUtc().toIso8601String())
++            .limit(40),
++        label: 'notes',
++      );
+       notes = (rows as List)
+           .map((r) => SocialNoteModel.fromRow(Map<String, dynamic>.from(r as Map)))
+           .where((n) => !n.isExpired)
+           .toList();
+     } catch (_) {}
+     // Live name and photo for every author. A note row has neither.
+-    final profiles = await fetchNoteProfiles(notes.map((n) => n.uid));
+-    await NoteReactionsRepo.instance.load(
+-      notes.map((n) => n.uid),
+-      legacyLikedBy: {for (final n in notes) n.uid: n.likedBy},
++    final profiles = await withFetchTimeout(
++      fetchNoteProfiles(notes.map((n) => n.uid)),
++      label: 'notes',
++    );
++    await withFetchTimeout(
++      NoteReactionsRepo.instance.load(
++        notes.map((n) => n.uid),
++        legacyLikedBy: {for (final n in notes) n.uid: n.likedBy},
++      ),
++      label: 'notes',
+     );
+     return _TrayData(notes, profiles);
+   }
+@@ -410,6 +424,9 @@ class _NotesTrayState extends ConsumerState<NotesTray> {
+ 
+   @override
+   Widget build(BuildContext context) {
++    // A pull on the chat list refreshes the tray too: the tray is part of that
++    // list's content, and a stale note is the same failure as a stale chat.
++    ref.listen<int>(notesRefreshProvider, (_, __) => _reload());
+     final me = widget.me;
+     final db = ref.watch(appDatabaseProvider);
+ 
+diff --git a/flutter_app/lib/features/social/status_strip.dart b/flutter_app/lib/features/social/status_strip.dart
+new file mode 100644
+index 0000000..f46d106
+--- /dev/null
++++ b/flutter_app/lib/features/social/status_strip.dart
+@@ -0,0 +1,150 @@
++import 'package:material_ui/material_ui.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++
++import '../../core/db/app_database.dart';
++import '../../core/theme/editorial_tokens.dart';
++import 'stories_screen.dart';
++import 'story_viewer.dart';
++
++/// The 24h statuses, as a strip that lives at the top of the Groups tab.
++///
++/// Statuses used to be a page of their own; they are now part of Groups, so
++/// this is the whole surface: your own ring to post, then every active status
++/// from someone you can see. Tapping a ring opens the shared viewer.
++class StatusStrip extends ConsumerWidget {
++  const StatusStrip({super.key});
++
++  static const double ringSize = 58;
++  static const double itemWidth = 78;
++  static const double stripHeight = 98;
++
++  @override
++  Widget build(BuildContext context, WidgetRef ref) {
++    final db = ref.watch(appDatabaseProvider);
++    final t = EditorialTokens.of(context);
++    final ar = Localizations.localeOf(context).languageCode == 'ar';
++
++    return FutureBuilder<LocalAccount?>(
++      future: db.accountsDao.getActiveAccount(),
++      builder: (context, accSnap) {
++        final me = accSnap.data;
++        return StreamBuilder<List<LocalStory>>(
++          stream: db.socialDao.watchActiveStories(),
++          builder: (context, snap) {
++            final stories = snap.data ?? const <LocalStory>[];
++            final mine = me == null
++                ? const <LocalStory>[]
++                : stories.where((s) => s.authorUid == me.uid).toList();
++            final others =
++                stories.where((s) => me == null || s.authorUid != me.uid).toList();
++
++            return SizedBox(
++              height: stripHeight,
++              child: ListView.separated(
++                scrollDirection: Axis.horizontal,
++                padding: const EdgeInsets.symmetric(
++                  horizontal: EditorialTokens.rowPaddingH,
++                  vertical: 6,
++                ),
++                itemCount: 1 + others.length,
++                separatorBuilder: (_, __) => const SizedBox(width: 10),
++                itemBuilder: (context, i) {
++                  if (i == 0) {
++                    return _StatusRing(
++                      label: ar ? 'حالتك' : 'Your status',
++                      child: Center(
++                        child: Icon(Icons.add_rounded, size: 26, color: t.ink),
++                      ),
++                      hasStory: mine.isNotEmpty,
++                      onTap: () => Navigator.of(context).push(
++                        MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
++                      ),
++                      accent: t.accent,
++                      ink: t.ink,
++                      ring: t.ruleInk,
++                    );
++                  }
++                  final story = others[i - 1];
++                  return _StatusRing(
++                    label: story.authorName,
++                    child: Center(
++                      child: Text(story.authorAvatar, style: const TextStyle(fontSize: 26)),
++                    ),
++                    hasStory: true,
++                    onTap: me == null
++                        ? null
++                        : () => openStoryViewer(context, ref, me, story),
++                    accent: t.accent,
++                    ink: t.ink,
++                    ring: t.ruleInk,
++                  );
++                },
++              ),
++            );
++          },
++        );
++      },
++    );
++  }
++}
++
++class _StatusRing extends StatelessWidget {
++  const _StatusRing({
++    required this.label,
++    required this.child,
++    required this.hasStory,
++    required this.onTap,
++    required this.accent,
++    required this.ink,
++    required this.ring,
++  });
++
++  final String label;
++  final Widget child;
++  final bool hasStory;
++  final VoidCallback? onTap;
++  final Color accent;
++  final Color ink;
++  final Color ring;
++
++  @override
++  Widget build(BuildContext context) {
++    return Semantics(
++      button: true,
++      label: label,
++      child: InkWell(
++        onTap: onTap,
++        borderRadius: BorderRadius.circular(14),
++        child: SizedBox(
++          width: StatusStrip.itemWidth,
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            children: [
++              Container(
++                width: StatusStrip.ringSize,
++                height: StatusStrip.ringSize,
++                decoration: BoxDecoration(
++                  shape: BoxShape.circle,
++                  color: ring,
++                  border: Border.all(
++                    color: hasStory ? accent : ring,
++                    width: hasStory ? 2 : 1,
++                  ),
++                ),
++                child: child,
++              ),
++              const SizedBox(height: 6),
++              Text(
++                label,
++                maxLines: 1,
++                overflow: TextOverflow.ellipsis,
++                textAlign: TextAlign.center,
++                style: TextStyle(fontSize: 11, height: 1.2, color: ink),
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
+diff --git a/flutter_app/lib/features/social/stories_screen.dart b/flutter_app/lib/features/social/stories_screen.dart
+index 8e23e2c..2676110 100644
+--- a/flutter_app/lib/features/social/stories_screen.dart
++++ b/flutter_app/lib/features/social/stories_screen.dart
+@@ -4,20 +4,18 @@ import 'dart:io';
+ import 'package:drift/drift.dart' show Value;
+ import 'package:material_ui/material_ui.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+-import 'package:gal/gal.dart';
+ import 'package:image_picker/image_picker.dart';
+ import 'package:path/path.dart' as p;
+ import 'package:path_provider/path_provider.dart';
+ import 'package:uuid/uuid.dart';
+-import 'package:video_player/video_player.dart';
+ 
+ import '../../core/db/app_database.dart';
+ import '../../core/widgets/avatar_ref.dart';
+ import '../../core/widgets/one_time_tip.dart';
+ import '../../core/storage/supabase_storage_service.dart';
+ import '../../core/supabase/supabase_service.dart';
++import 'story_viewer.dart';
+ import '../../core/theme/app_theme.dart';
+-import '../chats/chat_service.dart';
+ import '../../core/theme/dark_trust.dart';
+ 
+ /// 24-hour Status / Stories with Close Friends audience filter, Likes, Replies, and Save to Gallery.
+@@ -312,183 +310,6 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
+         );
+   }
+ 
+-  Future<void> _recordStoryView(LocalAccount me, LocalStory story) async {
+-    if (story.authorUid == me.uid) return;
+-    try {
+-      await supabaseService.ensureInitialized();
+-      await supabaseService.client.from('story_views').upsert({
+-        'story_id': story.id,
+-        'user_id': me.uid,
+-      });
+-    } catch (_) {}
+-  }
+-
+-  Future<List<String>> _fetchStoryViewers(LocalStory story) async {
+-    try {
+-      await supabaseService.ensureInitialized();
+-      final rows = await supabaseService.client
+-          .from('story_views')
+-          .select('user_id')
+-          .eq('story_id', story.id);
+-      final ids = (rows as List).map((r) => (r as Map)['user_id'] as String).toList();
+-      final db = ref.read(appDatabaseProvider);
+-      final me = await db.accountsDao.getActiveAccount();
+-      final names = <String>[];
+-      for (final id in ids) {
+-        final contact = me == null ? null : await db.contactsDao.getContact(me.uid, id);
+-        names.add(contact?.privateNickname ?? contact?.displayName ?? '@user');
+-      }
+-      return names;
+-    } catch (_) {
+-      return const [];
+-    }
+-  }
+-
+-  Future<void> _openStoryViewer(LocalAccount me, LocalStory story) async {
+-    unawaited(_recordStoryView(me, story));
+-    final replyCtrl = TextEditingController();
+-    await showDialog<void>(
+-      context: context,
+-      builder: (ctx) => Dialog.fullscreen(
+-        child: Scaffold(
+-          backgroundColor: Colors.black,
+-          appBar: AppBar(
+-            backgroundColor: Colors.black,
+-            foregroundColor: Colors.white,
+-            title: Row(
+-              children: [
+-                Text(story.authorAvatar, style: const TextStyle(fontSize: 22)),
+-                const SizedBox(width: 8),
+-                Text(story.authorName),
+-              ],
+-            ),
+-            actions: [
+-              if (story.authorUid == me.uid)
+-                IconButton(
+-                  tooltip: 'Viewers',
+-                  icon: const Icon(Icons.visibility_outlined),
+-                  onPressed: () async {
+-                    final viewers = await _fetchStoryViewers(story);
+-                    if (!ctx.mounted) return;
+-                    await showModalBottomSheet<void>(
+-                      context: ctx,
+-                      builder: (sheetCtx) => SafeArea(
+-                        child: Padding(
+-                          padding: const EdgeInsets.all(16),
+-                          child: Column(
+-                            mainAxisSize: MainAxisSize.min,
+-                            crossAxisAlignment: CrossAxisAlignment.start,
+-                            children: [
+-                              Text('Viewed by ${viewers.length}',
+-                                  style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+-                              const SizedBox(height: 8),
+-                              if (viewers.isEmpty) const Text('No views yet'),
+-                              for (final name in viewers)
+-                                ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text(name)),
+-                            ],
+-                          ),
+-                        ),
+-                      ),
+-                    );
+-                  },
+-                ),
+-              if (story.localMediaPath != null && File(story.localMediaPath!).existsSync())
+-                IconButton(
+-                  tooltip: 'Save to Gallery',
+-                  icon: const Icon(Icons.download_rounded),
+-                  onPressed: () async {
+-                    await Gal.putImage(story.localMediaPath!);
+-                    if (ctx.mounted) {
+-                      ScaffoldMessenger.of(ctx).showSnackBar(
+-                        const SnackBar(content: Text('Saved to device gallery!')),
+-                      );
+-                    }
+-                  },
+-                ),
+-              IconButton(
+-                icon: const Icon(Icons.close_rounded),
+-                onPressed: () => Navigator.of(ctx).pop(),
+-              ),
+-            ],
+-          ),
+-          body: Column(
+-            children: [
+-              Expanded(
+-                child: Center(
+-                  child: story.mediaType == 'video' && story.localMediaPath != null
+-                      ? _VideoStoryPlayer(path: story.localMediaPath!)
+-                      : story.mediaType == 'image' && story.localMediaPath != null
+-                      ? Image.file(File(story.localMediaPath!), fit: BoxFit.contain)
+-                      : Padding(
+-                          padding: const EdgeInsets.all(24),
+-                          child: Text(
+-                            story.textContent,
+-                            textAlign: TextAlign.center,
+-                            style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w700),
+-                          ),
+-                        ),
+-                ),
+-              ),
+-              if (story.authorUid != me.uid)
+-                Padding(
+-                  padding: const EdgeInsets.all(12),
+-                  child: Row(
+-                    children: [
+-                      IconButton(
+-                        icon: Icon(
+-                          story.likedByMe ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+-                          color: story.likedByMe ? DarkTrust.accent : DarkTrust.text,
+-                        ),
+-                        onPressed: () async {
+-                          await ref.read(appDatabaseProvider).socialDao.toggleStoryLike(story.id, !story.likedByMe);
+-                          try {
+-                            await supabaseService.ensureInitialized();
+-                            await supabaseService.client.from('story_reactions').upsert({
+-                              'story_id': story.id,
+-                              'user_id': me.uid,
+-                              'liked': !story.likedByMe,
+-                            });
+-                          } catch (_) {
+-                            // Remote reaction sync is best-effort.
+-                          }
+-                        },
+-                      ),
+-                      Expanded(
+-                        child: TextField(
+-                          controller: replyCtrl,
+-                          style: const TextStyle(color: Colors.white),
+-                          decoration: const InputDecoration(
+-                            hintText: 'Reply to this story...',
+-                            hintStyle: TextStyle(color: Colors.white60),
+-                            fillColor: Colors.white12,
+-                          ),
+-                        ),
+-                      ),
+-                      const SizedBox(width: 8),
+-                      IconButton.filled(
+-                        icon: const Icon(Icons.send_rounded),
+-                        onPressed: () async {
+-                          if (replyCtrl.text.trim().isEmpty) return;
+-                          await ref.read(chatServiceProvider).sendTextMessage(
+-                                myUid: me.uid,
+-                                myName: me.displayName,
+-                                peerUid: story.authorUid,
+-                                body: 'Replied to your Status:\n${replyCtrl.text.trim()}',
+-                              );
+-                          if (ctx.mounted) Navigator.of(ctx).pop();
+-                        },
+-                      ),
+-                    ],
+-                  ),
+-                ),
+-            ],
+-          ),
+-        ),
+-      ),
+-    );
+-    replyCtrl.dispose();
+-  }
+-
+   @override
+   Widget build(BuildContext context) {
+     final db = ref.watch(appDatabaseProvider);
+@@ -551,7 +372,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
+                   final s = stories[i];
+                   return FlatSurfaceCard(
+                     padding: const EdgeInsets.all(12),
+-                    onTap: () => _openStoryViewer(me, s),
++                    onTap: () => openStoryViewer(context, ref, me, s),
+                     child: Column(
+                       crossAxisAlignment: CrossAxisAlignment.start,
+                       children: [
+@@ -604,48 +425,3 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
+     );
+   }
+ }
+-
+-/// Minimal looping video story player (local file).
+-class _VideoStoryPlayer extends StatefulWidget {
+-  const _VideoStoryPlayer({required this.path});
+-  final String path;
+-
+-  @override
+-  State<_VideoStoryPlayer> createState() => _VideoStoryPlayerState();
+-}
+-
+-class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
+-  VideoPlayerController? _controller;
+-
+-  @override
+-  void initState() {
+-    super.initState();
+-    final controller = VideoPlayerController.file(File(widget.path));
+-    _controller = controller;
+-    controller.initialize().then((_) {
+-      if (!mounted) return;
+-      controller
+-        ..setLooping(true)
+-        ..play();
+-      setState(() {});
+-    }).catchError((_) {});
+-  }
+-
+-  @override
+-  void dispose() {
+-    _controller?.dispose();
+-    super.dispose();
+-  }
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final controller = _controller;
+-    if (controller == null || !controller.value.isInitialized) {
+-      return const Center(child: CircularProgressIndicator(color: Colors.white));
+-    }
+-    return AspectRatio(
+-      aspectRatio: controller.value.aspectRatio,
+-      child: VideoPlayer(controller),
+-    );
+-  }
+-}
+diff --git a/flutter_app/lib/features/social/story_viewer.dart b/flutter_app/lib/features/social/story_viewer.dart
+new file mode 100644
+index 0000000..8910c80
+--- /dev/null
++++ b/flutter_app/lib/features/social/story_viewer.dart
+@@ -0,0 +1,245 @@
++import 'dart:async';
++import 'dart:io';
++
++import 'package:gal/gal.dart';
++import 'package:material_ui/material_ui.dart';
++import 'package:flutter_riverpod/flutter_riverpod.dart';
++import 'package:video_player/video_player.dart';
++
++import '../../core/db/app_database.dart';
++import '../../core/supabase/supabase_service.dart';
++import '../../core/theme/dark_trust.dart';
++import '../chats/chat_service.dart';
++
++/// The one 24h-status viewer.
++///
++/// Extracted from the Status page so the Groups tab can open the same viewer
++/// from its status strip: one implementation, one set of privacy rules, one
++/// place where a view is recorded.
++
++  Future<void> recordStoryView(WidgetRef ref, LocalAccount me, LocalStory story) async {
++    if (story.authorUid == me.uid) return;
++    try {
++      await supabaseService.ensureInitialized();
++      await supabaseService.client.from('story_views').upsert({
++        'story_id': story.id,
++        'user_id': me.uid,
++      });
++    } catch (_) {}
++  }
++
++  Future<List<String>> fetchStoryViewers(WidgetRef ref, LocalStory story) async {
++    try {
++      await supabaseService.ensureInitialized();
++      final rows = await supabaseService.client
++          .from('story_views')
++          .select('user_id')
++          .eq('story_id', story.id);
++      final ids = (rows as List).map((r) => (r as Map)['user_id'] as String).toList();
++      final db = ref.read(appDatabaseProvider);
++      final me = await db.accountsDao.getActiveAccount();
++      final names = <String>[];
++      for (final id in ids) {
++        final contact = me == null ? null : await db.contactsDao.getContact(me.uid, id);
++        names.add(contact?.privateNickname ?? contact?.displayName ?? '@user');
++      }
++      return names;
++    } catch (_) {
++      return const [];
++    }
++  }
++
++  Future<void> openStoryViewer(
++  BuildContext context,
++  WidgetRef ref,
++  LocalAccount me,
++  LocalStory story,
++) async {
++    unawaited(recordStoryView(ref, me, story));
++    final replyCtrl = TextEditingController();
++    await showDialog<void>(
++      context: context,
++      builder: (ctx) => Dialog.fullscreen(
++        child: Scaffold(
++          backgroundColor: Colors.black,
++          appBar: AppBar(
++            backgroundColor: Colors.black,
++            foregroundColor: Colors.white,
++            title: Row(
++              children: [
++                Text(story.authorAvatar, style: const TextStyle(fontSize: 22)),
++                const SizedBox(width: 8),
++                Text(story.authorName),
++              ],
++            ),
++            actions: [
++              if (story.authorUid == me.uid)
++                IconButton(
++                  tooltip: 'Viewers',
++                  icon: const Icon(Icons.visibility_outlined),
++                  onPressed: () async {
++                    final viewers = await fetchStoryViewers(ref, story);
++                    if (!ctx.mounted) return;
++                    await showModalBottomSheet<void>(
++                      context: ctx,
++                      builder: (sheetCtx) => SafeArea(
++                        child: Padding(
++                          padding: const EdgeInsets.all(16),
++                          child: Column(
++                            mainAxisSize: MainAxisSize.min,
++                            crossAxisAlignment: CrossAxisAlignment.start,
++                            children: [
++                              Text('Viewed by ${viewers.length}',
++                                  style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
++                              const SizedBox(height: 8),
++                              if (viewers.isEmpty) const Text('No views yet'),
++                              for (final name in viewers)
++                                ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text(name)),
++                            ],
++                          ),
++                        ),
++                      ),
++                    );
++                  },
++                ),
++              if (story.localMediaPath != null && File(story.localMediaPath!).existsSync())
++                IconButton(
++                  tooltip: 'Save to Gallery',
++                  icon: const Icon(Icons.download_rounded),
++                  onPressed: () async {
++                    await Gal.putImage(story.localMediaPath!);
++                    if (ctx.mounted) {
++                      ScaffoldMessenger.of(ctx).showSnackBar(
++                        const SnackBar(content: Text('Saved to device gallery!')),
++                      );
++                    }
++                  },
++                ),
++              IconButton(
++                icon: const Icon(Icons.close_rounded),
++                onPressed: () => Navigator.of(ctx).pop(),
++              ),
++            ],
++          ),
++          body: Column(
++            children: [
++              Expanded(
++                child: Center(
++                  child: story.mediaType == 'video' && story.localMediaPath != null
++                      ? StoryVideoPlayer(path: story.localMediaPath!)
++                      : story.mediaType == 'image' && story.localMediaPath != null
++                      ? Image.file(File(story.localMediaPath!), fit: BoxFit.contain)
++                      : Padding(
++                          padding: const EdgeInsets.all(24),
++                          child: Text(
++                            story.textContent,
++                            textAlign: TextAlign.center,
++                            style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w700),
++                          ),
++                        ),
++                ),
++              ),
++              if (story.authorUid != me.uid)
++                Padding(
++                  padding: const EdgeInsets.all(12),
++                  child: Row(
++                    children: [
++                      IconButton(
++                        icon: Icon(
++                          story.likedByMe ? Icons.favorite_rounded : Icons.favorite_border_rounded,
++                          color: story.likedByMe ? DarkTrust.accent : DarkTrust.text,
++                        ),
++                        onPressed: () async {
++                          await ref.read(appDatabaseProvider).socialDao.toggleStoryLike(story.id, !story.likedByMe);
++                          try {
++                            await supabaseService.ensureInitialized();
++                            await supabaseService.client.from('story_reactions').upsert({
++                              'story_id': story.id,
++                              'user_id': me.uid,
++                              'liked': !story.likedByMe,
++                            });
++                          } catch (_) {
++                            // Remote reaction sync is best-effort.
++                          }
++                        },
++                      ),
++                      Expanded(
++                        child: TextField(
++                          controller: replyCtrl,
++                          style: const TextStyle(color: Colors.white),
++                          decoration: const InputDecoration(
++                            hintText: 'Reply to this story...',
++                            hintStyle: TextStyle(color: Colors.white60),
++                            fillColor: Colors.white12,
++                          ),
++                        ),
++                      ),
++                      const SizedBox(width: 8),
++                      IconButton.filled(
++                        icon: const Icon(Icons.send_rounded),
++                        onPressed: () async {
++                          if (replyCtrl.text.trim().isEmpty) return;
++                          await ref.read(chatServiceProvider).sendTextMessage(
++                                myUid: me.uid,
++                                myName: me.displayName,
++                                peerUid: story.authorUid,
++                                body: 'Replied to your Status:\n${replyCtrl.text.trim()}',
++                              );
++                          if (ctx.mounted) Navigator.of(ctx).pop();
++                        },
++                      ),
++                    ],
++                  ),
++                ),
++            ],
++          ),
++        ),
++      ),
++    );
++    replyCtrl.dispose();
++  }
++
++/// Minimal looping video story player (local file).
++class StoryVideoPlayer extends StatefulWidget {
++  const StoryVideoPlayer({super.key, required this.path});
++  final String path;
++
++  @override
++  State<StoryVideoPlayer> createState() => _StoryVideoPlayerState();
++}
++
++class _StoryVideoPlayerState extends State<StoryVideoPlayer> {
++  VideoPlayerController? _controller;
++
++  @override
++  void initState() {
++    super.initState();
++    final controller = VideoPlayerController.file(File(widget.path));
++    _controller = controller;
++    controller.initialize().then((_) {
++      if (!mounted) return;
++      controller
++        ..setLooping(true)
++        ..play();
++      setState(() {});
++    }).catchError((_) {});
++  }
++
++  @override
++  void dispose() {
++    _controller?.dispose();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final controller = _controller;
++    if (controller == null || !controller.value.isInitialized) {
++      return const Center(child: CircularProgressIndicator(color: Colors.white));
++    }
++    return AspectRatio(
++      aspectRatio: controller.value.aspectRatio,
++      child: VideoPlayer(controller),
++    );
++  }
++}
+diff --git a/flutter_app/lib/features/stickers/sticker_studio_screen.dart b/flutter_app/lib/features/stickers/sticker_studio_screen.dart
+index 8ea44e5..63b2e87 100644
+--- a/flutter_app/lib/features/stickers/sticker_studio_screen.dart
++++ b/flutter_app/lib/features/stickers/sticker_studio_screen.dart
+@@ -15,6 +15,7 @@ import 'package:uuid/uuid.dart';
+ import '../../core/db/app_database.dart';
+ import '../../core/theme/app_theme.dart';
+ import '../../core/theme/dark_trust.dart';
++import '../../core/config/giphy_key.dart';
+ 
+ /// Custom Sticker Maker (crop, resize to 512x512 PNG, save locally) + Free BYO GIPHY GIF Picker.
+ class StickerStudioScreen extends ConsumerStatefulWidget {
+@@ -98,22 +99,28 @@ class _StickerStudioScreenState extends ConsumerState<StickerStudioScreen> {
+ 
+   Future<void> _searchGiphy(String query) async {
+     final db = ref.read(appDatabaseProvider);
+-    final apiKey = await db.settingsDao.getString('byo_giphy_key');
+-    if (apiKey == null || apiKey.trim().isEmpty) {
+-      if (mounted) {
+-        ScaffoldMessenger.of(context).showSnackBar(
+-          const SnackBar(content: Text('Add your free GIPHY API key in Settings → Account.')),
+-        );
+-      }
+-      return;
+-    }
++    final apiKey = resolveGiphyKey(await db.settingsDao.getString(kGiphyKeySetting));
+ 
+     setState(() => _loadingGifs = true);
+     try {
+       final uri = Uri.parse(
+         'https://api.giphy.com/v1/gifs/search?api_key=${apiKey.trim()}&q=${Uri.encodeComponent(query)}&limit=18&rating=pg-13',
+       );
+-      final resp = await http.get(uri);
++      var resp = await http.get(uri);
++      if (resp.statusCode == 429) {
++        // Free tier: one quiet retry, then say it plainly and keep the GIFs
++        // that are already on screen.
++        await Future<void>.delayed(const Duration(milliseconds: 900));
++        resp = await http.get(uri);
++        if (resp.statusCode == 429) {
++          if (mounted) {
++            ScaffoldMessenger.of(context).showSnackBar(
++              const SnackBar(content: Text('GIPHY is busy right now. Try again in a minute.')),
++            );
++          }
++          return;
++        }
++      }
+       if (resp.statusCode == 200) {
+         final data = jsonDecode(resp.body) as Map<String, dynamic>;
+         final list = (data['data'] as List<dynamic>? ?? []);
+diff --git a/flutter_app/test/glass_tier_persist_test.dart b/flutter_app/test/glass_tier_persist_test.dart
+index eca8241..8179a17 100644
+--- a/flutter_app/test/glass_tier_persist_test.dart
++++ b/flutter_app/test/glass_tier_persist_test.dart
+@@ -1,20 +1,14 @@
+ import 'package:chat_pro/core/db/app_database.dart';
+ import 'package:chat_pro/core/glass/glass_settings.dart';
+ import 'package:chat_pro/core/glass/glass_tier.dart';
+-import 'package:chat_pro/core/router/app_router.dart';
+-import 'package:chat_pro/features/settings/settings_pages.dart';
+ import 'package:drift/native.dart';
+-import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import 'package:flutter_test/flutter_test.dart';
+-import 'package:material_ui/material_ui.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+ 
+-import 'support/glass_test_theme.dart';
+-
+-/// End to end for the quality tiers: the row the user taps writes the choice
+-/// to the settings table, and a fresh controller (what a restart does) reads it
+-/// back. A tier that only lives in memory would look right until the next
+-/// launch, which is the bug this locks down.
++/// The tier and the reduce-effects flag are the app's own decision now: no
++/// Settings row sets either. The storage contract still has to hold, because
++/// the controller that decides for the device writes these same keys, and a
++/// value that only lives in memory would look right until the next launch.
+ void main() {
+   late AppDatabase db;
+ 
+@@ -25,33 +19,11 @@ void main() {
+ 
+   tearDown(() async => db.close());
+ 
+-  testWidgets('the tier picked in Settings is stored and restored',
++  testWidgets('the tier is stored and restored across a restart',
+       (tester) async {
+     final controller = GlassSettingsController(db: db);
+-    // The appearance page is a ListView: give the test a viewport tall enough
+-    // to build every row, so the tier rows are really in the tree.
+-    tester.view.physicalSize = const Size(600, 2400);
+-    tester.view.devicePixelRatio = 1.0;
+-    addTearDown(tester.view.reset);
+-
+-    await tester.pumpWidget(
+-      ProviderScope(
+-        overrides: [
+-          appDatabaseProvider.overrideWithValue(db),
+-          localeProvider.overrideWith((_) => const Locale('en')),
+-          glassSettingsProvider.overrideWith((ref) => controller),
+-        ],
+-        child: MaterialApp(
+-          theme: glassTestTheme(),
+-          home: const SettingsAppearancePage(),
+-        ),
+-      ),
+-    );
+-    await tester.pump(const Duration(milliseconds: 300));
+-
+-    await tester.tap(find.text('Reduced'));
+-    await tester.pump(const Duration(milliseconds: 300));
+-    expect(controller.tier, GlassTier.reduced);
++    addTearDown(controller.dispose);
++    controller.setTier(GlassTier.reduced);
+ 
+     await tester.runAsync(() async {
+       // The choice reached the store, not only the notifier.
+@@ -66,33 +38,11 @@ void main() {
+     expect(restarted.tier, GlassTier.reduced);
+   });
+ 
+-  testWidgets('the reduce-effects switch is stored and restored',
++  testWidgets('the reduce-effects flag is stored and restored across a restart',
+       (tester) async {
+     final controller = GlassSettingsController(db: db);
+-    // The appearance page is a ListView: give the test a viewport tall enough
+-    // to build every row, so the tier rows are really in the tree.
+-    tester.view.physicalSize = const Size(600, 2400);
+-    tester.view.devicePixelRatio = 1.0;
+-    addTearDown(tester.view.reset);
+-
+-    await tester.pumpWidget(
+-      ProviderScope(
+-        overrides: [
+-          appDatabaseProvider.overrideWithValue(db),
+-          localeProvider.overrideWith((_) => const Locale('en')),
+-          glassSettingsProvider.overrideWith((ref) => controller),
+-        ],
+-        child: MaterialApp(
+-          theme: glassTestTheme(),
+-          home: const SettingsAppearancePage(),
+-        ),
+-      ),
+-    );
+-    await tester.pump(const Duration(milliseconds: 300));
+-
+-    await tester.tap(find.text('Reduce visual effects'));
+-    await tester.pump(const Duration(milliseconds: 300));
+-    expect(controller.reduceEffects, isTrue);
++    addTearDown(controller.dispose);
++    controller.reduceEffects = true;
+ 
+     await tester.runAsync(() async {
+       expect(await db.settingsDao.getString(reduceVisualEffectsKey), 'true');
+diff --git a/flutter_app/test/settings_pages_test.dart b/flutter_app/test/settings_pages_test.dart
+index bd121d0..13fb1a9 100644
+--- a/flutter_app/test/settings_pages_test.dart
++++ b/flutter_app/test/settings_pages_test.dart
+@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
+ 
+ import 'package:chat_pro/core/db/app_database.dart';
+ import 'package:chat_pro/core/glass/glass_settings.dart';
+-import 'package:chat_pro/core/glass/glass_tier.dart';
+ import 'package:chat_pro/core/router/app_router.dart';
+ import 'package:chat_pro/core/security/security_service.dart';
+ import 'package:chat_pro/core/theme/editorial_tokens.dart';
+@@ -198,7 +197,7 @@ void main() {
+     }
+   });
+ 
+-  testWidgets('the appearance page shows the live frame rate and the tier in force', (tester) async {
++  testWidgets('the appearance page has no rendering controls left', (tester) async {
+     await pump(tester, const SettingsAppearancePage());
+     // The page is a ListView, so a row below the fold is not built at all:
+     // give the test a viewport tall enough to hold the whole page.
+@@ -206,31 +205,19 @@ void main() {
+     tester.view.devicePixelRatio = 1.0;
+     addTearDown(tester.view.reset);
+     await tester.pump();
+-    expect(find.text('Live frame rate'), findsOneWidget);
+-    expect(find.textContaining('fps'), findsOneWidget);
+-    final container = ProviderScope.containerOf(tester.element(find.byType(SettingsAppearancePage)));
+-
+-    // The row follows the controller, so the tier shown is the tier painting.
+-    container.read(glassSettingsProvider).setTier(GlassTier.reduced);
+-    await tester.pump(const Duration(milliseconds: 600));
+-    expect(find.textContaining('Reduced'), findsWidgets);
+-
+-    // And it says so plainly when the surfaces are flat instead of glassy.
+-    container.read(glassSettingsProvider).reduceEffects = true;
+-    await tester.pump(const Duration(milliseconds: 600));
+-    expect(find.textContaining('Flat'), findsWidgets);
+-
+-    // The monitor only runs while the page is open; dispose must clear it.
+-    await tester.pumpWidget(const SizedBox.shrink());
+-  });
+ 
+-  testWidgets('the reduce-effects row flips the glass controller', (tester) async {
+-    await pump(tester, const SettingsAppearancePage());
+-    final container = ProviderScope.containerOf(tester.element(find.byType(SettingsAppearancePage)));
+-    final before = container.read(glassSettingsProvider).reduceEffects;
+-    await tester.tap(find.text('Reduce visual effects'));
+-    await tester.pump();
+-    expect(container.read(glassSettingsProvider).reduceEffects, !before);
++    // The app decides how much glass a device can afford. Nothing in Settings
++    // exposes that decision, so none of these may come back.
++    expect(find.text('Reduce visual effects'), findsNothing);
++    expect(find.text('Glass quality'), findsNothing);
++    expect(find.text('Live frame rate'), findsNothing);
++    expect(find.textContaining('fps'), findsNothing);
++    expect(find.text('Full'), findsNothing);
++    expect(find.text('Reduced'), findsNothing);
++
++    // The theme rows that do something are still there.
++    expect(find.text('System'), findsOneWidget);
++    expect(find.text('Dark'), findsOneWidget);
+   });
+ 
+   testWidgets('notifications page lists only controls that do something', (tester) async {
