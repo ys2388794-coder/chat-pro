@@ -137,6 +137,44 @@ jobs:
           print('Inserted OAuth intent filter for ' + SCHEME + '://' + HOST)
           PY
           grep -n 'chatpro' android/app/src/main/AndroidManifest.xml
+
+      # image_cropper opens com.yalantis.ucrop.UCropActivity with an explicit
+      # intent, and the plugin's own manifest declares nothing: the activity has
+      # to be declared by the app. There is no android/ folder in the repo, so
+      # every APK is built on the manifest `flutter create` generated above, and
+      # nothing declared the activity. Without it every crop throws
+      # ActivityNotFoundException before the crop screen opens, so the profile
+      # photo upload never completed.
+      - name: Declare the image_cropper activity in the Android manifest
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          xml = manifest.read_text()
+          if 'com.yalantis.ucrop.UCropActivity' in xml:
+              print('UCrop activity already declared')
+              raise SystemExit(0)
+          if '</application>' not in xml:
+              raise SystemExit('generated manifest has no </application>')
+          activity = (
+              '        <activity\n'
+              '            android:name="com.yalantis.ucrop.UCropActivity"\n'
+              '            android:screenOrientation="portrait"\n'
+              '            android:exported="false"\n'
+              '            android:theme="@style/Ucrop.CropTheme" />\n'
+          )
+          manifest.write_text(
+              xml.replace('</application>', activity + '    </application>', 1)
+          )
+          print('Declared com.yalantis.ucrop.UCropActivity')
+          PY
+          grep -q 'com.yalantis.ucrop.UCropActivity' android/app/src/main/AndroidManifest.xml || {
+            echo "::error title=image_cropper::UCropActivity is not declared in the generated manifest, so the profile photo crop cannot open."
+            exit 1
+          }
+
       - name: Report backend configuration (Clerk / Supabase / Sentry)
         shell: bash
         env:
