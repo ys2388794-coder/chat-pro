@@ -239,6 +239,13 @@ class AccountsDao extends DatabaseAccessor<AppDatabase> with _$AccountsDaoMixin 
     });
   }
 
+  /// Replaces the stored avatar value for one account without touching which
+  /// account is active. Used when a photo is uploaded or when the profile row
+  /// turns out to hold a newer one.
+  Future<void> setAvatar(String uid, String avatar) =>
+      (update(localAccounts)..where((t) => t.uid.equals(uid)))
+          .write(LocalAccountsCompanion(avatar: Value(avatar)));
+
   Future<void> switchAccount(String uid) async {
     await transaction(() async {
       await (update(localAccounts)).write(const LocalAccountsCompanion(isActive: Value(false)));

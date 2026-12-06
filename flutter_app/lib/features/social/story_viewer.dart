@@ -8,8 +8,20 @@ import 'package:video_player/video_player.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/supabase/supabase_service.dart';
+import '../../core/widgets/user_avatar.dart';
 import '../../core/theme/dark_trust.dart';
 import '../chats/chat_service.dart';
+
+/// The avatar to draw for a story's author.
+///
+/// A story row carries the avatar its author had when it was posted, so the
+/// signed-in user's own row kept showing the emoji, or the photo before the
+/// last one, after they set a new profile photo. The live account value is the
+/// truth for the signed-in user; a peer's row keeps what their app sent.
+String storyAvatarOf(LocalStory story, LocalAccount me) =>
+    story.authorUid == me.uid && me.avatar.trim().isNotEmpty
+        ? me.avatar
+        : story.authorAvatar;
 
 /// The one 24h-status viewer.
 ///
@@ -67,7 +79,7 @@ import '../chats/chat_service.dart';
             foregroundColor: Colors.white,
             title: Row(
               children: [
-                Text(story.authorAvatar, style: const TextStyle(fontSize: 22)),
+                UserAvatar(avatar: storyAvatarOf(story, me), radius: 16),
                 const SizedBox(width: 8),
                 Text(story.authorName),
               ],

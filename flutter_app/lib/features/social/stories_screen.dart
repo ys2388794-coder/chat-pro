@@ -11,6 +11,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/widgets/avatar_ref.dart';
+import '../../core/widgets/user_avatar.dart';
 import '../../core/widgets/one_time_tip.dart';
 import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_service.dart';
@@ -378,7 +379,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
                       children: [
                         Row(
                           children: [
-                            Text(s.authorAvatar, style: const TextStyle(fontSize: 20)),
+                            UserAvatar(avatar: storyAvatarOf(s, me), radius: 12),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(

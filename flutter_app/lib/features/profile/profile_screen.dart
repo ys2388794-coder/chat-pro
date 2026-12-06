@@ -137,7 +137,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         await supabaseService.ensureInitialized();
         final row = await supabaseService.client
             .from('profiles')
-            .select('details, cover_url')
+            .select('details, cover_url, avatar_url')
             .eq('id', active.uid)
             .maybeSingle();
         if (row != null) {
@@ -148,6 +148,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           _coverHex = (row['cover_url'] as String?)?.isNotEmpty == true
               ? row['cover_url'] as String
               : _coverHex;
+          // The profile row is the copy that survives a reinstall and reaches
+          // the other person's app, so it wins over the device copy when it
+          // holds a photo the device has not seen yet.
+          final remoteAvatar = (row['avatar_url'] as String?)?.trim() ?? '';
+          if (remoteAvatar.isNotEmpty && remoteAvatar != _avatar) {
+            _avatar = remoteAvatar;
+            await db.accountsDao.setAvatar(active.uid, remoteAvatar);
+          }
           _work = details['work'] as String? ?? '';
           _education = details['education'] as String? ?? '';
           _location = details['location'] as String? ?? '';
@@ -268,11 +276,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final ar = _isArabic;
     Future<void> pick() async {
       final service = ref.read(avatarServiceProvider);
+      final cropTitle = ar ? 'قص الصورة' : 'Crop photo';
       onStart();
       try {
-        final file = await service.pickAndCrop(
-          cropTitle: ar ? 'قص الصورة' : 'Crop photo',
-        );
+        var file = await service.pickAndCrop(cropTitle: cropTitle);
+        // Android can destroy the activity while the gallery is in front. The
+        // pick then comes back through retrieveLostData() instead of the call
+        // above, so the photo the user already chose is not dropped.
+        file ??= await service.recoverLostPick(cropTitle: cropTitle);
         if (file == null) {
           onCancelled();
           return;
@@ -558,10 +569,28 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       avatarUploading = true;
                       avatarError = null;
                     }),
-                    onDone: (url) => setSheetState(() {
-                      avatarUploading = false;
-                      selectedAvatar = avatarValueForStorage(url);
-                    }),
+                    onDone: (url) async {
+                      final stored = avatarValueForStorage(url);
+                      setSheetState(() {
+                        avatarUploading = false;
+                        selectedAvatar = stored;
+                      });
+                      if (mounted) setState(() => _avatar = stored);
+                      // The photo is saved the moment it lands, not only when
+                      // Save is tapped: backing out of the sheet, or the app
+                      // being killed, must not lose the photo the user just
+                      // uploaded.
+                      final savedOnline = await ref
+                          .read(avatarServiceProvider)
+                          .saveToProfile(uid: me.uid, stored: stored);
+                      if (!savedOnline && ctx.mounted) {
+                        setSheetState(
+                          () => avatarError = _isArabic
+                              ? 'الصورة اتحفظت على جهازك بس، ومتحدّثتش أونلاين. أصحابك لسه شايفين صورتك القديمة. جرّب تختارها تاني.'
+                              : 'The photo is saved on this device but not online, so friends still see your old one. Choose it again to retry.',
+                        );
+                      }
+                    },
                     onCancelled: () =>
                         setSheetState(() => avatarUploading = false),
                     onFailed: (msg) => setSheetState(() {

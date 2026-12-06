@@ -3,15 +3,16 @@ import 'dart:async';
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
+import '../../core/storage/avatar_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/editorial_tokens.dart';
+import '../../core/widgets/avatar_ref.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../auth/account_switcher.dart';
@@ -60,11 +61,11 @@ class ChatListHeaderTitle extends StatelessWidget {
             decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(14)),
             clipBehavior: Clip.antiAlias,
             alignment: Alignment.center,
-            child: isPhotoAvatar(avatar)
-                ? CachedNetworkImage(imageUrl: avatar.trim(), width: 44, height: 44, fit: BoxFit.cover)
-                : (avatar.trim().isNotEmpty
-                    ? Text(avatar, style: const TextStyle(fontSize: 22))
-                    : Icon(Icons.person_outline_rounded, color: t.inkFaint)),
+            // UserAvatar is the one widget that knows all three shapes a
+            // stored avatar comes in: an emoji, a legacy public URL, and the
+            // bare object path written since avatars moved to signed links.
+            // Drawing the value here directly put that path on screen as text.
+            child: UserAvatar(avatar: avatar, radius: 22),
           ),
           const SizedBox(width: 12),
           Flexible(
@@ -167,6 +168,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     // restart.
     _loadArchiveMuteState();
     unawaited(_loadUnseenInstants());
+    // After the first frame, so the localized crop title and the snack bar have
+    // a live context to read.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_finishInterruptedAvatarPick());
+    });
   }
 
   Future<void> _loadUnseenInstants() async {
@@ -202,7 +208,45 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     }
     // Give the fresh streams a beat to emit before the indicator retracts.
     await Future<void>.delayed(const Duration(milliseconds: 400));
+
   }
+
+  /// Finishes a profile photo the user had already picked when Android
+  /// destroyed the activity under the gallery.
+  ///
+  /// That destruction is what "the app closes when I set a photo" looks like:
+  /// the app restarts on the chat list, and without this the pick is dropped
+  /// and no photo is uploaded. image_picker parks the pick for
+  /// `retrieveLostData()`, and the avatar service only claims it when the
+  /// interrupted pick was an avatar.
+  Future<void> _finishInterruptedAvatarPick() async {
+    final service = ref.read(avatarServiceProvider);
+    try {
+      if (!mounted) return;
+      final ar = Localizations.localeOf(context).languageCode == 'ar';
+      final file = await service.recoverLostPick(
+        cropTitle: ar ? 'قص الصورة' : 'Crop photo',
+      );
+      if (file == null) return;
+      final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+      if (me == null) return;
+      final bytes = await service.prepare(file);
+      final url = await service.upload(uid: me.uid, bytes: bytes);
+      final stored = avatarValueForStorage(url);
+      await service.saveToProfile(uid: me.uid, stored: stored);
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            ar
+                ? 'تم حفظ صورة الملف الشخصي'
+                : 'Profile photo saved',
+          ),
+        ),
+      );
+    } catch (error, stackTrace) {
+      debugPrint('avatar: could not finish the interrupted pick: $error\n$stackTrace');
+    }  }
 
   @override
   void dispose() {
