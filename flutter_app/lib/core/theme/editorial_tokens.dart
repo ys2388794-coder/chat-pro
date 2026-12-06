@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'dark_trust.dart';
+
 /// Editorial layout tokens for the chat list.
 ///
 /// The design is a print-inspired list: a small-caps dateline, an oversized
@@ -31,8 +33,8 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
   /// Colour of the hairline rules, at the alpha the design asks for.
   final Color ruleInk;
 
-  /// Raised card / tile fill: the ink at 7% over the paper.
-  Color get surface => Color.alphaBlend(ink.withValues(alpha: 0.07), paper);
+  /// Raised card / tile fill. Dark Trust owns the value.
+  Color get surface => DarkTrust.surface;
 
   /// Delivery states, timestamps and other secondary small print: 55% ink.
   Color get inkFaint => ink.withValues(alpha: previewOpacity);
@@ -62,21 +64,16 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
   /// Preview text colour: 55% ink.
   static double get previewOpacity => 0.55;
 
-  /// The light theme: warm paper, burnt-orange accent.
-  static const EditorialTokens light = EditorialTokens(
-    paper: Color(0xFFFAF8F4),
-    ink: Color(0xFF1A1714),
-    accent: Color(0xFF9A3412),
-    ruleInk: Color(0xFF1A1714),
+  /// Both brightnesses are Dark Trust: five values, aliased here so the list
+  /// and Settings share one palette with the rest of the app.
+  static const EditorialTokens dark = EditorialTokens(
+    paper: DarkTrust.canvas,
+    ink: DarkTrust.text,
+    accent: DarkTrust.accent,
+    ruleInk: DarkTrust.text,
   );
 
-  /// The dark theme: near-black paper, sand accent.
-  static const EditorialTokens dark = EditorialTokens(
-    paper: Color(0xFF0B1220),
-    ink: Color(0xFFEDF1F7),
-    accent: Color(0xFF00D4AA),
-    ruleInk: Color(0xFFEDF1F7),
-  );
+  static const EditorialTokens light = dark;
 
   static EditorialTokens of(BuildContext context) =>
       Theme.of(context).extension<EditorialTokens>() ??

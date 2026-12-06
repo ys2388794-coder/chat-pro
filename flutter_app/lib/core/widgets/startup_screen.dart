@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import '../theme/dark_trust.dart';
 
-const _background = Color(0xFF08111D);
-const _surface = Color(0xFF111E2C);
-const _accent = Color(0xFF35D6A4);
+const _background = DarkTrust.canvas;
+const _surface = DarkTrust.surface;
+const _accent = DarkTrust.accent;
 
 class StartupSplashScreen extends StatelessWidget {
   const StartupSplashScreen({super.key, this.message = 'Preparing your private space'});
@@ -45,7 +46,7 @@ class StartupSplashScreen extends StatelessWidget {
                   message,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                    color: Color(0xFFF3F7FA),
+                    color: DarkTrust.text,
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
                   ),
@@ -54,7 +55,7 @@ class StartupSplashScreen extends StatelessWidget {
                 const Text(
                   'Starting services',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0xFF9AAAB7), fontSize: 12),
+                  style: TextStyle(color: DarkTrust.textSecondary, fontSize: 12),
                 ),
               ],
             ),
@@ -92,7 +93,7 @@ class StartupErrorScreen extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: _surface,
                   borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: const Color(0xFF293849)),
+                  border: Border.all(color: DarkTrust.hairline),
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -112,7 +113,7 @@ class StartupErrorScreen extends StatelessWidget {
                       title,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        color: Color(0xFFF3F7FA),
+                        color: DarkTrust.text,
                         fontSize: 21,
                         fontWeight: FontWeight.w800,
                       ),
@@ -123,7 +124,7 @@ class StartupErrorScreen extends StatelessWidget {
                     const Text(
                       'Chat Pro hit a small problem while starting instead of leaving you on a blank screen. Please tap “Retry startup”, or close and reopen the app.\n\nواجه التطبيق مشكلة صغيرة أثناء بدء التشغيل. اضغط «إعادة المحاولة» أو أغلق التطبيق وافتحه مجدداً.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Color(0xFFAFBDC7), height: 1.45),
+                      style: TextStyle(color: DarkTrust.textSecondary, height: 1.45),
                     ),
                     if (onRetry != null) ...[
                       const SizedBox(height: 20),
@@ -161,7 +162,7 @@ class StartupFatalErrorWidget extends StatelessWidget {
             child: Text(
               'Chat Pro hit an unexpected UI error. Please close and reopen the app.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: Color(0xFFFFC1B8)),
+              style: TextStyle(color: DarkTrust.danger),
             ),
           ),
         ),

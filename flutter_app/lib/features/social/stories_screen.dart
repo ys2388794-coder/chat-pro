@@ -18,6 +18,7 @@ import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../chats/chat_service.dart';
+import '../../core/theme/dark_trust.dart';
 
 /// 24-hour Status / Stories with Close Friends audience filter, Likes, Replies, and Save to Gallery.
 class StoriesScreen extends ConsumerStatefulWidget {
@@ -86,7 +87,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
     String audience = 'contacts'; // contacts | except | only
     final audienceUids = <String>{};
     String fontStyleKey = 'default';
-    String bgHex = '#5B4BDB';
+    String bgHex = '#0B1220';
     final contacts = await ref.read(appDatabaseProvider).contactsDao.watchContacts(me.uid).first;
     if (!mounted) return;
 
@@ -149,7 +150,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
-                children: ['#5B4BDB', '#00A884', '#E53935', '#1E2433'].map((hex) {
+                children: ['#0B1220', '#101418', '#00D1A9'].map((hex) {
                   return ChoiceChip(
                     label: Text(hex),
                     selected: bgHex == hex,
@@ -436,7 +437,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
                       IconButton(
                         icon: Icon(
                           story.likedByMe ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                          color: story.likedByMe ? Colors.red : Colors.white,
+                          color: story.likedByMe ? DarkTrust.accent : DarkTrust.text,
                         ),
                         onPressed: () async {
                           await ref.read(appDatabaseProvider).socialDao.toggleStoryLike(story.id, !story.likedByMe);
@@ -567,7 +568,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
                               ),
                             ),
                             if (s.audience == 'close')
-                              const Icon(Icons.stars_rounded, size: 16, color: AppTheme.secondaryAccent),
+                              const Icon(Icons.stars_rounded, size: 16, color: DarkTrust.accent),
                           ],
                         ),
                         const Spacer(),

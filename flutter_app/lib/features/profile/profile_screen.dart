@@ -14,7 +14,6 @@ import '../../core/design/dark_trust_components.dart';
 import '../../core/theme/dark_trust.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/supabase/supabase_service.dart';
-import '../../core/theme/app_theme.dart';
 import '../chats/chat_screen.dart';
 import '../settings/settings_screen.dart';
 import '../social/friend_service.dart';
@@ -1184,7 +1183,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     Expanded(
                       child: FilledButton.icon(
                         style: FilledButton.styleFrom(
-                          backgroundColor: AppTheme.accentGreen,
+                          backgroundColor: DarkTrust.accent,
                         ),
                         onPressed: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
@@ -1569,11 +1568,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           padding: const EdgeInsets.all(2.4),
                           decoration: const BoxDecoration(
                             shape: BoxShape.circle,
+                            // Accent ring: two alpha steps of the one accent,
+                            // never the old multi-hue story gradient.
                             gradient: LinearGradient(
                               colors: [
-                                Color(0xFFFEDA75),
-                                Color(0xFFD62976),
-                                Color(0xFF4F5BD5),
+                                DarkTrust.accent,
+                                DarkTrust.accentGlass,
                               ],
                               begin: Alignment.bottomLeft,
                               end: Alignment.topRight,
@@ -1656,7 +1656,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         File(s.localMediaPath!),
                         fit: BoxFit.cover,
                         errorBuilder: (_, __, ___) =>
-                            Container(color: const Color(0xFF161E24)),
+                            Container(color: DarkTrust.surface),
                       ),
                     );
                   }
@@ -1673,7 +1673,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                          color: Colors.white,
+                          color: DarkTrust.text,
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
                         ),
@@ -1689,13 +1689,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     );
   }
 
+  /// Legacy rows stored the old indigo / green / red story colours. They are
+  /// mapped onto Dark Trust so no old palette shows up in the grid.
+  static const Map<String, Color> _legacyStoryColors = {
+    '#5B4BDB': DarkTrust.canvas,
+    '#1E2433': DarkTrust.surface,
+    '#00A884': DarkTrust.accent,
+    '#E53935': DarkTrust.danger,
+  };
+
   Color _hexToColor(String hex) {
+    final legacy = _legacyStoryColors[hex.toUpperCase()];
+    if (legacy != null) return legacy;
     final clean = hex.replaceAll('#', '').trim();
     if (clean.length == 6) {
       final val = int.tryParse('FF$clean', radix: 16);
       if (val != null) return Color(val);
     }
-    return AppTheme.accentBlue;
+    return DarkTrust.accent;
   }
 
   Widget _countStat(String value, String label) {

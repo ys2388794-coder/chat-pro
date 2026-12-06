@@ -8,9 +8,9 @@ import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/supabase/supabase_service.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/widgets/one_time_tip.dart';
 import '../../core/widgets/user_avatar.dart';
+import '../../core/theme/dark_trust.dart';
 
 /// Real voice/video call screen: WebRTC media signaled over Supabase
 /// `call_signals`, with mute, speaker, camera flip and screen sharing.
@@ -169,7 +169,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
     final ringing = widget.incoming && !_accepted;
 
     return Scaffold(
-      backgroundColor: const Color(0xFF0B141A),
+      backgroundColor: DarkTrust.canvas,
       body: SafeArea(
         child: Stack(
           children: [
@@ -180,15 +180,15 @@ class _CallScreenState extends ConsumerState<CallScreen> {
               children: [
                 const SizedBox(height: 24),
                 UserAvatar(
-                  avatar: widget.avatar ?? '🦊',
+                  avatar: widget.avatar,
                   radius: 44,
-                  backgroundColor: AppTheme.elevatedCard,
+                  backgroundColor: DarkTrust.surface,
                   emojiSize: 40,
                 ),
                 const SizedBox(height: 14),
                 Text(_name,
-                    style: theme.textTheme.headlineSmall
-                        ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
+                    style: theme.textTheme.titleLarge
+                        ?.copyWith(color: DarkTrust.text, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 6),
                 Text(
                   _error ??
@@ -200,7 +200,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                               ? (_isArabic ? 'مكالمة واردة…' : 'Incoming call…')
                               : (_isArabic ? 'جارٍ الاتصال…' : 'Calling…')),
                   style: TextStyle(
-                    color: _error != null ? AppTheme.badgeCoral : AppTheme.accentGreen,
+                    color: _error != null ? DarkTrust.danger : DarkTrust.accent,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -216,13 +216,13 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                     children: [
                       _callButton(
                         icon: Icons.call_end_rounded,
-                        color: AppTheme.badgeCoral,
+                        color: DarkTrust.danger,
                         label: _isArabic ? 'رفض' : 'Decline',
                         onTap: () => _finish(),
                       ),
                       _callButton(
                         icon: widget.video ? Icons.videocam_rounded : Icons.call_rounded,
-                        color: AppTheme.accentGreen,
+                        color: DarkTrust.accent,
                         label: _isArabic ? 'قبول' : 'Accept',
                         onTap: _accept,
                       ),
@@ -234,7 +234,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                     children: [
                       _callButton(
                         icon: _muted ? Icons.mic_off_rounded : Icons.mic_rounded,
-                        color: _muted ? AppTheme.badgeCoral : AppTheme.elevatedCard,
+                        color: _muted ? DarkTrust.accent : DarkTrust.surface,
                         label: _isArabic ? 'كتم' : 'Mute',
                         onTap: () {
                           setState(() => _muted = !_muted);
@@ -245,7 +245,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                       ),
                       _callButton(
                         icon: _speakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded,
-                        color: _speakerOn ? AppTheme.accentBlue : AppTheme.elevatedCard,
+                        color: _speakerOn ? DarkTrust.accent : DarkTrust.surface,
                         label: _isArabic ? 'مكبر الصوت' : 'Speaker',
                         onTap: () async {
                           setState(() => _speakerOn = !_speakerOn);
@@ -255,7 +255,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                       if (widget.video)
                         _callButton(
                           icon: Icons.cameraswitch_rounded,
-                          color: AppTheme.elevatedCard,
+                          color: DarkTrust.surface,
                           label: _isArabic ? 'تبديل الكاميرا' : 'Flip',
                           onTap: () => ref
                               .read(webRtcP2pServiceProvider)
@@ -264,7 +264,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                       if (widget.video)
                         _callButton(
                           icon: _sharing ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded,
-                          color: _sharing ? AppTheme.accentBlue : AppTheme.elevatedCard,
+                          color: _sharing ? DarkTrust.accent : DarkTrust.surface,
                           label: _isArabic ? 'مشاركة الشاشة' : 'Share',
                           onTap: () async {
                             final me = _me;
@@ -288,7 +288,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
                         ),
                       _callButton(
                         icon: Icons.call_end_rounded,
-                        color: AppTheme.badgeCoral,
+                        color: DarkTrust.danger,
                         label: _isArabic ? 'إنهاء' : 'End',
                         onTap: () => _finish(),
                       ),
@@ -336,12 +336,14 @@ class _CallScreenState extends ConsumerState<CallScreen> {
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.all(15),
-              child: Icon(icon, color: Colors.white, size: 24),
+              child: Icon(icon,
+                  color: color == DarkTrust.surface ? DarkTrust.text : DarkTrust.canvas,
+                  size: 24),
             ),
           ),
         ),
         const SizedBox(height: 6),
-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
+        Text(label, style: const TextStyle(color: DarkTrust.textSecondary, fontSize: 11.5)),
       ],
     );
   }

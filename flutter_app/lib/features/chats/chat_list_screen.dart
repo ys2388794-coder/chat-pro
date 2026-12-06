@@ -22,6 +22,7 @@ import '../social/stories_screen.dart';
 import 'chat_screen.dart';
 import 'editorial_chat_list.dart';
 import 'find_friends_screen.dart';
+import '../../core/theme/dark_trust.dart';
 
 /// The chat list app bar title: avatar, product name and handle.
 ///
@@ -425,7 +426,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     final db = ref.read(appDatabaseProvider);
     final peerUid = user['uid'] as String;
     final title = user['displayName'] as String? ?? user['username'] as String? ?? 'User';
-    final avatar = user['avatar'] as String? ?? '🦊';
+    final avatar = user['avatar'] as String? ?? '';
 
     final existing = await db.chatsDao.getConversation(me.uid, peerUid);
     if (existing == null) {
@@ -689,7 +690,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           onTap: () => _startDirectChatWithUser(me, u),
                           child: Row(
                             children: [
-                              Text(u['avatar'] as String? ?? '🦊', style: const TextStyle(fontSize: 24)),
+                              UserAvatar(avatar: u['avatar'] as String?, radius: 16),
                               const SizedBox(width: 10),
                               Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
@@ -708,7 +709,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                               IconButton(
                                 tooltip: 'Add Friend',
                                 icon: Icon(Icons.person_add_alt_1_rounded,
-                                    size: 20, color: AppTheme.accentBlue),
+                                    size: 20, color: DarkTrust.accent),
                                 onPressed: () async {
                                   try {
                                     await ref.read(friendServiceProvider).sendRequest(

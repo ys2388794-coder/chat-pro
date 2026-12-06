@@ -6,6 +6,7 @@ import 'package:chat_pro/core/theme/app_theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
+import 'package:chat_pro/core/theme/dark_trust.dart';
 
 void main() {
   group('GlassTier ladder', () {
@@ -180,10 +181,15 @@ void main() {
       expect(EditorialTokens.listBottomPadding, 200);
     });
 
-    test('light and dark carry their own paper and ink', () {
-      expect(EditorialTokens.light.paper, const Color(0xFFFAF8F4));
-      expect(EditorialTokens.dark.paper, const Color(0xFF0B1220));
-      expect(EditorialTokens.light.ink, isNot(EditorialTokens.dark.ink));
+    test('both brightnesses carry the Dark Trust paper and ink', () {
+      // The identity is dark-only: there is one palette, so a light-mode phone
+      // gets the same canvas, ink and accent instead of a second colour scheme.
+      expect(EditorialTokens.dark.paper, DarkTrust.canvas);
+      expect(EditorialTokens.dark.ink, DarkTrust.text);
+      expect(EditorialTokens.dark.accent, DarkTrust.accent);
+      expect(EditorialTokens.light.paper, DarkTrust.canvas);
+      expect(EditorialTokens.light.ink, DarkTrust.text);
+      expect(EditorialTokens.dark.surface, DarkTrust.surface);
     });
   });
 }

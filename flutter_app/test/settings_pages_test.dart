@@ -176,6 +176,28 @@ void main() {
     });
   });
 
+  testWidgets('Appearance offers no Light theme, because Light changes nothing',
+      (tester) async {
+    await pump(tester, const SettingsAppearancePage());
+    // Two rows that do something, and no third that would promise a light look
+    // the dark-only identity does not have.
+    expect(find.text('Light'), findsNothing);
+    expect(find.text('System'), findsOneWidget);
+    expect(find.text('Dark'), findsOneWidget);
+    expect(find.byType(SettingsRow), findsWidgets);
+
+    // Nothing on the page can put the app into ThemeMode.light.
+    final container =
+        ProviderScope.containerOf(tester.element(find.byType(SettingsAppearancePage)));
+    for (final text in ['System', 'Dark']) {
+      await tester.runAsync(() async {
+        await tester.tap(find.text(text));
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      });
+      expect(container.read(themeModeProvider), isNot(ThemeMode.light));
+    }
+  });
+
   testWidgets('the appearance page shows the live frame rate and the tier in force', (tester) async {
     await pump(tester, const SettingsAppearancePage());
     // The page is a ListView, so a row below the fold is not built at all:

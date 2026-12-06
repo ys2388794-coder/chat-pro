@@ -39,6 +39,7 @@ import '../social/friend_service.dart';
 import '../stickers/sticker_studio_screen.dart';
 import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
+import '../../core/widgets/user_avatar.dart';
 
 /// WhatsApp-style 1-to-1 / group chat screen:
 /// presence header, voice/video calls, doodle wallpaper, asymmetric
@@ -357,7 +358,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ownerUid: Value(me.uid),
         kind: Value(_isGroup ? 'group' : 'direct'),
         title: Value(widget.title ?? _targetUid),
-        avatar: Value(widget.avatar ?? '💬'),
+        avatar: Value(widget.avatar ?? ''),
         lastMessagePreview: Value(_previewFor(row)),
         lastMessageAt: Value(created),
         unreadCount: Value(countUnread && !isMe
@@ -520,7 +521,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ownerUid: Value(me.uid),
         kind: Value(_isGroup ? 'group' : 'direct'),
         title: Value(widget.title ?? _targetUid),
-        avatar: Value(widget.avatar ?? '💬'),
+        avatar: Value(widget.avatar ?? ''),
         lastMessagePreview: Value(text),
         lastMessageAt: Value(now),
       ),
@@ -1365,7 +1366,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   conversationId: _targetUid,
                   peerUid: _isGroup ? null : _targetUid,
                   title: title,
-                  avatar: widget.avatar ?? '💬',
+                  avatar: widget.avatar ?? '',
                   kind: widget.kind,
                   onSearchRequested: _toggleSearch,
                 ),
@@ -1373,11 +1374,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 19,
-                  backgroundColor: et.ink.withValues(alpha: 0.06),
-                  child: Text(widget.avatar ?? '💬', style: const TextStyle(fontSize: 18)),
-                ),
+                UserAvatar(avatar: widget.avatar, radius: 19),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(
@@ -1632,7 +1629,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           conversationId: _targetUid,
           peerUid: _isGroup ? null : _targetUid,
           title: title,
-          avatar: widget.avatar ?? '💬',
+          avatar: widget.avatar ?? '',
           kind: widget.kind,
           onSearchRequested: _toggleSearch,
         ),
@@ -2297,7 +2294,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 /// fixed "FRIDAY, 4 DECEMBER" and a dead NEW CHAT tap, so the dateline is the
 /// real date and the dead tap is gone.
 class _EmptyThread extends StatelessWidget {
-  const _EmptyThread({required this.title, required this.dateline});
+  const _EmptyThread({required this.title, this.dateline = ''});
 
   final String? title;
   final String dateline;
@@ -2309,41 +2306,17 @@ class _EmptyThread extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: EditorialTokens.listBottomPadding),
       children: [
+        // No dateline and no oversized title: the app bar already says which
+        // conversation this is. One quiet line is enough.
         Padding(
-          padding: const EdgeInsets.fromLTRB(28, 28, 28, 6),
-          child: Text(
-            dateline,
-            style: TextStyle(
-              fontSize: EditorialTokens.datelineSize,
-              letterSpacing: EditorialTokens.datelineTracking,
-              color: t.accent,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(28, 0, 28, 4),
-          child: Text(
-            (title == null || title!.isEmpty) ? (ar ? 'محادثة' : 'Chat') : title!,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: EditorialTokens.titleSize,
-              height: 1.05,
-              fontWeight: FontWeight.w300,
-              letterSpacing: EditorialTokens.titleTracking,
-              color: t.ink,
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(28, 10, 28, 0),
+          padding: const EdgeInsets.fromLTRB(28, 32, 28, 0),
           child: Text(
             ar
                 ? 'لا توجد رسائل بعد. اكتب أول رسالة أدناه.'
                 : 'No messages yet. Write the first one below.',
             style: TextStyle(
-              fontSize: 16,
+              fontSize: 15.5,
+              height: 1.4,
               color: t.ink.withValues(alpha: EditorialTokens.previewOpacity),
             ),
           ),

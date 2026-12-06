@@ -15,6 +15,7 @@ import '../../core/security/security_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import 'supabase_auth_service.dart';
+import '../../core/theme/dark_trust.dart';
 
 /// Sign-in / sign-up on Supabase Auth (email + password, and native Google
 /// sign-in with no browser). An internet connection is
@@ -546,17 +547,17 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                             gradient: LinearGradient(
                               begin: Alignment.topLeft,
                               end: Alignment.bottomRight,
-                              colors: [AppTheme.primaryIndigo, AppTheme.accentGreen],
+                              colors: [DarkTrust.accentGlow, DarkTrust.accent],
                             ),
                           ),
-                          child: const Icon(Icons.lock_person_rounded, size: 36, color: Colors.white),
+                          child: const Icon(Icons.lock_person_rounded, size: 34, color: DarkTrust.text),
                         ),
                       ),
                       const SizedBox(height: 12),
                       Text(
                         'Chat Pro',
                         textAlign: TextAlign.center,
-                        style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
+                        style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -688,7 +689,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                                   : Icons.radio_button_unchecked_rounded,
                               size: 15,
                               color: _passwordCtrl.text.length >= 8
-                                  ? AppTheme.accentGreen
+                                  ? DarkTrust.accent
                                   : theme.colorScheme.onSurfaceVariant,
                             ),
                             const SizedBox(width: 6),

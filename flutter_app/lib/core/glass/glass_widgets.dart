@@ -10,6 +10,7 @@ import 'glass_tokens.dart';
 import 'liquid_glass_surface.dart';
 import 'motion_spec.dart';
 import 'package_glass_surface.dart';
+import '../theme/dark_trust.dart';
 
 bool _isArabic(BuildContext c) => Localizations.localeOf(c).languageCode == 'ar';
 
@@ -220,7 +221,7 @@ class GlassFallbackChip extends StatelessWidget {
           padding: const EdgeInsets.only(bottom: 8),
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: const Color(0xCC8C2F1E),
+              color: DarkTrust.dangerTint,
               borderRadius: BorderRadius.circular(8),
             ),
             child: Padding(
@@ -228,7 +229,7 @@ class GlassFallbackChip extends StatelessWidget {
               child: Text(
                 ar ? 'FakeGlass - بدون انكسار' : 'FakeGlass - no refraction',
                 style: const TextStyle(
-                  color: Color(0xFFFFF3E8),
+                  color: DarkTrust.danger,
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
                 ),

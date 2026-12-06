@@ -14,6 +14,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/dark_trust.dart';
 
 /// Custom Sticker Maker (crop, resize to 512x512 PNG, save locally) + Free BYO GIPHY GIF Picker.
 class StickerStudioScreen extends ConsumerStatefulWidget {
@@ -196,7 +197,7 @@ class _StickerStudioScreenState extends ConsumerState<StickerStudioScreen> {
                                       right: 0,
                                       child: InkWell(
                                         onTap: () => db.socialDao.deleteSticker(st.id),
-                                        child: const Icon(Icons.cancel_rounded, size: 18, color: Colors.red),
+                                        child: const Icon(Icons.cancel_rounded, size: 18, color: DarkTrust.danger),
                                       ),
                                     ),
                                   ],

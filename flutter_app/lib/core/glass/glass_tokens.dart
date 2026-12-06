@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
+import '../theme/dark_trust.dart';
 
 /// Shared light/dark tokens that drive every liquid-glass surface.
 ///
@@ -71,10 +72,10 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
     lightDirection: Offset(-0.6, -0.8),
     // ~92% opaque lavender-tinted white: keeps onSurface text at 4.5:1+ on the
     // light #F0F2F5 canvas while the rim still refracts.
-    tint: Color(0xEBF4F6FF),
-    rim: Color(0xCCFFFFFF),
-    flatSurface: Color(0xFFF1EDF7),
-    flatOutline: Color(0xFFCAC4D0),
+    tint: Color(0xE8101418),
+    rim: Color(0x99E6EAF2),
+    flatSurface: DarkTrust.surface,
+    flatOutline: DarkTrust.hairline,
   );
 
   static const GlassTokens dark = GlassTokens(
@@ -87,10 +88,10 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
     lightDirection: Offset(-0.6, -0.8),
     // ~91% opaque slate: matches the #0B141A canvas family and keeps white /
     // onSurface text crisp over the glass.
-    tint: Color(0xE814161F),
-    rim: Color(0x99DDE6FF),
-    flatSurface: Color(0xFF2B2930),
-    flatOutline: Color(0xFF49454F),
+    tint: Color(0xE8101418),
+    rim: Color(0x99E6EAF2),
+    flatSurface: DarkTrust.surface,
+    flatOutline: DarkTrust.hairline,
   );
 
   /// Inner corner radius for a child nested inside a rounded parent.

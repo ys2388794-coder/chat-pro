@@ -1,90 +1,129 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../glass/glass_tokens.dart';
+import 'dark_trust.dart';
 import 'editorial_tokens.dart';
 
-/// Chat Pro bespoke design system — handcrafted dark-first theme blending
-/// WhatsApp (#0B141A canvas), Telegram (#3390EC accents, capsule nav) and
-/// Instagram/Facebook profile patterns. Zero blur/shader overhead.
+/// Chat Pro's theme, built from Dark Trust.
+///
+/// Dark Trust is the single source of truth for colour: five values, and alpha
+/// steps of those values for everything else. Every named colour below is an
+/// alias into it, so a screen that still says `AppTheme.accentBlue` renders in
+/// the palette instead of introducing a sixth colour. New code should use
+/// [DarkTrust] directly.
+///
+/// The identity is dark-only: both brightnesses build the same Dark Trust
+/// scheme, so the app looks the same whichever system setting the phone uses.
 class AppTheme {
-  // Brand palette
-  static const Color whatsappBg = Color(0xFF0B141A); // deep slate canvas
-  static const Color panelBg = Color(0xFF0F1418); // app bars / composer
-  static const Color elevatedCard = Color(0xFF161E24); // cards, bubbles (incoming)
-  static const Color accentGreen = Color(0xFF00C2A8); // electric teal
-  static const Color accentBlue = Color(0xFF3390EC); // Telegram blue
-  static const Color primaryIndigo = Color(0xFF5B4BDB); // deep indigo/violet
-  static const Color badgeCoral = Color(0xFFFF6B5E); // warm coral badges
-  static const Color outgoingBubble = Color(0xFF3D348B); // indigo sender tint
-  static const Color tickBlue = Color(0xFF53BDEB); // read receipts
-  static const Color streakOrange = Color(0xFFFF6D00);
+  // Brand palette — aliases into Dark Trust.
+  static const Color whatsappBg = DarkTrust.canvas; // canvas
+  static const Color panelBg = DarkTrust.canvas; // app bars / composer
+  static const Color elevatedCard = DarkTrust.surface; // cards, bubbles
+  static const Color accentGreen = DarkTrust.accent;
+  static const Color accentBlue = DarkTrust.accent;
+  static const Color primaryIndigo = DarkTrust.accent;
+  static const Color badgeCoral = DarkTrust.accent;
+  static const Color outgoingBubble = DarkTrust.surface;
+  static const Color tickBlue = DarkTrust.accent;
+  static const Color streakOrange = DarkTrust.accent;
 
-  static const Color primarySeed = primaryIndigo;
-  static const Color secondaryAccent = accentGreen;
+  static const Color primarySeed = DarkTrust.accent;
+  static const Color secondaryAccent = DarkTrust.accent;
 
-  static ThemeData light() => _buildTheme(Brightness.light);
+  /// Raised fill: the surface lifted by an alpha step of the text colour.
+  static const Color raised = Color(0xFF1D2125);
+  static const Color raisedHigh = Color(0xFF25292E);
+
+  static ThemeData light() => _buildTheme(Brightness.dark);
   static ThemeData dark() => _buildTheme(Brightness.dark);
 
+  /// The one Dark Trust colour scheme.
+  static const ColorScheme scheme = ColorScheme(
+    brightness: Brightness.dark,
+    primary: DarkTrust.accent,
+    onPrimary: DarkTrust.canvas,
+    primaryContainer: DarkTrust.accentGlow,
+    onPrimaryContainer: DarkTrust.text,
+    secondary: DarkTrust.accent,
+    onSecondary: DarkTrust.canvas,
+    secondaryContainer: DarkTrust.accentGlow,
+    onSecondaryContainer: DarkTrust.text,
+    tertiary: DarkTrust.accent,
+    onTertiary: DarkTrust.canvas,
+    error: DarkTrust.danger,
+    onError: DarkTrust.canvas,
+    surface: DarkTrust.canvas,
+    onSurface: DarkTrust.text,
+    onSurfaceVariant: DarkTrust.textSecondary,
+    surfaceContainerLowest: DarkTrust.surface,
+    surfaceContainerLow: DarkTrust.surface,
+    surfaceContainer: raised,
+    surfaceContainerHigh: raised,
+    surfaceContainerHighest: raisedHigh,
+    outline: DarkTrust.hairline,
+    outlineVariant: DarkTrust.hairlineSoft,
+    shadow: Color(0xFF000000),
+    scrim: Color(0xFF000000),
+    inverseSurface: DarkTrust.text,
+    onInverseSurface: DarkTrust.canvas,
+    inversePrimary: DarkTrust.canvas,
+    surfaceTint: Color(0x00000000),
+  );
+
   static ThemeData _buildTheme(Brightness brightness) {
-    final isDark = brightness == Brightness.dark;
-    final scheme = ColorScheme.fromSeed(
-      seedColor: primarySeed,
-      brightness: brightness,
-      primary: primaryIndigo,
-      secondary: accentGreen,
-      surface: isDark ? whatsappBg : const Color(0xFFF0F2F5),
-      surfaceContainerLowest: isDark ? panelBg : const Color(0xFFFFFFFF),
-      surfaceContainerLow: isDark ? elevatedCard : const Color(0xFFE9EDEF),
-      surfaceContainer: isDark ? const Color(0xFF1F2A31) : const Color(0xFFDFE4EA),
-      surfaceContainerHigh: isDark ? const Color(0xFF27343C) : const Color(0xFFD2D9E2),
-    );
+    const scheme = AppTheme.scheme;
 
     final base = ThemeData(
       useMaterial3: true,
-      brightness: brightness,
+      brightness: Brightness.dark,
       colorScheme: scheme,
       fontFamily: 'Inter',
       fontFamilyFallback: const ['NotoSansArabic'],
-      scaffoldBackgroundColor: scheme.surface,
-      dividerColor: isDark ? const Color(0xFF222D34) : const Color(0xFFE0E4EB),
+      scaffoldBackgroundColor: DarkTrust.canvas,
+      canvasColor: DarkTrust.canvas,
+      dividerColor: DarkTrust.hairline,
+      splashColor: DarkTrust.accentGlow,
+      highlightColor: DarkTrust.hairlineSoft,
       splashFactory: InkSparkle.splashFactory,
     );
 
     final textTheme = base.textTheme.apply(
       fontFamily: 'Inter',
       fontFamilyFallback: const ['NotoSansArabic'],
-      bodyColor: scheme.onSurface,
-      displayColor: scheme.onSurface,
+      bodyColor: DarkTrust.text,
+      displayColor: DarkTrust.text,
     );
 
     return base.copyWith(
       textTheme: textTheme,
+      iconTheme: const IconThemeData(color: DarkTrust.text),
       appBarTheme: AppBarTheme(
-        backgroundColor: isDark ? panelBg : scheme.surface,
-        foregroundColor: scheme.onSurface,
+        backgroundColor: DarkTrust.canvas,
+        surfaceTintColor: Colors.transparent,
+        foregroundColor: DarkTrust.text,
         elevation: 0,
-        scrolledUnderElevation: 0.5,
+        scrolledUnderElevation: 0,
         centerTitle: false,
-        titleTextStyle: textTheme.titleLarge?.copyWith(
-          fontWeight: FontWeight.w700,
-          letterSpacing: -0.3,
+        iconTheme: const IconThemeData(color: DarkTrust.text, size: 22),
+        titleTextStyle: textTheme.titleMedium?.copyWith(
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.2,
+          color: DarkTrust.text,
         ),
       ),
       cardTheme: CardThemeData(
-        color: scheme.surfaceContainerLowest,
+        color: DarkTrust.surface,
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-            color: isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE),
-            width: 1,
-          ),
+          borderRadius: BorderRadius.circular(18),
+          side: const BorderSide(color: DarkTrust.hairline),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: scheme.surfaceContainerLow,
+        fillColor: DarkTrust.surface,
+        hintStyle: const TextStyle(color: DarkTrust.textMuted),
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(24),
@@ -92,61 +131,150 @@ class AppTheme {
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(24),
-          borderSide: BorderSide(
-            color: isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE),
-          ),
+          borderSide: const BorderSide(color: DarkTrust.hairlineSoft),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(24),
-          borderSide: BorderSide(color: scheme.primary, width: 1.5),
+          borderSide: const BorderSide(color: DarkTrust.accent, width: 1.5),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
+          backgroundColor: DarkTrust.accent,
+          foregroundColor: DarkTrust.canvas,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
           textStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
         ),
       ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(foregroundColor: DarkTrust.accent),
+      ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
+          foregroundColor: DarkTrust.text,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          side: BorderSide(color: isDark ? const Color(0xFF2A383F) : const Color(0xFFD0D6E2)),
+          side: const BorderSide(color: DarkTrust.hairline),
         ),
       ),
+      iconButtonTheme: IconButtonThemeData(
+        style: IconButton.styleFrom(foregroundColor: DarkTrust.text),
+      ),
+      floatingActionButtonTheme: const FloatingActionButtonThemeData(
+        backgroundColor: DarkTrust.accent,
+        foregroundColor: DarkTrust.canvas,
+        elevation: 0,
+        highlightElevation: 0,
+        extendedTextStyle: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+      ),
       chipTheme: ChipThemeData(
-        backgroundColor: scheme.surfaceContainerLow,
-        selectedColor: scheme.primary,
+        backgroundColor: DarkTrust.surface,
+        selectedColor: DarkTrust.accentGlow,
+        labelStyle: const TextStyle(color: DarkTrust.text, fontSize: 13),
         side: BorderSide.none,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: Colors.transparent,
-        indicatorColor: scheme.primary.withValues(alpha: 0.22),
+        indicatorColor: DarkTrust.accentGlow,
         elevation: 0,
         height: 62,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       ),
-      bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: isDark ? panelBg : scheme.surfaceContainerLowest,
-        shape: const RoundedRectangleBorder(
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: DarkTrust.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
         ),
       ),
       dialogTheme: DialogThemeData(
-        backgroundColor: isDark ? elevatedCard : scheme.surfaceContainerLowest,
+        backgroundColor: DarkTrust.surface,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
-      extensions: [
-        ChatBubbleColors.forBrightness(brightness, scheme),
+      popupMenuTheme: PopupMenuThemeData(
+        color: DarkTrust.surface,
+        surfaceTintColor: Colors.transparent,
+        textStyle: const TextStyle(color: DarkTrust.text, fontSize: 14),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: DarkTrust.hairline),
+        ),
+      ),
+      listTileTheme: const ListTileThemeData(
+        iconColor: DarkTrust.textSecondary,
+        textColor: DarkTrust.text,
+      ),
+      dividerTheme: const DividerThemeData(
+        color: DarkTrust.hairline,
+        thickness: 0.5,
+        space: 0.5,
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: AppTheme.raisedHigh,
+        contentTextStyle: const TextStyle(color: DarkTrust.text),
+        actionTextColor: DarkTrust.accent,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? DarkTrust.accent : DarkTrust.textTertiary,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? DarkTrust.accentGlow : DarkTrust.hairline,
+        ),
+        trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? DarkTrust.accent : Colors.transparent,
+        ),
+        checkColor: WidgetStateProperty.all(DarkTrust.canvas),
+        side: const BorderSide(color: DarkTrust.textMuted, width: 1.5),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+      ),
+      radioTheme: RadioThemeData(
+        fillColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? DarkTrust.accent : DarkTrust.textMuted,
+        ),
+      ),
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: DarkTrust.accent,
+        linearTrackColor: DarkTrust.hairline,
+        circularTrackColor: DarkTrust.hairline,
+      ),
+      sliderTheme: const SliderThemeData(
+        activeTrackColor: DarkTrust.accent,
+        inactiveTrackColor: DarkTrust.hairline,
+        thumbColor: DarkTrust.accent,
+        overlayColor: DarkTrust.accentGlow,
+      ),
+      tabBarTheme: const TabBarThemeData(
+        labelColor: DarkTrust.accent,
+        unselectedLabelColor: DarkTrust.textTertiary,
+        indicatorColor: DarkTrust.accent,
+        dividerColor: DarkTrust.hairline,
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: AppTheme.raisedHigh,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        textStyle: const TextStyle(color: DarkTrust.text, fontSize: 12),
+      ),
+      extensions: const [
+        ChatBubbleColors.darkTrust,
         // Drives every liquid-glass surface (bottom nav pill + message input
         // bar): refraction thickness, edge lensing and specular parameters for
         // this brightness.
-        isDark ? GlassTokens.dark : GlassTokens.light,
-        // Editorial chat-list layout: paper, ink, accent and hairlines.
-        isDark ? EditorialTokens.dark : EditorialTokens.light,
+        GlassTokens.dark,
+        // Editorial chat-list layout: paper, ink, accent and hairlines. Aliases
+        // into Dark Trust, so the list and Settings share the same five values.
+        EditorialTokens.dark,
       ],
     );
   }
@@ -170,17 +298,19 @@ class ChatBubbleColors extends ThemeExtension<ChatBubbleColors> {
   final Color replyBarColor;
   final Color ephemeralBadge;
 
-  factory ChatBubbleColors.forBrightness(Brightness b, ColorScheme scheme) {
-    final isDark = b == Brightness.dark;
-    return ChatBubbleColors(
-      outgoingBg: isDark ? AppTheme.outgoingBubble : AppTheme.primaryIndigo,
-      outgoingFg: Colors.white,
-      incomingBg: isDark ? AppTheme.elevatedCard : const Color(0xFFFFFFFF),
-      incomingFg: scheme.onSurface,
-      replyBarColor: AppTheme.accentGreen,
-      ephemeralBadge: const Color(0xFFE53935),
-    );
-  }
+  /// Dark Trust bubbles: surface fill, accent-tinted edge for what the user
+  /// sent, text colour for both directions.
+  static const ChatBubbleColors darkTrust = ChatBubbleColors(
+    outgoingBg: DarkTrust.surface,
+    outgoingFg: DarkTrust.text,
+    incomingBg: DarkTrust.surface,
+    incomingFg: DarkTrust.text,
+    replyBarColor: DarkTrust.accent,
+    ephemeralBadge: DarkTrust.danger,
+  );
+
+  factory ChatBubbleColors.forBrightness(Brightness b, ColorScheme scheme) =>
+      darkTrust;
 
   @override
   ChatBubbleColors copyWith({
@@ -215,13 +345,14 @@ class ChatBubbleColors extends ThemeExtension<ChatBubbleColors> {
   }
 }
 
-/// Clean flat container replacing GlassCard with zero GPU blur overhead.
+/// Rounded flat card: surface fill, hairline edge, 18 radius. Kept for the
+/// screens that still call it; it now draws in Dark Trust.
 class FlatSurfaceCard extends StatelessWidget {
   const FlatSurfaceCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(16),
-    this.radius = 16,
+    this.radius = 18,
     this.color,
     this.onTap,
   });
@@ -234,17 +365,12 @@ class FlatSurfaceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final bg = color ?? theme.colorScheme.surfaceContainerLowest;
-    final border = isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE);
-
     final content = Container(
       padding: padding,
       decoration: BoxDecoration(
-        color: bg,
+        color: color ?? DarkTrust.surface,
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: border, width: 1),
+        border: Border.all(color: DarkTrust.hairline, width: 1),
       ),
       child: child,
     );

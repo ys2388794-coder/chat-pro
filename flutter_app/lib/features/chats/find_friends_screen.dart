@@ -10,6 +10,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../social/friend_service.dart';
 import 'chat_screen.dart';
+import '../../core/theme/dark_trust.dart';
 
 /// "New Chat / Find Friends": live directory search over Supabase
 /// `profiles` (username / display name / email) with Facebook-style
@@ -178,7 +179,7 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
                             child: Row(
                               children: [
                                 UserAvatar(
-                                  avatar: u['avatar'] as String? ?? '🦊',
+                                  avatar: u['avatar'] as String?,
                                   radius: 24,
                                   backgroundColor: theme.colorScheme.surfaceContainerHigh,
                                   emojiSize: 22,
@@ -193,7 +194,7 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
                                               ?.copyWith(fontWeight: FontWeight.w700)),
                                       Text('@${u['username']}',
                                           style: theme.textTheme.bodySmall?.copyWith(
-                                              color: AppTheme.accentBlue)),
+                                              color: DarkTrust.accent)),
                                       if ((u['bio'] as String? ?? '').isNotEmpty)
                                         Text(u['bio'] as String,
                                             maxLines: 1,
@@ -252,7 +253,7 @@ class _StatusChip extends StatelessWidget {
     if (filled) {
       return FilledButton(
         style: FilledButton.styleFrom(
-          backgroundColor: AppTheme.accentBlue,
+          backgroundColor: DarkTrust.accent,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           visualDensity: VisualDensity.compact,
         ),

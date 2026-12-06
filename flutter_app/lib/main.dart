@@ -155,10 +155,11 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
                 .firstOrNull,
           );
 
-      if (values[0] == 'dark') {
+      // Dark Trust is the whole identity: 'light' and 'dark' are the same
+      // scheme now, so a value saved by an older build lands on Dark instead of
+      // on a mode that changes nothing.
+      if (values[0] == 'dark' || values[0] == 'light') {
         container.read(themeModeProvider.notifier).state = ThemeMode.dark;
-      } else if (values[0] == 'light') {
-        container.read(themeModeProvider.notifier).state = ThemeMode.light;
       }
       if (values[1] != null && values[1]!.isNotEmpty) {
         container.read(localeProvider.notifier).state = Locale(values[1]!);

@@ -597,27 +597,19 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(_t(context, 'GROUPS', 'المجموعات'), style: _datelineStyle(t)),
-                                const SizedBox(height: 6),
-                                Semantics(
-                                  header: true,
-                                  child: Text(
-                                    _t(context, 'Groups', 'المجموعات'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: EditorialTokens.titleSize,
-                                      fontWeight: FontWeight.w300,
-                                      letterSpacing: EditorialTokens.titleTracking,
-                                      height: 1.1,
-                                      color: t.ink,
-                                    ),
-                                  ),
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                _t(context, 'Groups', 'المجموعات'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: -0.2,
+                                  color: t.ink,
                                 ),
-                              ],
+                              ),
                             ),
                           ),
                           IconButton(

@@ -13,6 +13,7 @@ import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../social/contact_actions.dart';
+import '../../core/theme/dark_trust.dart';
 
 /// Contact / group info, laid out like WhatsApp's about-the-contact screen:
 ///
@@ -32,7 +33,7 @@ class ContactInfoScreen extends ConsumerStatefulWidget {
     required this.conversationId,
     this.peerUid,
     required this.title,
-    this.avatar = '💬',
+    this.avatar = '',
     this.kind,
     this.onSearchRequested,
   });
@@ -471,8 +472,8 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
           Text(
             _name,
             textAlign: TextAlign.center,
-            style: theme.textTheme.headlineSmall
-                ?.copyWith(fontWeight: FontWeight.w700),
+            style: theme.textTheme.titleLarge
+                ?.copyWith(fontWeight: FontWeight.w600, color: DarkTrust.text),
           ),
           if (_about.isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -510,9 +511,15 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     );
   }
 
-  /// Avatars in this app are either an emoji or an image URL.
+  /// Avatars in this app are a photo URL, an emoji, or nothing. Nothing draws
+  /// the person silhouette rather than a stand-in glyph.
   Widget _avatarChild(ThemeData theme, double size) {
     final avatar = widget.avatar.trim();
+    Widget silhouette() => Icon(
+          Icons.person_rounded,
+          size: size * 0.8,
+          color: DarkTrust.textMuted,
+        );
     if (avatar.startsWith('http')) {
       return ClipOval(
         child: Image.network(
@@ -520,11 +527,11 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
           width: size,
           height: size,
           fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) =>
-              Text(avatar, style: TextStyle(fontSize: size)),
+          errorBuilder: (_, __, ___) => silhouette(),
         ),
       );
     }
+    if (avatar.isEmpty) return silhouette();
     return Text(avatar, style: TextStyle(fontSize: size));
   }
 

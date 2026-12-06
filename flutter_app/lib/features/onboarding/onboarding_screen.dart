@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/theme/app_theme.dart';
+import '../../core/theme/dark_trust.dart';
 
 /// First-launch 3-slide animated showcase. Shown once only
 /// (`has_seen_onboarding_v1` in SharedPreferences).
@@ -34,21 +34,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       title: 'Instant Chats & AI',
       body:
           'Lightning-fast messaging with smart AI replies, voice notes, video notes and rich media — all in one place.',
-      color: AppTheme.primaryIndigo,
+      color: DarkTrust.accent,
     ),
     (
       icon: Icons.auto_stories_rounded,
       title: 'Stories & Instants',
       body:
           'Share 24-hour Stories and instant moments with exactly the audience you choose.',
-      color: AppTheme.accentGreen,
+      color: DarkTrust.text,
     ),
     (
       icon: Icons.lock_rounded,
       title: 'Calls & Privacy',
       body:
           'Crystal-clear voice and video calls with screen sharing.',
-      color: AppTheme.badgeCoral,
+      color: DarkTrust.textSecondary,
     ),
   ];
 
@@ -141,7 +141,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   height: 8,
                   decoration: BoxDecoration(
                     color: active
-                        ? AppTheme.primaryIndigo
+                        ? DarkTrust.accent
                         : theme.colorScheme.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(4),
                   ),
@@ -155,7 +155,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 width: double.infinity,
                 child: FilledButton(
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.primaryIndigo,
+                    backgroundColor: DarkTrust.accent,
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(16)),

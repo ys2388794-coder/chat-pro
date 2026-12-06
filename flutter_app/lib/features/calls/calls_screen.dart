@@ -10,8 +10,8 @@ import '../../core/glass/liquid_glass_surface.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/supabase/supabase_service.dart';
-import '../../core/theme/app_theme.dart';
 import '../../core/widgets/editorial_states.dart';
+import '../../core/theme/dark_trust.dart';
 
 @visibleForTesting
 class CallsPreview {
@@ -357,10 +357,10 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton(
-        backgroundColor: AppTheme.accentGreen,
+        backgroundColor: DarkTrust.accent,
         tooltip: ar ? 'مكالمة جديدة' : 'New call',
         onPressed: () => _pickContactAndCall(),
-        child: const Icon(Icons.add_call, color: Colors.white),
+        child: const Icon(Icons.add_call, color: DarkTrust.canvas),
       ),
       body: ListView(
         // Clears the floating glass navigation pill.
@@ -529,7 +529,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
           Icon(
             outgoing ? Icons.call_made_rounded : Icons.call_received_rounded,
             size: 15,
-            color: missed ? scheme.error : AppTheme.accentGreen,
+            color: missed ? DarkTrust.danger : DarkTrust.accent,
           ),
           const SizedBox(width: 5),
           Flexible(

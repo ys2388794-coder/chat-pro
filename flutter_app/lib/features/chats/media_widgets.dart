@@ -10,6 +10,7 @@ import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
+import '../../core/theme/dark_trust.dart';
 
 /// Press-to-record Voice Note button using `record`.
 class VoiceRecordButton extends StatefulWidget {
@@ -56,7 +57,7 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
       tooltip: _recording ? 'Stop & Send Voice Note' : 'Record Voice Note',
       icon: Icon(
         _recording ? Icons.stop_circle_rounded : Icons.mic_none_rounded,
-        color: _recording ? Colors.red : null,
+        color: _recording ? DarkTrust.danger : null,
       ),
       onPressed: _toggleRecord,
     );
@@ -220,7 +221,9 @@ class _CircularVideoNoteRecorderDialogState extends State<CircularVideoNoteRecor
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
-            style: FilledButton.styleFrom(backgroundColor: _recording ? Colors.red : null),
+            style: FilledButton.styleFrom(
+              backgroundColor: _recording ? DarkTrust.danger : null,
+            ),
             onPressed: _toggleRecord,
             icon: Icon(_recording ? Icons.stop_rounded : Icons.fiber_manual_record_rounded),
             label: Text(_recording ? 'Stop & Send' : 'Start Recording'),

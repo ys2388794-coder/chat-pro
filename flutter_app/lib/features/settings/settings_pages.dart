@@ -424,8 +424,10 @@ class SettingsAppearancePage extends ConsumerWidget {
       eyebrow: tr(context, ar: 'المحادثات', en: 'CHATS'),
       children: [
         SettingsLabel(tr(context, ar: 'السمة', en: 'Theme')),
+        // Dark Trust is the whole identity: light() and dark() build the same
+        // scheme, so a "Light" row would promise a look the app does not have.
+        // Only the choices that do something are offered.
         themeRow(ThemeMode.system, 'حسب النظام', 'System'),
-        themeRow(ThemeMode.light, 'فاتح', 'Light'),
         themeRow(ThemeMode.dark, 'داكن', 'Dark'),
         SettingsLabel(tr(context, ar: 'المؤثرات', en: 'Effects')),
         SettingsSwitchRow(
@@ -688,11 +690,11 @@ class SettingsHelpPage extends StatelessWidget {
       children: [
         SettingsLabel(tr(context, ar: 'المساعد', en: 'Assistant')),
         SettingsRow(
-          title: 'Google Gemini',
+          title: tr(context, ar: 'المساعد المدمج', en: 'Built-in assistant'),
           subtitle: tr(
             context,
-            ar: 'مساعد مدمج مثبّت في المحادثات ("ابحث أو اسأل Gemini"). مفتاح الواجهة موجود على الخادم فقط، وليس في التطبيق.',
-            en: 'Built-in assistant pinned in Chats ("Search or ask Gemini"). The API key lives only on the server, never in the app.',
+            ar: 'مساعد مثبّت في المحادثات ("ابحث أو اسأل أي شيء"). مفتاح الواجهة موجود على الخادم فقط، وليس في التطبيق.',
+            en: 'Assistant pinned in Chats ("Search or ask anything"). The API key lives only on the server, never in the app.',
           ),
         ),
       ],
