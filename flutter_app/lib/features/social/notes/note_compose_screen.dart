@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,6 +14,7 @@ import 'note_bubble.dart';
 import 'note_pickers.dart';
 import 'note_reactions.dart';
 import 'note_services.dart';
+import 'note_spotify.dart';
 import 'note_style.dart';
 
 const int kNoteMaxChars = 60;
@@ -46,7 +49,10 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
   String? _place;
   bool _placeBusy = false;
   bool _saving = false;
+  bool _linkBusy = false;
+  Timer? _linkDebounce;
   final _placeSvc = NotePlaceService();
+  final _spotify = NoteSpotifyService();
 
   NoteBubbleStyle get _style => NoteStyles.byId(_styleId) ?? NoteStyles.defaultStyle;
   bool get _canShare =>
@@ -56,7 +62,7 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
   @override
   void initState() {
     super.initState();
-    _text.addListener(() => setState(() {}));
+    _text.addListener(_onTextChanged);
     ref
         .read(appDatabaseProvider)
         .contactsDao
@@ -68,8 +74,43 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
 
   @override
   void dispose() {
+    _linkDebounce?.cancel();
     _text.dispose();
     super.dispose();
+  }
+
+  void _onTextChanged() {
+    setState(() {});
+    _linkDebounce?.cancel();
+    _linkDebounce = Timer(const Duration(milliseconds: 450), _takeSpotifyLink);
+  }
+
+  /// A Spotify link pasted into the note becomes the note's song: the link is
+  /// taken out of the text and the song row shows its cover, title and artist.
+  /// It reads Spotify's public preview for the link, so it needs no account.
+  Future<void> _takeSpotifyLink() async {
+    if (_linkBusy || _saving) return;
+    final ref = SpotifyLink.parse(_text.text);
+    if (ref == null) return;
+    _linkBusy = true;
+    try {
+      final song = await _spotify.resolve(ref);
+      if (!mounted) return;
+      if (song == null) {
+        _toast(tr(context,
+            ar: 'مقدرناش نقرا لينك Spotify ده. جرّب لينك أغنية تاني.',
+            en: "Couldn't read that Spotify link. Try another song link."));
+        return;
+      }
+      final rest = _text.text.replaceFirst(ref.match, '').trim();
+      setState(() => _song = song);
+      _text.value = TextEditingValue(
+        text: rest,
+        selection: TextSelection.collapsed(offset: rest.length),
+      );
+    } finally {
+      _linkBusy = false;
+    }
   }
 
   void _toast(String msg) {

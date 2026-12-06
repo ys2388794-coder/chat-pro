@@ -578,13 +578,12 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(tr(context, ar: 'ربط Spotify', en: 'Link Spotify'),
-                style: _t(14, w: FontWeight.w500)),
+            Text('Spotify', style: _t(14, w: FontWeight.w500)),
             const SizedBox(height: 2),
             Text(
               tr(context,
-                  ar: 'قريبًا. مش متاح في النسخة دي.',
-                  en: 'Coming soon. Not available in this version yet.'),
+                  ar: 'الصق لينك أغنية من Spotify في النوت وهتظهر بغلافها واسم الفنان.',
+                  en: 'Paste a Spotify song link into your note and it shows with its cover and artist.'),
               style: _t(12.5, color: DarkTrust.textSecondary),
             ),
           ]),

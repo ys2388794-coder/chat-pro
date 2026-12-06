@@ -13,6 +13,19 @@ import 'note_model.dart';
 import 'note_profiles.dart';
 import 'note_reactions.dart';
 import 'note_reply.dart';
+import 'note_spotify.dart';
+
+/// Opens a note's song. A Spotify link goes to the Spotify app first and to the
+/// web page if the app is not installed; anything else opens as before.
+Future<void> _openSong(String url) async {
+  final ref = SpotifyLink.parse(url);
+  if (ref != null) {
+    await openSpotifyLink(
+        ref, (uri) => launchUrl(uri, mode: LaunchMode.externalApplication));
+    return;
+  }
+  await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+}
 
 TextStyle _t(double size, {Color color = DarkTrust.text, FontWeight w = FontWeight.w400}) =>
     TextStyle(fontSize: size, color: color, fontWeight: w, height: 1.25);
@@ -264,9 +277,7 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     if (n.hasMusic)
                       GestureDetector(
-                        onTap: n.songUrl.isEmpty
-                            ? null
-                            : () => launchUrl(Uri.parse(n.songUrl), mode: LaunchMode.externalApplication),
+                        onTap: n.songUrl.isEmpty ? null : () => _openSong(n.songUrl),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           if (n.songArtworkUrl.isNotEmpty)
                             ClipRRect(
