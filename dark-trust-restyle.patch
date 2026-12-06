@@ -1,0 +1,1599 @@
+diff --git a/flutter_app/lib/core/glass/glass_tokens.dart b/flutter_app/lib/core/glass/glass_tokens.dart
+index 9a2297a..834cc09 100644
+--- a/flutter_app/lib/core/glass/glass_tokens.dart
++++ b/flutter_app/lib/core/glass/glass_tokens.dart
+@@ -2,6 +2,7 @@ import 'dart:math' as math;
+ import 'dart:ui' show lerpDouble;
+ 
+ import 'package:material_ui/material_ui.dart';
++import '../theme/dark_trust.dart';
+ 
+ /// Shared light/dark tokens that drive every liquid-glass surface.
+ ///
+@@ -71,10 +72,10 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
+     lightDirection: Offset(-0.6, -0.8),
+     // ~92% opaque lavender-tinted white: keeps onSurface text at 4.5:1+ on the
+     // light #F0F2F5 canvas while the rim still refracts.
+-    tint: Color(0xEBF4F6FF),
+-    rim: Color(0xCCFFFFFF),
+-    flatSurface: Color(0xFFF1EDF7),
+-    flatOutline: Color(0xFFCAC4D0),
++    tint: Color(0xE8101418),
++    rim: Color(0x99E6EAF2),
++    flatSurface: DarkTrust.surface,
++    flatOutline: DarkTrust.hairline,
+   );
+ 
+   static const GlassTokens dark = GlassTokens(
+@@ -87,10 +88,10 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
+     lightDirection: Offset(-0.6, -0.8),
+     // ~91% opaque slate: matches the #0B141A canvas family and keeps white /
+     // onSurface text crisp over the glass.
+-    tint: Color(0xE814161F),
+-    rim: Color(0x99DDE6FF),
+-    flatSurface: Color(0xFF2B2930),
+-    flatOutline: Color(0xFF49454F),
++    tint: Color(0xE8101418),
++    rim: Color(0x99E6EAF2),
++    flatSurface: DarkTrust.surface,
++    flatOutline: DarkTrust.hairline,
+   );
+ 
+   /// Inner corner radius for a child nested inside a rounded parent.
+diff --git a/flutter_app/lib/core/glass/glass_widgets.dart b/flutter_app/lib/core/glass/glass_widgets.dart
+index 8ca3294..dacedd0 100644
+--- a/flutter_app/lib/core/glass/glass_widgets.dart
++++ b/flutter_app/lib/core/glass/glass_widgets.dart
+@@ -10,6 +10,7 @@ import 'glass_tokens.dart';
+ import 'liquid_glass_surface.dart';
+ import 'motion_spec.dart';
+ import 'package_glass_surface.dart';
++import '../theme/dark_trust.dart';
+ 
+ bool _isArabic(BuildContext c) => Localizations.localeOf(c).languageCode == 'ar';
+ 
+@@ -220,7 +221,7 @@ class GlassFallbackChip extends StatelessWidget {
+           padding: const EdgeInsets.only(bottom: 8),
+           child: DecoratedBox(
+             decoration: BoxDecoration(
+-              color: const Color(0xCC8C2F1E),
++              color: DarkTrust.dangerTint,
+               borderRadius: BorderRadius.circular(8),
+             ),
+             child: Padding(
+@@ -228,7 +229,7 @@ class GlassFallbackChip extends StatelessWidget {
+               child: Text(
+                 ar ? 'FakeGlass - بدون انكسار' : 'FakeGlass - no refraction',
+                 style: const TextStyle(
+-                  color: Color(0xFFFFF3E8),
++                  color: DarkTrust.danger,
+                   fontSize: 11,
+                   fontWeight: FontWeight.w600,
+                 ),
+diff --git a/flutter_app/lib/core/theme/app_theme.dart b/flutter_app/lib/core/theme/app_theme.dart
+index dd3aaa0..824d144 100644
+--- a/flutter_app/lib/core/theme/app_theme.dart
++++ b/flutter_app/lib/core/theme/app_theme.dart
+@@ -1,90 +1,129 @@
+ import 'package:material_ui/material_ui.dart';
+ 
+ import '../glass/glass_tokens.dart';
++import 'dark_trust.dart';
+ import 'editorial_tokens.dart';
+ 
+-/// Chat Pro bespoke design system — handcrafted dark-first theme blending
+-/// WhatsApp (#0B141A canvas), Telegram (#3390EC accents, capsule nav) and
+-/// Instagram/Facebook profile patterns. Zero blur/shader overhead.
++/// Chat Pro's theme, built from Dark Trust.
++///
++/// Dark Trust is the single source of truth for colour: five values, and alpha
++/// steps of those values for everything else. Every named colour below is an
++/// alias into it, so a screen that still says `AppTheme.accentBlue` renders in
++/// the palette instead of introducing a sixth colour. New code should use
++/// [DarkTrust] directly.
++///
++/// The identity is dark-only: both brightnesses build the same Dark Trust
++/// scheme, so the app looks the same whichever system setting the phone uses.
+ class AppTheme {
+-  // Brand palette
+-  static const Color whatsappBg = Color(0xFF0B141A); // deep slate canvas
+-  static const Color panelBg = Color(0xFF0F1418); // app bars / composer
+-  static const Color elevatedCard = Color(0xFF161E24); // cards, bubbles (incoming)
+-  static const Color accentGreen = Color(0xFF00C2A8); // electric teal
+-  static const Color accentBlue = Color(0xFF3390EC); // Telegram blue
+-  static const Color primaryIndigo = Color(0xFF5B4BDB); // deep indigo/violet
+-  static const Color badgeCoral = Color(0xFFFF6B5E); // warm coral badges
+-  static const Color outgoingBubble = Color(0xFF3D348B); // indigo sender tint
+-  static const Color tickBlue = Color(0xFF53BDEB); // read receipts
+-  static const Color streakOrange = Color(0xFFFF6D00);
++  // Brand palette — aliases into Dark Trust.
++  static const Color whatsappBg = DarkTrust.canvas; // canvas
++  static const Color panelBg = DarkTrust.canvas; // app bars / composer
++  static const Color elevatedCard = DarkTrust.surface; // cards, bubbles
++  static const Color accentGreen = DarkTrust.accent;
++  static const Color accentBlue = DarkTrust.accent;
++  static const Color primaryIndigo = DarkTrust.accent;
++  static const Color badgeCoral = DarkTrust.accent;
++  static const Color outgoingBubble = DarkTrust.surface;
++  static const Color tickBlue = DarkTrust.accent;
++  static const Color streakOrange = DarkTrust.accent;
+ 
+-  static const Color primarySeed = primaryIndigo;
+-  static const Color secondaryAccent = accentGreen;
++  static const Color primarySeed = DarkTrust.accent;
++  static const Color secondaryAccent = DarkTrust.accent;
+ 
+-  static ThemeData light() => _buildTheme(Brightness.light);
++  /// Raised fill: the surface lifted by an alpha step of the text colour.
++  static const Color raised = Color(0xFF1D2125);
++  static const Color raisedHigh = Color(0xFF25292E);
++
++  static ThemeData light() => _buildTheme(Brightness.dark);
+   static ThemeData dark() => _buildTheme(Brightness.dark);
+ 
++  /// The one Dark Trust colour scheme.
++  static const ColorScheme scheme = ColorScheme(
++    brightness: Brightness.dark,
++    primary: DarkTrust.accent,
++    onPrimary: DarkTrust.canvas,
++    primaryContainer: DarkTrust.accentGlow,
++    onPrimaryContainer: DarkTrust.text,
++    secondary: DarkTrust.accent,
++    onSecondary: DarkTrust.canvas,
++    secondaryContainer: DarkTrust.accentGlow,
++    onSecondaryContainer: DarkTrust.text,
++    tertiary: DarkTrust.accent,
++    onTertiary: DarkTrust.canvas,
++    error: DarkTrust.danger,
++    onError: DarkTrust.canvas,
++    surface: DarkTrust.canvas,
++    onSurface: DarkTrust.text,
++    onSurfaceVariant: DarkTrust.textSecondary,
++    surfaceContainerLowest: DarkTrust.surface,
++    surfaceContainerLow: DarkTrust.surface,
++    surfaceContainer: raised,
++    surfaceContainerHigh: raised,
++    surfaceContainerHighest: raisedHigh,
++    outline: DarkTrust.hairline,
++    outlineVariant: DarkTrust.hairlineSoft,
++    shadow: Color(0xFF000000),
++    scrim: Color(0xFF000000),
++    inverseSurface: DarkTrust.text,
++    onInverseSurface: DarkTrust.canvas,
++    inversePrimary: DarkTrust.canvas,
++    surfaceTint: Color(0x00000000),
++  );
++
+   static ThemeData _buildTheme(Brightness brightness) {
+-    final isDark = brightness == Brightness.dark;
+-    final scheme = ColorScheme.fromSeed(
+-      seedColor: primarySeed,
+-      brightness: brightness,
+-      primary: primaryIndigo,
+-      secondary: accentGreen,
+-      surface: isDark ? whatsappBg : const Color(0xFFF0F2F5),
+-      surfaceContainerLowest: isDark ? panelBg : const Color(0xFFFFFFFF),
+-      surfaceContainerLow: isDark ? elevatedCard : const Color(0xFFE9EDEF),
+-      surfaceContainer: isDark ? const Color(0xFF1F2A31) : const Color(0xFFDFE4EA),
+-      surfaceContainerHigh: isDark ? const Color(0xFF27343C) : const Color(0xFFD2D9E2),
+-    );
++    const scheme = AppTheme.scheme;
+ 
+     final base = ThemeData(
+       useMaterial3: true,
+-      brightness: brightness,
++      brightness: Brightness.dark,
+       colorScheme: scheme,
+       fontFamily: 'Inter',
+       fontFamilyFallback: const ['NotoSansArabic'],
+-      scaffoldBackgroundColor: scheme.surface,
+-      dividerColor: isDark ? const Color(0xFF222D34) : const Color(0xFFE0E4EB),
++      scaffoldBackgroundColor: DarkTrust.canvas,
++      canvasColor: DarkTrust.canvas,
++      dividerColor: DarkTrust.hairline,
++      splashColor: DarkTrust.accentGlow,
++      highlightColor: DarkTrust.hairlineSoft,
+       splashFactory: InkSparkle.splashFactory,
+     );
+ 
+     final textTheme = base.textTheme.apply(
+       fontFamily: 'Inter',
+       fontFamilyFallback: const ['NotoSansArabic'],
+-      bodyColor: scheme.onSurface,
+-      displayColor: scheme.onSurface,
++      bodyColor: DarkTrust.text,
++      displayColor: DarkTrust.text,
+     );
+ 
+     return base.copyWith(
+       textTheme: textTheme,
++      iconTheme: const IconThemeData(color: DarkTrust.text),
+       appBarTheme: AppBarTheme(
+-        backgroundColor: isDark ? panelBg : scheme.surface,
+-        foregroundColor: scheme.onSurface,
++        backgroundColor: DarkTrust.canvas,
++        surfaceTintColor: Colors.transparent,
++        foregroundColor: DarkTrust.text,
+         elevation: 0,
+-        scrolledUnderElevation: 0.5,
++        scrolledUnderElevation: 0,
+         centerTitle: false,
+-        titleTextStyle: textTheme.titleLarge?.copyWith(
+-          fontWeight: FontWeight.w700,
+-          letterSpacing: -0.3,
++        iconTheme: const IconThemeData(color: DarkTrust.text, size: 22),
++        titleTextStyle: textTheme.titleMedium?.copyWith(
++          fontWeight: FontWeight.w600,
++          letterSpacing: -0.2,
++          color: DarkTrust.text,
+         ),
+       ),
+       cardTheme: CardThemeData(
+-        color: scheme.surfaceContainerLowest,
++        color: DarkTrust.surface,
+         elevation: 0,
+         margin: EdgeInsets.zero,
+         shape: RoundedRectangleBorder(
+-          borderRadius: BorderRadius.circular(16),
+-          side: BorderSide(
+-            color: isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE),
+-            width: 1,
+-          ),
++          borderRadius: BorderRadius.circular(18),
++          side: const BorderSide(color: DarkTrust.hairline),
+         ),
+       ),
+       inputDecorationTheme: InputDecorationTheme(
+         filled: true,
+-        fillColor: scheme.surfaceContainerLow,
++        fillColor: DarkTrust.surface,
++        hintStyle: const TextStyle(color: DarkTrust.textMuted),
+         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+         border: OutlineInputBorder(
+           borderRadius: BorderRadius.circular(24),
+@@ -92,61 +131,150 @@ class AppTheme {
+         ),
+         enabledBorder: OutlineInputBorder(
+           borderRadius: BorderRadius.circular(24),
+-          borderSide: BorderSide(
+-            color: isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE),
+-          ),
++          borderSide: const BorderSide(color: DarkTrust.hairlineSoft),
+         ),
+         focusedBorder: OutlineInputBorder(
+           borderRadius: BorderRadius.circular(24),
+-          borderSide: BorderSide(color: scheme.primary, width: 1.5),
++          borderSide: const BorderSide(color: DarkTrust.accent, width: 1.5),
+         ),
+       ),
+       filledButtonTheme: FilledButtonThemeData(
+         style: FilledButton.styleFrom(
++          backgroundColor: DarkTrust.accent,
++          foregroundColor: DarkTrust.canvas,
+           elevation: 0,
+           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+           textStyle: textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+         ),
+       ),
++      textButtonTheme: TextButtonThemeData(
++        style: TextButton.styleFrom(foregroundColor: DarkTrust.accent),
++      ),
+       outlinedButtonTheme: OutlinedButtonThemeData(
+         style: OutlinedButton.styleFrom(
++          foregroundColor: DarkTrust.text,
+           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+-          side: BorderSide(color: isDark ? const Color(0xFF2A383F) : const Color(0xFFD0D6E2)),
++          side: const BorderSide(color: DarkTrust.hairline),
+         ),
+       ),
++      iconButtonTheme: IconButtonThemeData(
++        style: IconButton.styleFrom(foregroundColor: DarkTrust.text),
++      ),
++      floatingActionButtonTheme: const FloatingActionButtonThemeData(
++        backgroundColor: DarkTrust.accent,
++        foregroundColor: DarkTrust.canvas,
++        elevation: 0,
++        highlightElevation: 0,
++        extendedTextStyle: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
++      ),
+       chipTheme: ChipThemeData(
+-        backgroundColor: scheme.surfaceContainerLow,
+-        selectedColor: scheme.primary,
++        backgroundColor: DarkTrust.surface,
++        selectedColor: DarkTrust.accentGlow,
++        labelStyle: const TextStyle(color: DarkTrust.text, fontSize: 13),
+         side: BorderSide.none,
+         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+       ),
+       navigationBarTheme: NavigationBarThemeData(
+         backgroundColor: Colors.transparent,
+-        indicatorColor: scheme.primary.withValues(alpha: 0.22),
++        indicatorColor: DarkTrust.accentGlow,
+         elevation: 0,
+         height: 62,
+         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+       ),
+-      bottomSheetTheme: BottomSheetThemeData(
+-        backgroundColor: isDark ? panelBg : scheme.surfaceContainerLowest,
+-        shape: const RoundedRectangleBorder(
++      bottomSheetTheme: const BottomSheetThemeData(
++        backgroundColor: DarkTrust.surface,
++        surfaceTintColor: Colors.transparent,
++        shape: RoundedRectangleBorder(
+           borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+         ),
+       ),
+       dialogTheme: DialogThemeData(
+-        backgroundColor: isDark ? elevatedCard : scheme.surfaceContainerLowest,
++        backgroundColor: DarkTrust.surface,
++        surfaceTintColor: Colors.transparent,
+         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+       ),
+-      extensions: [
+-        ChatBubbleColors.forBrightness(brightness, scheme),
++      popupMenuTheme: PopupMenuThemeData(
++        color: DarkTrust.surface,
++        surfaceTintColor: Colors.transparent,
++        textStyle: const TextStyle(color: DarkTrust.text, fontSize: 14),
++        shape: RoundedRectangleBorder(
++          borderRadius: BorderRadius.circular(16),
++          side: const BorderSide(color: DarkTrust.hairline),
++        ),
++      ),
++      listTileTheme: const ListTileThemeData(
++        iconColor: DarkTrust.textSecondary,
++        textColor: DarkTrust.text,
++      ),
++      dividerTheme: const DividerThemeData(
++        color: DarkTrust.hairline,
++        thickness: 0.5,
++        space: 0.5,
++      ),
++      snackBarTheme: SnackBarThemeData(
++        backgroundColor: AppTheme.raisedHigh,
++        contentTextStyle: const TextStyle(color: DarkTrust.text),
++        actionTextColor: DarkTrust.accent,
++        behavior: SnackBarBehavior.floating,
++        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
++      ),
++      switchTheme: SwitchThemeData(
++        thumbColor: WidgetStateProperty.resolveWith(
++          (s) => s.contains(WidgetState.selected) ? DarkTrust.accent : DarkTrust.textTertiary,
++        ),
++        trackColor: WidgetStateProperty.resolveWith(
++          (s) => s.contains(WidgetState.selected) ? DarkTrust.accentGlow : DarkTrust.hairline,
++        ),
++        trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
++      ),
++      checkboxTheme: CheckboxThemeData(
++        fillColor: WidgetStateProperty.resolveWith(
++          (s) => s.contains(WidgetState.selected) ? DarkTrust.accent : Colors.transparent,
++        ),
++        checkColor: WidgetStateProperty.all(DarkTrust.canvas),
++        side: const BorderSide(color: DarkTrust.textMuted, width: 1.5),
++        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
++      ),
++      radioTheme: RadioThemeData(
++        fillColor: WidgetStateProperty.resolveWith(
++          (s) => s.contains(WidgetState.selected) ? DarkTrust.accent : DarkTrust.textMuted,
++        ),
++      ),
++      progressIndicatorTheme: const ProgressIndicatorThemeData(
++        color: DarkTrust.accent,
++        linearTrackColor: DarkTrust.hairline,
++        circularTrackColor: DarkTrust.hairline,
++      ),
++      sliderTheme: const SliderThemeData(
++        activeTrackColor: DarkTrust.accent,
++        inactiveTrackColor: DarkTrust.hairline,
++        thumbColor: DarkTrust.accent,
++        overlayColor: DarkTrust.accentGlow,
++      ),
++      tabBarTheme: const TabBarThemeData(
++        labelColor: DarkTrust.accent,
++        unselectedLabelColor: DarkTrust.textTertiary,
++        indicatorColor: DarkTrust.accent,
++        dividerColor: DarkTrust.hairline,
++      ),
++      tooltipTheme: TooltipThemeData(
++        decoration: BoxDecoration(
++          color: AppTheme.raisedHigh,
++          borderRadius: BorderRadius.circular(8),
++        ),
++        textStyle: const TextStyle(color: DarkTrust.text, fontSize: 12),
++      ),
++      extensions: const [
++        ChatBubbleColors.darkTrust,
+         // Drives every liquid-glass surface (bottom nav pill + message input
+         // bar): refraction thickness, edge lensing and specular parameters for
+         // this brightness.
+-        isDark ? GlassTokens.dark : GlassTokens.light,
+-        // Editorial chat-list layout: paper, ink, accent and hairlines.
+-        isDark ? EditorialTokens.dark : EditorialTokens.light,
++        GlassTokens.dark,
++        // Editorial chat-list layout: paper, ink, accent and hairlines. Aliases
++        // into Dark Trust, so the list and Settings share the same five values.
++        EditorialTokens.dark,
+       ],
+     );
+   }
+@@ -170,17 +298,19 @@ class ChatBubbleColors extends ThemeExtension<ChatBubbleColors> {
+   final Color replyBarColor;
+   final Color ephemeralBadge;
+ 
+-  factory ChatBubbleColors.forBrightness(Brightness b, ColorScheme scheme) {
+-    final isDark = b == Brightness.dark;
+-    return ChatBubbleColors(
+-      outgoingBg: isDark ? AppTheme.outgoingBubble : AppTheme.primaryIndigo,
+-      outgoingFg: Colors.white,
+-      incomingBg: isDark ? AppTheme.elevatedCard : const Color(0xFFFFFFFF),
+-      incomingFg: scheme.onSurface,
+-      replyBarColor: AppTheme.accentGreen,
+-      ephemeralBadge: const Color(0xFFE53935),
+-    );
+-  }
++  /// Dark Trust bubbles: surface fill, accent-tinted edge for what the user
++  /// sent, text colour for both directions.
++  static const ChatBubbleColors darkTrust = ChatBubbleColors(
++    outgoingBg: DarkTrust.surface,
++    outgoingFg: DarkTrust.text,
++    incomingBg: DarkTrust.surface,
++    incomingFg: DarkTrust.text,
++    replyBarColor: DarkTrust.accent,
++    ephemeralBadge: DarkTrust.danger,
++  );
++
++  factory ChatBubbleColors.forBrightness(Brightness b, ColorScheme scheme) =>
++      darkTrust;
+ 
+   @override
+   ChatBubbleColors copyWith({
+@@ -215,13 +345,14 @@ class ChatBubbleColors extends ThemeExtension<ChatBubbleColors> {
+   }
+ }
+ 
+-/// Clean flat container replacing GlassCard with zero GPU blur overhead.
++/// Rounded flat card: surface fill, hairline edge, 18 radius. Kept for the
++/// screens that still call it; it now draws in Dark Trust.
+ class FlatSurfaceCard extends StatelessWidget {
+   const FlatSurfaceCard({
+     super.key,
+     required this.child,
+     this.padding = const EdgeInsets.all(16),
+-    this.radius = 16,
++    this.radius = 18,
+     this.color,
+     this.onTap,
+   });
+@@ -234,17 +365,12 @@ class FlatSurfaceCard extends StatelessWidget {
+ 
+   @override
+   Widget build(BuildContext context) {
+-    final theme = Theme.of(context);
+-    final isDark = theme.brightness == Brightness.dark;
+-    final bg = color ?? theme.colorScheme.surfaceContainerLowest;
+-    final border = isDark ? const Color(0xFF222D34) : const Color(0xFFE2E6EE);
+-
+     final content = Container(
+       padding: padding,
+       decoration: BoxDecoration(
+-        color: bg,
++        color: color ?? DarkTrust.surface,
+         borderRadius: BorderRadius.circular(radius),
+-        border: Border.all(color: border, width: 1),
++        border: Border.all(color: DarkTrust.hairline, width: 1),
+       ),
+       child: child,
+     );
+diff --git a/flutter_app/lib/core/theme/editorial_tokens.dart b/flutter_app/lib/core/theme/editorial_tokens.dart
+index 7780d50..26da2f5 100644
+--- a/flutter_app/lib/core/theme/editorial_tokens.dart
++++ b/flutter_app/lib/core/theme/editorial_tokens.dart
+@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
+ import 'package:flutter/widgets.dart';
+ import 'package:material_ui/material_ui.dart';
+ 
++import 'dark_trust.dart';
++
+ /// Editorial layout tokens for the chat list.
+ ///
+ /// The design is a print-inspired list: a small-caps dateline, an oversized
+@@ -31,8 +33,8 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
+   /// Colour of the hairline rules, at the alpha the design asks for.
+   final Color ruleInk;
+ 
+-  /// Raised card / tile fill: the ink at 7% over the paper.
+-  Color get surface => Color.alphaBlend(ink.withValues(alpha: 0.07), paper);
++  /// Raised card / tile fill. Dark Trust owns the value.
++  Color get surface => DarkTrust.surface;
+ 
+   /// Delivery states, timestamps and other secondary small print: 55% ink.
+   Color get inkFaint => ink.withValues(alpha: previewOpacity);
+@@ -62,22 +64,17 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
+   /// Preview text colour: 55% ink.
+   static double get previewOpacity => 0.55;
+ 
+-  /// The light theme: warm paper, burnt-orange accent.
+-  static const EditorialTokens light = EditorialTokens(
+-    paper: Color(0xFFFAF8F4),
+-    ink: Color(0xFF1A1714),
+-    accent: Color(0xFF9A3412),
+-    ruleInk: Color(0xFF1A1714),
+-  );
+-
+-  /// The dark theme: near-black paper, sand accent.
++  /// Both brightnesses are Dark Trust: five values, aliased here so the list
++  /// and Settings share one palette with the rest of the app.
+   static const EditorialTokens dark = EditorialTokens(
+-    paper: Color(0xFF0B1220),
+-    ink: Color(0xFFEDF1F7),
+-    accent: Color(0xFF00D4AA),
+-    ruleInk: Color(0xFFEDF1F7),
++    paper: DarkTrust.canvas,
++    ink: DarkTrust.text,
++    accent: DarkTrust.accent,
++    ruleInk: DarkTrust.text,
+   );
+ 
++  static const EditorialTokens light = dark;
++
+   static EditorialTokens of(BuildContext context) =>
+       Theme.of(context).extension<EditorialTokens>() ??
+       (Theme.of(context).brightness == Brightness.dark ? dark : light);
+diff --git a/flutter_app/lib/core/widgets/startup_screen.dart b/flutter_app/lib/core/widgets/startup_screen.dart
+index 186e1d0..c3065ad 100644
+--- a/flutter_app/lib/core/widgets/startup_screen.dart
++++ b/flutter_app/lib/core/widgets/startup_screen.dart
+@@ -1,8 +1,9 @@
+ import 'package:material_ui/material_ui.dart';
++import '../theme/dark_trust.dart';
+ 
+-const _background = Color(0xFF08111D);
+-const _surface = Color(0xFF111E2C);
+-const _accent = Color(0xFF35D6A4);
++const _background = DarkTrust.canvas;
++const _surface = DarkTrust.surface;
++const _accent = DarkTrust.accent;
+ 
+ class StartupSplashScreen extends StatelessWidget {
+   const StartupSplashScreen({super.key, this.message = 'Preparing your private space'});
+@@ -45,7 +46,7 @@ class StartupSplashScreen extends StatelessWidget {
+                   message,
+                   textAlign: TextAlign.center,
+                   style: const TextStyle(
+-                    color: Color(0xFFF3F7FA),
++                    color: DarkTrust.text,
+                     fontSize: 15,
+                     fontWeight: FontWeight.w600,
+                   ),
+@@ -54,7 +55,7 @@ class StartupSplashScreen extends StatelessWidget {
+                 const Text(
+                   'Starting services',
+                   textAlign: TextAlign.center,
+-                  style: TextStyle(color: Color(0xFF9AAAB7), fontSize: 12),
++                  style: TextStyle(color: DarkTrust.textSecondary, fontSize: 12),
+                 ),
+               ],
+             ),
+@@ -92,7 +93,7 @@ class StartupErrorScreen extends StatelessWidget {
+                 decoration: BoxDecoration(
+                   color: _surface,
+                   borderRadius: BorderRadius.circular(24),
+-                  border: Border.all(color: const Color(0xFF293849)),
++                  border: Border.all(color: DarkTrust.hairline),
+                 ),
+                 child: Column(
+                   mainAxisSize: MainAxisSize.min,
+@@ -112,7 +113,7 @@ class StartupErrorScreen extends StatelessWidget {
+                       title,
+                       textAlign: TextAlign.center,
+                       style: const TextStyle(
+-                        color: Color(0xFFF3F7FA),
++                        color: DarkTrust.text,
+                         fontSize: 21,
+                         fontWeight: FontWeight.w800,
+                       ),
+@@ -123,7 +124,7 @@ class StartupErrorScreen extends StatelessWidget {
+                     const Text(
+                       'Chat Pro hit a small problem while starting instead of leaving you on a blank screen. Please tap “Retry startup”, or close and reopen the app.\n\nواجه التطبيق مشكلة صغيرة أثناء بدء التشغيل. اضغط «إعادة المحاولة» أو أغلق التطبيق وافتحه مجدداً.',
+                       textAlign: TextAlign.center,
+-                      style: TextStyle(color: Color(0xFFAFBDC7), height: 1.45),
++                      style: TextStyle(color: DarkTrust.textSecondary, height: 1.45),
+                     ),
+                     if (onRetry != null) ...[
+                       const SizedBox(height: 20),
+@@ -161,7 +162,7 @@ class StartupFatalErrorWidget extends StatelessWidget {
+             child: Text(
+               'Chat Pro hit an unexpected UI error. Please close and reopen the app.',
+               textAlign: TextAlign.center,
+-              style: TextStyle(color: Color(0xFFFFC1B8)),
++              style: TextStyle(color: DarkTrust.danger),
+             ),
+           ),
+         ),
+diff --git a/flutter_app/lib/features/auth/auth_screen.dart b/flutter_app/lib/features/auth/auth_screen.dart
+index f496c9b..1657a42 100644
+--- a/flutter_app/lib/features/auth/auth_screen.dart
++++ b/flutter_app/lib/features/auth/auth_screen.dart
+@@ -15,6 +15,7 @@ import '../../core/security/security_service.dart';
+ import '../../core/supabase/supabase_service.dart';
+ import '../../core/theme/app_theme.dart';
+ import 'supabase_auth_service.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ /// Sign-in / sign-up on Supabase Auth (email + password, and native Google
+ /// sign-in with no browser). An internet connection is
+@@ -546,17 +547,17 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
+                             gradient: LinearGradient(
+                               begin: Alignment.topLeft,
+                               end: Alignment.bottomRight,
+-                              colors: [AppTheme.primaryIndigo, AppTheme.accentGreen],
++                              colors: [DarkTrust.accentGlow, DarkTrust.accent],
+                             ),
+                           ),
+-                          child: const Icon(Icons.lock_person_rounded, size: 36, color: Colors.white),
++                          child: const Icon(Icons.lock_person_rounded, size: 34, color: DarkTrust.text),
+                         ),
+                       ),
+                       const SizedBox(height: 12),
+                       Text(
+                         'Chat Pro',
+                         textAlign: TextAlign.center,
+-                        style: theme.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800),
++                        style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+                       ),
+                       const SizedBox(height: 4),
+                       Text(
+@@ -688,7 +689,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
+                                   : Icons.radio_button_unchecked_rounded,
+                               size: 15,
+                               color: _passwordCtrl.text.length >= 8
+-                                  ? AppTheme.accentGreen
++                                  ? DarkTrust.accent
+                                   : theme.colorScheme.onSurfaceVariant,
+                             ),
+                             const SizedBox(width: 6),
+diff --git a/flutter_app/lib/features/calls/call_screen.dart b/flutter_app/lib/features/calls/call_screen.dart
+index e6b8099..2cb2d79 100644
+--- a/flutter_app/lib/features/calls/call_screen.dart
++++ b/flutter_app/lib/features/calls/call_screen.dart
+@@ -8,9 +8,9 @@ import '../../core/auth/user_friendly_error.dart';
+ import '../../core/db/app_database.dart';
+ import '../../core/network/webrtc_p2p_service.dart';
+ import '../../core/supabase/supabase_service.dart';
+-import '../../core/theme/app_theme.dart';
+ import '../../core/widgets/one_time_tip.dart';
+ import '../../core/widgets/user_avatar.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ /// Real voice/video call screen: WebRTC media signaled over Supabase
+ /// `call_signals`, with mute, speaker, camera flip and screen sharing.
+@@ -169,7 +169,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+     final ringing = widget.incoming && !_accepted;
+ 
+     return Scaffold(
+-      backgroundColor: const Color(0xFF0B141A),
++      backgroundColor: DarkTrust.canvas,
+       body: SafeArea(
+         child: Stack(
+           children: [
+@@ -180,15 +180,15 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+               children: [
+                 const SizedBox(height: 24),
+                 UserAvatar(
+-                  avatar: widget.avatar ?? '🦊',
++                  avatar: widget.avatar,
+                   radius: 44,
+-                  backgroundColor: AppTheme.elevatedCard,
++                  backgroundColor: DarkTrust.surface,
+                   emojiSize: 40,
+                 ),
+                 const SizedBox(height: 14),
+                 Text(_name,
+-                    style: theme.textTheme.headlineSmall
+-                        ?.copyWith(color: Colors.white, fontWeight: FontWeight.w800)),
++                    style: theme.textTheme.titleLarge
++                        ?.copyWith(color: DarkTrust.text, fontWeight: FontWeight.w600)),
+                 const SizedBox(height: 6),
+                 Text(
+                   _error ??
+@@ -200,7 +200,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+                               ? (_isArabic ? 'مكالمة واردة…' : 'Incoming call…')
+                               : (_isArabic ? 'جارٍ الاتصال…' : 'Calling…')),
+                   style: TextStyle(
+-                    color: _error != null ? AppTheme.badgeCoral : AppTheme.accentGreen,
++                    color: _error != null ? DarkTrust.danger : DarkTrust.accent,
+                     fontWeight: FontWeight.w600,
+                   ),
+                 ),
+@@ -216,13 +216,13 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+                     children: [
+                       _callButton(
+                         icon: Icons.call_end_rounded,
+-                        color: AppTheme.badgeCoral,
++                        color: DarkTrust.danger,
+                         label: _isArabic ? 'رفض' : 'Decline',
+                         onTap: () => _finish(),
+                       ),
+                       _callButton(
+                         icon: widget.video ? Icons.videocam_rounded : Icons.call_rounded,
+-                        color: AppTheme.accentGreen,
++                        color: DarkTrust.accent,
+                         label: _isArabic ? 'قبول' : 'Accept',
+                         onTap: _accept,
+                       ),
+@@ -234,7 +234,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+                     children: [
+                       _callButton(
+                         icon: _muted ? Icons.mic_off_rounded : Icons.mic_rounded,
+-                        color: _muted ? AppTheme.badgeCoral : AppTheme.elevatedCard,
++                        color: _muted ? DarkTrust.accent : DarkTrust.surface,
+                         label: _isArabic ? 'كتم' : 'Mute',
+                         onTap: () {
+                           setState(() => _muted = !_muted);
+@@ -245,7 +245,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+                       ),
+                       _callButton(
+                         icon: _speakerOn ? Icons.volume_up_rounded : Icons.volume_down_rounded,
+-                        color: _speakerOn ? AppTheme.accentBlue : AppTheme.elevatedCard,
++                        color: _speakerOn ? DarkTrust.accent : DarkTrust.surface,
+                         label: _isArabic ? 'مكبر الصوت' : 'Speaker',
+                         onTap: () async {
+                           setState(() => _speakerOn = !_speakerOn);
+@@ -255,7 +255,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+                       if (widget.video)
+                         _callButton(
+                           icon: Icons.cameraswitch_rounded,
+-                          color: AppTheme.elevatedCard,
++                          color: DarkTrust.surface,
+                           label: _isArabic ? 'تبديل الكاميرا' : 'Flip',
+                           onTap: () => ref
+                               .read(webRtcP2pServiceProvider)
+@@ -264,7 +264,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+                       if (widget.video)
+                         _callButton(
+                           icon: _sharing ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded,
+-                          color: _sharing ? AppTheme.accentBlue : AppTheme.elevatedCard,
++                          color: _sharing ? DarkTrust.accent : DarkTrust.surface,
+                           label: _isArabic ? 'مشاركة الشاشة' : 'Share',
+                           onTap: () async {
+                             final me = _me;
+@@ -288,7 +288,7 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+                         ),
+                       _callButton(
+                         icon: Icons.call_end_rounded,
+-                        color: AppTheme.badgeCoral,
++                        color: DarkTrust.danger,
+                         label: _isArabic ? 'إنهاء' : 'End',
+                         onTap: () => _finish(),
+                       ),
+@@ -336,12 +336,14 @@ class _CallScreenState extends ConsumerState<CallScreen> {
+             onTap: onTap,
+             child: Padding(
+               padding: const EdgeInsets.all(15),
+-              child: Icon(icon, color: Colors.white, size: 24),
++              child: Icon(icon,
++                  color: color == DarkTrust.surface ? DarkTrust.text : DarkTrust.canvas,
++                  size: 24),
+             ),
+           ),
+         ),
+         const SizedBox(height: 6),
+-        Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
++        Text(label, style: const TextStyle(color: DarkTrust.textSecondary, fontSize: 11.5)),
+       ],
+     );
+   }
+diff --git a/flutter_app/lib/features/calls/calls_screen.dart b/flutter_app/lib/features/calls/calls_screen.dart
+index fa49826..83ea004 100644
+--- a/flutter_app/lib/features/calls/calls_screen.dart
++++ b/flutter_app/lib/features/calls/calls_screen.dart
+@@ -10,8 +10,8 @@ import '../../core/glass/liquid_glass_surface.dart';
+ import '../../core/network/relay_repository.dart';
+ import '../../core/network/webrtc_p2p_service.dart';
+ import '../../core/supabase/supabase_service.dart';
+-import '../../core/theme/app_theme.dart';
+ import '../../core/widgets/editorial_states.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ @visibleForTesting
+ class CallsPreview {
+@@ -357,10 +357,10 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
+         ],
+       ),
+       floatingActionButton: FloatingActionButton(
+-        backgroundColor: AppTheme.accentGreen,
++        backgroundColor: DarkTrust.accent,
+         tooltip: ar ? 'مكالمة جديدة' : 'New call',
+         onPressed: () => _pickContactAndCall(),
+-        child: const Icon(Icons.add_call, color: Colors.white),
++        child: const Icon(Icons.add_call, color: DarkTrust.canvas),
+       ),
+       body: ListView(
+         // Clears the floating glass navigation pill.
+@@ -529,7 +529,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
+           Icon(
+             outgoing ? Icons.call_made_rounded : Icons.call_received_rounded,
+             size: 15,
+-            color: missed ? scheme.error : AppTheme.accentGreen,
++            color: missed ? DarkTrust.danger : DarkTrust.accent,
+           ),
+           const SizedBox(width: 5),
+           Flexible(
+diff --git a/flutter_app/lib/features/chats/chat_list_screen.dart b/flutter_app/lib/features/chats/chat_list_screen.dart
+index 9ffd1b9..112bc1f 100644
+--- a/flutter_app/lib/features/chats/chat_list_screen.dart
++++ b/flutter_app/lib/features/chats/chat_list_screen.dart
+@@ -22,6 +22,7 @@ import '../social/stories_screen.dart';
+ import 'chat_screen.dart';
+ import 'editorial_chat_list.dart';
+ import 'find_friends_screen.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ /// The chat list app bar title: avatar, product name and handle.
+ ///
+@@ -425,7 +426,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+     final db = ref.read(appDatabaseProvider);
+     final peerUid = user['uid'] as String;
+     final title = user['displayName'] as String? ?? user['username'] as String? ?? 'User';
+-    final avatar = user['avatar'] as String? ?? '🦊';
++    final avatar = user['avatar'] as String? ?? '';
+ 
+     final existing = await db.chatsDao.getConversation(me.uid, peerUid);
+     if (existing == null) {
+@@ -689,7 +690,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                           onTap: () => _startDirectChatWithUser(me, u),
+                           child: Row(
+                             children: [
+-                              Text(u['avatar'] as String? ?? '🦊', style: const TextStyle(fontSize: 24)),
++                              UserAvatar(avatar: u['avatar'] as String?, radius: 16),
+                               const SizedBox(width: 10),
+                               Column(
+                                 mainAxisAlignment: MainAxisAlignment.center,
+@@ -708,7 +709,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
+                               IconButton(
+                                 tooltip: 'Add Friend',
+                                 icon: Icon(Icons.person_add_alt_1_rounded,
+-                                    size: 20, color: AppTheme.accentBlue),
++                                    size: 20, color: DarkTrust.accent),
+                                 onPressed: () async {
+                                   try {
+                                     await ref.read(friendServiceProvider).sendRequest(
+diff --git a/flutter_app/lib/features/chats/chat_screen.dart b/flutter_app/lib/features/chats/chat_screen.dart
+index 1451413..dff406f 100644
+--- a/flutter_app/lib/features/chats/chat_screen.dart
++++ b/flutter_app/lib/features/chats/chat_screen.dart
+@@ -39,6 +39,7 @@ import '../social/friend_service.dart';
+ import '../stickers/sticker_studio_screen.dart';
+ import 'pre_send_editor_screen.dart';
+ import 'contact_info_screen.dart';
++import '../../core/widgets/user_avatar.dart';
+ 
+ /// WhatsApp-style 1-to-1 / group chat screen:
+ /// presence header, voice/video calls, doodle wallpaper, asymmetric
+@@ -357,7 +358,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+         ownerUid: Value(me.uid),
+         kind: Value(_isGroup ? 'group' : 'direct'),
+         title: Value(widget.title ?? _targetUid),
+-        avatar: Value(widget.avatar ?? '💬'),
++        avatar: Value(widget.avatar ?? ''),
+         lastMessagePreview: Value(_previewFor(row)),
+         lastMessageAt: Value(created),
+         unreadCount: Value(countUnread && !isMe
+@@ -520,7 +521,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+         ownerUid: Value(me.uid),
+         kind: Value(_isGroup ? 'group' : 'direct'),
+         title: Value(widget.title ?? _targetUid),
+-        avatar: Value(widget.avatar ?? '💬'),
++        avatar: Value(widget.avatar ?? ''),
+         lastMessagePreview: Value(text),
+         lastMessageAt: Value(now),
+       ),
+@@ -1365,7 +1366,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+                   conversationId: _targetUid,
+                   peerUid: _isGroup ? null : _targetUid,
+                   title: title,
+-                  avatar: widget.avatar ?? '💬',
++                  avatar: widget.avatar ?? '',
+                   kind: widget.kind,
+                   onSearchRequested: _toggleSearch,
+                 ),
+@@ -1373,11 +1374,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+             ),
+             child: Row(
+               children: [
+-                CircleAvatar(
+-                  radius: 19,
+-                  backgroundColor: et.ink.withValues(alpha: 0.06),
+-                  child: Text(widget.avatar ?? '💬', style: const TextStyle(fontSize: 18)),
+-                ),
++                UserAvatar(avatar: widget.avatar, radius: 19),
+                 const SizedBox(width: 10),
+                 Expanded(
+                   child: Column(
+@@ -1632,7 +1629,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+           conversationId: _targetUid,
+           peerUid: _isGroup ? null : _targetUid,
+           title: title,
+-          avatar: widget.avatar ?? '💬',
++          avatar: widget.avatar ?? '',
+           kind: widget.kind,
+           onSearchRequested: _toggleSearch,
+         ),
+@@ -2297,7 +2294,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
+ /// fixed "FRIDAY, 4 DECEMBER" and a dead NEW CHAT tap, so the dateline is the
+ /// real date and the dead tap is gone.
+ class _EmptyThread extends StatelessWidget {
+-  const _EmptyThread({required this.title, required this.dateline});
++  const _EmptyThread({required this.title, this.dateline = ''});
+ 
+   final String? title;
+   final String dateline;
+@@ -2309,41 +2306,17 @@ class _EmptyThread extends StatelessWidget {
+     return ListView(
+       padding: const EdgeInsets.only(bottom: EditorialTokens.listBottomPadding),
+       children: [
++        // No dateline and no oversized title: the app bar already says which
++        // conversation this is. One quiet line is enough.
+         Padding(
+-          padding: const EdgeInsets.fromLTRB(28, 28, 28, 6),
+-          child: Text(
+-            dateline,
+-            style: TextStyle(
+-              fontSize: EditorialTokens.datelineSize,
+-              letterSpacing: EditorialTokens.datelineTracking,
+-              color: t.accent,
+-              fontWeight: FontWeight.w600,
+-            ),
+-          ),
+-        ),
+-        Padding(
+-          padding: const EdgeInsets.fromLTRB(28, 0, 28, 4),
+-          child: Text(
+-            (title == null || title!.isEmpty) ? (ar ? 'محادثة' : 'Chat') : title!,
+-            maxLines: 2,
+-            overflow: TextOverflow.ellipsis,
+-            style: TextStyle(
+-              fontSize: EditorialTokens.titleSize,
+-              height: 1.05,
+-              fontWeight: FontWeight.w300,
+-              letterSpacing: EditorialTokens.titleTracking,
+-              color: t.ink,
+-            ),
+-          ),
+-        ),
+-        Padding(
+-          padding: const EdgeInsets.fromLTRB(28, 10, 28, 0),
++          padding: const EdgeInsets.fromLTRB(28, 32, 28, 0),
+           child: Text(
+             ar
+                 ? 'لا توجد رسائل بعد. اكتب أول رسالة أدناه.'
+                 : 'No messages yet. Write the first one below.',
+             style: TextStyle(
+-              fontSize: 16,
++              fontSize: 15.5,
++              height: 1.4,
+               color: t.ink.withValues(alpha: EditorialTokens.previewOpacity),
+             ),
+           ),
+diff --git a/flutter_app/lib/features/chats/chat_service.dart b/flutter_app/lib/features/chats/chat_service.dart
+index 74150ef..8465eae 100644
+--- a/flutter_app/lib/features/chats/chat_service.dart
++++ b/flutter_app/lib/features/chats/chat_service.dart
+@@ -86,7 +86,7 @@ class ChatService {
+       myUid: myUid,
+       peerUid: peerUid,
+       peerTitle: peer?.privateNickname ?? peer?.displayName ?? 'Chat',
+-      peerAvatar: peer?.avatar ?? '🦊',
++      peerAvatar: peer?.avatar ?? '',
+       preview: msgType == 'location' ? '📍 Live Location' : clean,
+       timestamp: now,
+     );
+@@ -185,7 +185,7 @@ class ChatService {
+       myUid: myUid,
+       peerUid: peerUid,
+       peerTitle: peer?.privateNickname ?? peer?.displayName ?? 'Chat',
+-      peerAvatar: peer?.avatar ?? '🦊',
++      peerAvatar: peer?.avatar ?? '',
+       preview: _mediaPreviewLabel(mediaType, fileName),
+       timestamp: now,
+     );
+@@ -342,7 +342,7 @@ class ChatService {
+         myUid: myUid,
+         peerUid: event.peerUid,
+         peerTitle: peer?.privateNickname ?? peer?.displayName ?? 'Peer',
+-        peerAvatar: peer?.avatar ?? '🦊',
++        peerAvatar: peer?.avatar ?? '',
+         preview: body,
+         timestamp: now,
+         incrementUnread: true,
+@@ -376,7 +376,7 @@ class ChatService {
+         myUid: myUid,
+         peerUid: event.peerUid,
+         peerTitle: peer?.privateNickname ?? peer?.displayName ?? 'Peer',
+-        peerAvatar: peer?.avatar ?? '🦊',
++        peerAvatar: peer?.avatar ?? '',
+         preview: _mediaPreviewLabel(event.mediaType, event.fileName),
+         timestamp: now,
+         incrementUnread: true,
+diff --git a/flutter_app/lib/features/chats/contact_info_screen.dart b/flutter_app/lib/features/chats/contact_info_screen.dart
+index 0d01474..2f45aa6 100644
+--- a/flutter_app/lib/features/chats/contact_info_screen.dart
++++ b/flutter_app/lib/features/chats/contact_info_screen.dart
+@@ -13,6 +13,7 @@ import '../../core/db/app_database.dart';
+ import '../../core/network/relay_repository.dart';
+ import '../../core/supabase/supabase_service.dart';
+ import '../social/contact_actions.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ /// Contact / group info, laid out like WhatsApp's about-the-contact screen:
+ ///
+@@ -32,7 +33,7 @@ class ContactInfoScreen extends ConsumerStatefulWidget {
+     required this.conversationId,
+     this.peerUid,
+     required this.title,
+-    this.avatar = '💬',
++    this.avatar = '',
+     this.kind,
+     this.onSearchRequested,
+   });
+@@ -471,8 +472,8 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
+           Text(
+             _name,
+             textAlign: TextAlign.center,
+-            style: theme.textTheme.headlineSmall
+-                ?.copyWith(fontWeight: FontWeight.w700),
++            style: theme.textTheme.titleLarge
++                ?.copyWith(fontWeight: FontWeight.w600, color: DarkTrust.text),
+           ),
+           if (_about.isNotEmpty) ...[
+             const SizedBox(height: 6),
+@@ -510,9 +511,15 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
+     );
+   }
+ 
+-  /// Avatars in this app are either an emoji or an image URL.
++  /// Avatars in this app are a photo URL, an emoji, or nothing. Nothing draws
++  /// the person silhouette rather than a stand-in glyph.
+   Widget _avatarChild(ThemeData theme, double size) {
+     final avatar = widget.avatar.trim();
++    Widget silhouette() => Icon(
++          Icons.person_rounded,
++          size: size * 0.8,
++          color: DarkTrust.textMuted,
++        );
+     if (avatar.startsWith('http')) {
+       return ClipOval(
+         child: Image.network(
+@@ -520,11 +527,11 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
+           width: size,
+           height: size,
+           fit: BoxFit.cover,
+-          errorBuilder: (_, __, ___) =>
+-              Text(avatar, style: TextStyle(fontSize: size)),
++          errorBuilder: (_, __, ___) => silhouette(),
+         ),
+       );
+     }
++    if (avatar.isEmpty) return silhouette();
+     return Text(avatar, style: TextStyle(fontSize: size));
+   }
+ 
+diff --git a/flutter_app/lib/features/chats/find_friends_screen.dart b/flutter_app/lib/features/chats/find_friends_screen.dart
+index d5e610e..70b962e 100644
+--- a/flutter_app/lib/features/chats/find_friends_screen.dart
++++ b/flutter_app/lib/features/chats/find_friends_screen.dart
+@@ -10,6 +10,7 @@ import '../../core/theme/app_theme.dart';
+ import '../../core/widgets/user_avatar.dart';
+ import '../social/friend_service.dart';
+ import 'chat_screen.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ /// "New Chat / Find Friends": live directory search over Supabase
+ /// `profiles` (username / display name / email) with Facebook-style
+@@ -178,7 +179,7 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
+                             child: Row(
+                               children: [
+                                 UserAvatar(
+-                                  avatar: u['avatar'] as String? ?? '🦊',
++                                  avatar: u['avatar'] as String?,
+                                   radius: 24,
+                                   backgroundColor: theme.colorScheme.surfaceContainerHigh,
+                                   emojiSize: 22,
+@@ -193,7 +194,7 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
+                                               ?.copyWith(fontWeight: FontWeight.w700)),
+                                       Text('@${u['username']}',
+                                           style: theme.textTheme.bodySmall?.copyWith(
+-                                              color: AppTheme.accentBlue)),
++                                              color: DarkTrust.accent)),
+                                       if ((u['bio'] as String? ?? '').isNotEmpty)
+                                         Text(u['bio'] as String,
+                                             maxLines: 1,
+@@ -252,7 +253,7 @@ class _StatusChip extends StatelessWidget {
+     if (filled) {
+       return FilledButton(
+         style: FilledButton.styleFrom(
+-          backgroundColor: AppTheme.accentBlue,
++          backgroundColor: DarkTrust.accent,
+           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+           visualDensity: VisualDensity.compact,
+         ),
+diff --git a/flutter_app/lib/features/chats/media_widgets.dart b/flutter_app/lib/features/chats/media_widgets.dart
+index bf9190a..45f41de 100644
+--- a/flutter_app/lib/features/chats/media_widgets.dart
++++ b/flutter_app/lib/features/chats/media_widgets.dart
+@@ -10,6 +10,7 @@ import 'package:record/record.dart';
+ import 'package:url_launcher/url_launcher.dart';
+ import 'package:uuid/uuid.dart';
+ import 'package:video_player/video_player.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ /// Press-to-record Voice Note button using `record`.
+ class VoiceRecordButton extends StatefulWidget {
+@@ -56,7 +57,7 @@ class _VoiceRecordButtonState extends State<VoiceRecordButton> {
+       tooltip: _recording ? 'Stop & Send Voice Note' : 'Record Voice Note',
+       icon: Icon(
+         _recording ? Icons.stop_circle_rounded : Icons.mic_none_rounded,
+-        color: _recording ? Colors.red : null,
++        color: _recording ? DarkTrust.danger : null,
+       ),
+       onPressed: _toggleRecord,
+     );
+@@ -220,7 +221,9 @@ class _CircularVideoNoteRecorderDialogState extends State<CircularVideoNoteRecor
+           ),
+           const SizedBox(height: 16),
+           FilledButton.icon(
+-            style: FilledButton.styleFrom(backgroundColor: _recording ? Colors.red : null),
++            style: FilledButton.styleFrom(
++              backgroundColor: _recording ? DarkTrust.danger : null,
++            ),
+             onPressed: _toggleRecord,
+             icon: Icon(_recording ? Icons.stop_rounded : Icons.fiber_manual_record_rounded),
+             label: Text(_recording ? 'Stop & Send' : 'Start Recording'),
+diff --git a/flutter_app/lib/features/onboarding/onboarding_screen.dart b/flutter_app/lib/features/onboarding/onboarding_screen.dart
+index 9943d1f..8606714 100644
+--- a/flutter_app/lib/features/onboarding/onboarding_screen.dart
++++ b/flutter_app/lib/features/onboarding/onboarding_screen.dart
+@@ -1,7 +1,7 @@
+ import 'package:material_ui/material_ui.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+ 
+-import '../../core/theme/app_theme.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ /// First-launch 3-slide animated showcase. Shown once only
+ /// (`has_seen_onboarding_v1` in SharedPreferences).
+@@ -34,21 +34,21 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
+       title: 'Instant Chats & AI',
+       body:
+           'Lightning-fast messaging with smart AI replies, voice notes, video notes and rich media — all in one place.',
+-      color: AppTheme.primaryIndigo,
++      color: DarkTrust.accent,
+     ),
+     (
+       icon: Icons.auto_stories_rounded,
+       title: 'Stories & Instants',
+       body:
+           'Share 24-hour Stories and instant moments with exactly the audience you choose.',
+-      color: AppTheme.accentGreen,
++      color: DarkTrust.text,
+     ),
+     (
+       icon: Icons.lock_rounded,
+       title: 'Calls & Privacy',
+       body:
+           'Crystal-clear voice and video calls with screen sharing.',
+-      color: AppTheme.badgeCoral,
++      color: DarkTrust.textSecondary,
+     ),
+   ];
+ 
+@@ -141,7 +141,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
+                   height: 8,
+                   decoration: BoxDecoration(
+                     color: active
+-                        ? AppTheme.primaryIndigo
++                        ? DarkTrust.accent
+                         : theme.colorScheme.surfaceContainerHigh,
+                     borderRadius: BorderRadius.circular(4),
+                   ),
+@@ -155,7 +155,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
+                 width: double.infinity,
+                 child: FilledButton(
+                   style: FilledButton.styleFrom(
+-                    backgroundColor: AppTheme.primaryIndigo,
++                    backgroundColor: DarkTrust.accent,
+                     padding: const EdgeInsets.symmetric(vertical: 16),
+                     shape: RoundedRectangleBorder(
+                         borderRadius: BorderRadius.circular(16)),
+diff --git a/flutter_app/lib/features/profile/profile_screen.dart b/flutter_app/lib/features/profile/profile_screen.dart
+index fba1c0f..d53fd46 100644
+--- a/flutter_app/lib/features/profile/profile_screen.dart
++++ b/flutter_app/lib/features/profile/profile_screen.dart
+@@ -14,7 +14,6 @@ import '../../core/design/dark_trust_components.dart';
+ import '../../core/theme/dark_trust.dart';
+ import '../../core/theme/editorial_tokens.dart';
+ import '../../core/supabase/supabase_service.dart';
+-import '../../core/theme/app_theme.dart';
+ import '../chats/chat_screen.dart';
+ import '../settings/settings_screen.dart';
+ import '../social/friend_service.dart';
+@@ -1184,7 +1183,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+                     Expanded(
+                       child: FilledButton.icon(
+                         style: FilledButton.styleFrom(
+-                          backgroundColor: AppTheme.accentGreen,
++                          backgroundColor: DarkTrust.accent,
+                         ),
+                         onPressed: () => Navigator.of(context).push(
+                           MaterialPageRoute<void>(
+@@ -1569,11 +1568,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+                           padding: const EdgeInsets.all(2.4),
+                           decoration: const BoxDecoration(
+                             shape: BoxShape.circle,
++                            // Accent ring: two alpha steps of the one accent,
++                            // never the old multi-hue story gradient.
+                             gradient: LinearGradient(
+                               colors: [
+-                                Color(0xFFFEDA75),
+-                                Color(0xFFD62976),
+-                                Color(0xFF4F5BD5),
++                                DarkTrust.accent,
++                                DarkTrust.accentGlass,
+                               ],
+                               begin: Alignment.bottomLeft,
+                               end: Alignment.topRight,
+@@ -1656,7 +1656,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+                         File(s.localMediaPath!),
+                         fit: BoxFit.cover,
+                         errorBuilder: (_, __, ___) =>
+-                            Container(color: const Color(0xFF161E24)),
++                            Container(color: DarkTrust.surface),
+                       ),
+                     );
+                   }
+@@ -1673,7 +1673,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+                         overflow: TextOverflow.ellipsis,
+                         textAlign: TextAlign.center,
+                         style: const TextStyle(
+-                          color: Colors.white,
++                          color: DarkTrust.text,
+                           fontSize: 11,
+                           fontWeight: FontWeight.w600,
+                         ),
+@@ -1689,13 +1689,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+     );
+   }
+ 
++  /// Legacy rows stored the old indigo / green / red story colours. They are
++  /// mapped onto Dark Trust so no old palette shows up in the grid.
++  static const Map<String, Color> _legacyStoryColors = {
++    '#5B4BDB': DarkTrust.canvas,
++    '#1E2433': DarkTrust.surface,
++    '#00A884': DarkTrust.accent,
++    '#E53935': DarkTrust.danger,
++  };
++
+   Color _hexToColor(String hex) {
++    final legacy = _legacyStoryColors[hex.toUpperCase()];
++    if (legacy != null) return legacy;
+     final clean = hex.replaceAll('#', '').trim();
+     if (clean.length == 6) {
+       final val = int.tryParse('FF$clean', radix: 16);
+       if (val != null) return Color(val);
+     }
+-    return AppTheme.accentBlue;
++    return DarkTrust.accent;
+   }
+ 
+   Widget _countStat(String value, String label) {
+diff --git a/flutter_app/lib/features/settings/settings_pages.dart b/flutter_app/lib/features/settings/settings_pages.dart
+index 57e8849..7e528bf 100644
+--- a/flutter_app/lib/features/settings/settings_pages.dart
++++ b/flutter_app/lib/features/settings/settings_pages.dart
+@@ -424,8 +424,10 @@ class SettingsAppearancePage extends ConsumerWidget {
+       eyebrow: tr(context, ar: 'المحادثات', en: 'CHATS'),
+       children: [
+         SettingsLabel(tr(context, ar: 'السمة', en: 'Theme')),
++        // Dark Trust is the whole identity: light() and dark() build the same
++        // scheme, so a "Light" row would promise a look the app does not have.
++        // Only the choices that do something are offered.
+         themeRow(ThemeMode.system, 'حسب النظام', 'System'),
+-        themeRow(ThemeMode.light, 'فاتح', 'Light'),
+         themeRow(ThemeMode.dark, 'داكن', 'Dark'),
+         SettingsLabel(tr(context, ar: 'المؤثرات', en: 'Effects')),
+         SettingsSwitchRow(
+@@ -688,11 +690,11 @@ class SettingsHelpPage extends StatelessWidget {
+       children: [
+         SettingsLabel(tr(context, ar: 'المساعد', en: 'Assistant')),
+         SettingsRow(
+-          title: 'Google Gemini',
++          title: tr(context, ar: 'المساعد المدمج', en: 'Built-in assistant'),
+           subtitle: tr(
+             context,
+-            ar: 'مساعد مدمج مثبّت في المحادثات ("ابحث أو اسأل Gemini"). مفتاح الواجهة موجود على الخادم فقط، وليس في التطبيق.',
+-            en: 'Built-in assistant pinned in Chats ("Search or ask Gemini"). The API key lives only on the server, never in the app.',
++            ar: 'مساعد مثبّت في المحادثات ("ابحث أو اسأل أي شيء"). مفتاح الواجهة موجود على الخادم فقط، وليس في التطبيق.',
++            en: 'Assistant pinned in Chats ("Search or ask anything"). The API key lives only on the server, never in the app.',
+           ),
+         ),
+       ],
+diff --git a/flutter_app/lib/features/social/groups/groups_screen.dart b/flutter_app/lib/features/social/groups/groups_screen.dart
+index aedd6c4..bdcc6d5 100644
+--- a/flutter_app/lib/features/social/groups/groups_screen.dart
++++ b/flutter_app/lib/features/social/groups/groups_screen.dart
+@@ -597,27 +597,19 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
+                         crossAxisAlignment: CrossAxisAlignment.end,
+                         children: [
+                           Expanded(
+-                            child: Column(
+-                              crossAxisAlignment: CrossAxisAlignment.start,
+-                              children: [
+-                                Text(_t(context, 'GROUPS', 'المجموعات'), style: _datelineStyle(t)),
+-                                const SizedBox(height: 6),
+-                                Semantics(
+-                                  header: true,
+-                                  child: Text(
+-                                    _t(context, 'Groups', 'المجموعات'),
+-                                    maxLines: 1,
+-                                    overflow: TextOverflow.ellipsis,
+-                                    style: TextStyle(
+-                                      fontSize: EditorialTokens.titleSize,
+-                                      fontWeight: FontWeight.w300,
+-                                      letterSpacing: EditorialTokens.titleTracking,
+-                                      height: 1.1,
+-                                      color: t.ink,
+-                                    ),
+-                                  ),
++                            child: Semantics(
++                              header: true,
++                              child: Text(
++                                _t(context, 'Groups', 'المجموعات'),
++                                maxLines: 1,
++                                overflow: TextOverflow.ellipsis,
++                                style: TextStyle(
++                                  fontSize: 22,
++                                  fontWeight: FontWeight.w600,
++                                  letterSpacing: -0.2,
++                                  color: t.ink,
+                                 ),
+-                              ],
++                              ),
+                             ),
+                           ),
+                           IconButton(
+diff --git a/flutter_app/lib/features/social/stories_screen.dart b/flutter_app/lib/features/social/stories_screen.dart
+index 168222c..8e23e2c 100644
+--- a/flutter_app/lib/features/social/stories_screen.dart
++++ b/flutter_app/lib/features/social/stories_screen.dart
+@@ -18,6 +18,7 @@ import '../../core/storage/supabase_storage_service.dart';
+ import '../../core/supabase/supabase_service.dart';
+ import '../../core/theme/app_theme.dart';
+ import '../chats/chat_service.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ /// 24-hour Status / Stories with Close Friends audience filter, Likes, Replies, and Save to Gallery.
+ class StoriesScreen extends ConsumerStatefulWidget {
+@@ -86,7 +87,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
+     String audience = 'contacts'; // contacts | except | only
+     final audienceUids = <String>{};
+     String fontStyleKey = 'default';
+-    String bgHex = '#5B4BDB';
++    String bgHex = '#0B1220';
+     final contacts = await ref.read(appDatabaseProvider).contactsDao.watchContacts(me.uid).first;
+     if (!mounted) return;
+ 
+@@ -149,7 +150,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
+               const SizedBox(height: 10),
+               Wrap(
+                 spacing: 8,
+-                children: ['#5B4BDB', '#00A884', '#E53935', '#1E2433'].map((hex) {
++                children: ['#0B1220', '#101418', '#00D1A9'].map((hex) {
+                   return ChoiceChip(
+                     label: Text(hex),
+                     selected: bgHex == hex,
+@@ -436,7 +437,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
+                       IconButton(
+                         icon: Icon(
+                           story.likedByMe ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+-                          color: story.likedByMe ? Colors.red : Colors.white,
++                          color: story.likedByMe ? DarkTrust.accent : DarkTrust.text,
+                         ),
+                         onPressed: () async {
+                           await ref.read(appDatabaseProvider).socialDao.toggleStoryLike(story.id, !story.likedByMe);
+@@ -567,7 +568,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
+                               ),
+                             ),
+                             if (s.audience == 'close')
+-                              const Icon(Icons.stars_rounded, size: 16, color: AppTheme.secondaryAccent),
++                              const Icon(Icons.stars_rounded, size: 16, color: DarkTrust.accent),
+                           ],
+                         ),
+                         const Spacer(),
+diff --git a/flutter_app/lib/features/stickers/sticker_studio_screen.dart b/flutter_app/lib/features/stickers/sticker_studio_screen.dart
+index 5ec42d0..8ea44e5 100644
+--- a/flutter_app/lib/features/stickers/sticker_studio_screen.dart
++++ b/flutter_app/lib/features/stickers/sticker_studio_screen.dart
+@@ -14,6 +14,7 @@ import 'package:uuid/uuid.dart';
+ 
+ import '../../core/db/app_database.dart';
+ import '../../core/theme/app_theme.dart';
++import '../../core/theme/dark_trust.dart';
+ 
+ /// Custom Sticker Maker (crop, resize to 512x512 PNG, save locally) + Free BYO GIPHY GIF Picker.
+ class StickerStudioScreen extends ConsumerStatefulWidget {
+@@ -196,7 +197,7 @@ class _StickerStudioScreenState extends ConsumerState<StickerStudioScreen> {
+                                       right: 0,
+                                       child: InkWell(
+                                         onTap: () => db.socialDao.deleteSticker(st.id),
+-                                        child: const Icon(Icons.cancel_rounded, size: 18, color: Colors.red),
++                                        child: const Icon(Icons.cancel_rounded, size: 18, color: DarkTrust.danger),
+                                       ),
+                                     ),
+                                   ],
+diff --git a/flutter_app/lib/main.dart b/flutter_app/lib/main.dart
+index c106759..a4670a4 100644
+--- a/flutter_app/lib/main.dart
++++ b/flutter_app/lib/main.dart
+@@ -155,10 +155,11 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
+                 .firstOrNull,
+           );
+ 
+-      if (values[0] == 'dark') {
++      // Dark Trust is the whole identity: 'light' and 'dark' are the same
++      // scheme now, so a value saved by an older build lands on Dark instead of
++      // on a mode that changes nothing.
++      if (values[0] == 'dark' || values[0] == 'light') {
+         container.read(themeModeProvider.notifier).state = ThemeMode.dark;
+-      } else if (values[0] == 'light') {
+-        container.read(themeModeProvider.notifier).state = ThemeMode.light;
+       }
+       if (values[1] != null && values[1]!.isNotEmpty) {
+         container.read(localeProvider.notifier).state = Locale(values[1]!);
+diff --git a/flutter_app/test/glass_tier_test.dart b/flutter_app/test/glass_tier_test.dart
+index 4ca86b0..38d2923 100644
+--- a/flutter_app/test/glass_tier_test.dart
++++ b/flutter_app/test/glass_tier_test.dart
+@@ -6,6 +6,7 @@ import 'package:chat_pro/core/theme/app_theme.dart';
+ import 'package:material_ui/material_ui.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
++import 'package:chat_pro/core/theme/dark_trust.dart';
+ 
+ void main() {
+   group('GlassTier ladder', () {
+@@ -180,10 +181,15 @@ void main() {
+       expect(EditorialTokens.listBottomPadding, 200);
+     });
+ 
+-    test('light and dark carry their own paper and ink', () {
+-      expect(EditorialTokens.light.paper, const Color(0xFFFAF8F4));
+-      expect(EditorialTokens.dark.paper, const Color(0xFF0B1220));
+-      expect(EditorialTokens.light.ink, isNot(EditorialTokens.dark.ink));
++    test('both brightnesses carry the Dark Trust paper and ink', () {
++      // The identity is dark-only: there is one palette, so a light-mode phone
++      // gets the same canvas, ink and accent instead of a second colour scheme.
++      expect(EditorialTokens.dark.paper, DarkTrust.canvas);
++      expect(EditorialTokens.dark.ink, DarkTrust.text);
++      expect(EditorialTokens.dark.accent, DarkTrust.accent);
++      expect(EditorialTokens.light.paper, DarkTrust.canvas);
++      expect(EditorialTokens.light.ink, DarkTrust.text);
++      expect(EditorialTokens.dark.surface, DarkTrust.surface);
+     });
+   });
+ }
+diff --git a/flutter_app/test/settings_pages_test.dart b/flutter_app/test/settings_pages_test.dart
+index c32fe6d..bd121d0 100644
+--- a/flutter_app/test/settings_pages_test.dart
++++ b/flutter_app/test/settings_pages_test.dart
+@@ -176,6 +176,28 @@ void main() {
+     });
+   });
+ 
++  testWidgets('Appearance offers no Light theme, because Light changes nothing',
++      (tester) async {
++    await pump(tester, const SettingsAppearancePage());
++    // Two rows that do something, and no third that would promise a light look
++    // the dark-only identity does not have.
++    expect(find.text('Light'), findsNothing);
++    expect(find.text('System'), findsOneWidget);
++    expect(find.text('Dark'), findsOneWidget);
++    expect(find.byType(SettingsRow), findsWidgets);
++
++    // Nothing on the page can put the app into ThemeMode.light.
++    final container =
++        ProviderScope.containerOf(tester.element(find.byType(SettingsAppearancePage)));
++    for (final text in ['System', 'Dark']) {
++      await tester.runAsync(() async {
++        await tester.tap(find.text(text));
++        await Future<void>.delayed(const Duration(milliseconds: 120));
++      });
++      expect(container.read(themeModeProvider), isNot(ThemeMode.light));
++    }
++  });
++
+   testWidgets('the appearance page shows the live frame rate and the tier in force', (tester) async {
+     await pump(tester, const SettingsAppearancePage());
+     // The page is a ListView, so a row below the fold is not built at all:
+diff --git a/flutter_app/test/ui_theme_test.dart b/flutter_app/test/ui_theme_test.dart
+index ac0400e..4df1ae5 100644
+--- a/flutter_app/test/ui_theme_test.dart
++++ b/flutter_app/test/ui_theme_test.dart
+@@ -1,33 +1,55 @@
+ import 'package:chat_pro/core/theme/app_theme.dart';
++import 'package:chat_pro/core/theme/dark_trust.dart';
+ import 'package:material_ui/material_ui.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ 
+ void main() {
+   group('brand palette consistency', () {
+-    test('light outgoing bubble follows the indigo brand (not WhatsApp green)', () {
+-      final scheme = ColorScheme.fromSeed(
+-        seedColor: AppTheme.primaryIndigo,
+-        brightness: Brightness.light,
+-      );
+-      final bubbles = ChatBubbleColors.forBrightness(Brightness.light, scheme);
+-      expect(bubbles.outgoingBg, AppTheme.primaryIndigo);
+-      expect(bubbles.outgoingFg, Colors.white);
++    test('the five Dark Trust values are the only hues', () {
++      expect(DarkTrust.canvas, const Color(0xFF0B1220));
++      expect(DarkTrust.surface, const Color(0xFF101418));
++      expect(DarkTrust.accent, const Color(0xFF00D1A9));
++      expect(DarkTrust.text, const Color(0xFFE6EAF2));
++      expect(DarkTrust.danger, const Color(0xFFFF5C5C));
+     });
+ 
+-    test('dark outgoing bubble keeps the deep indigo tint', () {
+-      final scheme = ColorScheme.fromSeed(
+-        seedColor: AppTheme.primaryIndigo,
+-        brightness: Brightness.dark,
+-      );
+-      final bubbles = ChatBubbleColors.forBrightness(Brightness.dark, scheme);
+-      expect(bubbles.outgoingBg, AppTheme.outgoingBubble);
+-      expect(bubbles.outgoingFg, Colors.white);
++    test('the old palette names are aliases into Dark Trust, not new colours', () {
++      // Screens that still say accentGreen / accentBlue / primaryIndigo render
++      // in the accent, so no screen can introduce a sixth colour.
++      expect(AppTheme.accentGreen, DarkTrust.accent);
++      expect(AppTheme.accentBlue, DarkTrust.accent);
++      expect(AppTheme.primaryIndigo, DarkTrust.accent);
++      expect(AppTheme.badgeCoral, DarkTrust.accent);
++      expect(AppTheme.tickBlue, DarkTrust.accent);
++      expect(AppTheme.streakOrange, DarkTrust.accent);
++      expect(AppTheme.whatsappBg, DarkTrust.canvas);
++      expect(AppTheme.elevatedCard, DarkTrust.surface);
+     });
+ 
+-    test('brand constants stay pinned to the owner palette', () {
+-      expect(AppTheme.primaryIndigo, const Color(0xFF5B4BDB));
+-      expect(AppTheme.accentGreen, const Color(0xFF00C2A8));
+-      expect(AppTheme.badgeCoral, const Color(0xFFFF6B5E));
++    test('both brightnesses build the same Dark Trust theme', () {
++      final light = AppTheme.light();
++      final dark = AppTheme.dark();
++      expect(light.brightness, Brightness.dark);
++      expect(dark.brightness, Brightness.dark);
++      expect(light.scaffoldBackgroundColor, DarkTrust.canvas);
++      expect(dark.scaffoldBackgroundColor, DarkTrust.canvas);
++      expect(light.colorScheme.primary, DarkTrust.accent);
++      expect(dark.colorScheme.primary, DarkTrust.accent);
++      expect(dark.colorScheme.error, DarkTrust.danger);
++      expect(dark.colorScheme.surface, DarkTrust.canvas);
++      expect(dark.colorScheme.onSurface, DarkTrust.text);
++    });
++
++    test('bubbles are surface fill with text ink, in both directions', () {
++      final scheme = ColorScheme.fromSeed(seedColor: DarkTrust.accent);
++      for (final b in [Brightness.light, Brightness.dark]) {
++        final bubbles = ChatBubbleColors.forBrightness(b, scheme);
++        expect(bubbles.outgoingBg, DarkTrust.surface);
++        expect(bubbles.incomingBg, DarkTrust.surface);
++        expect(bubbles.outgoingFg, DarkTrust.text);
++        expect(bubbles.incomingFg, DarkTrust.text);
++        expect(bubbles.replyBarColor, DarkTrust.accent);
++      }
+     });
+   });
+ }
