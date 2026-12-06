@@ -4,20 +4,18 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:gal/gal.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
-import 'package:video_player/video_player.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/widgets/avatar_ref.dart';
 import '../../core/widgets/one_time_tip.dart';
 import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_service.dart';
+import 'story_viewer.dart';
 import '../../core/theme/app_theme.dart';
-import '../chats/chat_service.dart';
 import '../../core/theme/dark_trust.dart';
 
 /// 24-hour Status / Stories with Close Friends audience filter, Likes, Replies, and Save to Gallery.
@@ -312,183 +310,6 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
         );
   }
 
-  Future<void> _recordStoryView(LocalAccount me, LocalStory story) async {
-    if (story.authorUid == me.uid) return;
-    try {
-      await supabaseService.ensureInitialized();
-      await supabaseService.client.from('story_views').upsert({
-        'story_id': story.id,
-        'user_id': me.uid,
-      });
-    } catch (_) {}
-  }
-
-  Future<List<String>> _fetchStoryViewers(LocalStory story) async {
-    try {
-      await supabaseService.ensureInitialized();
-      final rows = await supabaseService.client
-          .from('story_views')
-          .select('user_id')
-          .eq('story_id', story.id);
-      final ids = (rows as List).map((r) => (r as Map)['user_id'] as String).toList();
-      final db = ref.read(appDatabaseProvider);
-      final me = await db.accountsDao.getActiveAccount();
-      final names = <String>[];
-      for (final id in ids) {
-        final contact = me == null ? null : await db.contactsDao.getContact(me.uid, id);
-        names.add(contact?.privateNickname ?? contact?.displayName ?? '@user');
-      }
-      return names;
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  Future<void> _openStoryViewer(LocalAccount me, LocalStory story) async {
-    unawaited(_recordStoryView(me, story));
-    final replyCtrl = TextEditingController();
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Dialog.fullscreen(
-        child: Scaffold(
-          backgroundColor: Colors.black,
-          appBar: AppBar(
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-            title: Row(
-              children: [
-                Text(story.authorAvatar, style: const TextStyle(fontSize: 22)),
-                const SizedBox(width: 8),
-                Text(story.authorName),
-              ],
-            ),
-            actions: [
-              if (story.authorUid == me.uid)
-                IconButton(
-                  tooltip: 'Viewers',
-                  icon: const Icon(Icons.visibility_outlined),
-                  onPressed: () async {
-                    final viewers = await _fetchStoryViewers(story);
-                    if (!ctx.mounted) return;
-                    await showModalBottomSheet<void>(
-                      context: ctx,
-                      builder: (sheetCtx) => SafeArea(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Viewed by ${viewers.length}',
-                                  style: Theme.of(sheetCtx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                              const SizedBox(height: 8),
-                              if (viewers.isEmpty) const Text('No views yet'),
-                              for (final name in viewers)
-                                ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text(name)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              if (story.localMediaPath != null && File(story.localMediaPath!).existsSync())
-                IconButton(
-                  tooltip: 'Save to Gallery',
-                  icon: const Icon(Icons.download_rounded),
-                  onPressed: () async {
-                    await Gal.putImage(story.localMediaPath!);
-                    if (ctx.mounted) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        const SnackBar(content: Text('Saved to device gallery!')),
-                      );
-                    }
-                  },
-                ),
-              IconButton(
-                icon: const Icon(Icons.close_rounded),
-                onPressed: () => Navigator.of(ctx).pop(),
-              ),
-            ],
-          ),
-          body: Column(
-            children: [
-              Expanded(
-                child: Center(
-                  child: story.mediaType == 'video' && story.localMediaPath != null
-                      ? _VideoStoryPlayer(path: story.localMediaPath!)
-                      : story.mediaType == 'image' && story.localMediaPath != null
-                      ? Image.file(File(story.localMediaPath!), fit: BoxFit.contain)
-                      : Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Text(
-                            story.textContent,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                ),
-              ),
-              if (story.authorUid != me.uid)
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        icon: Icon(
-                          story.likedByMe ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-                          color: story.likedByMe ? DarkTrust.accent : DarkTrust.text,
-                        ),
-                        onPressed: () async {
-                          await ref.read(appDatabaseProvider).socialDao.toggleStoryLike(story.id, !story.likedByMe);
-                          try {
-                            await supabaseService.ensureInitialized();
-                            await supabaseService.client.from('story_reactions').upsert({
-                              'story_id': story.id,
-                              'user_id': me.uid,
-                              'liked': !story.likedByMe,
-                            });
-                          } catch (_) {
-                            // Remote reaction sync is best-effort.
-                          }
-                        },
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: replyCtrl,
-                          style: const TextStyle(color: Colors.white),
-                          decoration: const InputDecoration(
-                            hintText: 'Reply to this story...',
-                            hintStyle: TextStyle(color: Colors.white60),
-                            fillColor: Colors.white12,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton.filled(
-                        icon: const Icon(Icons.send_rounded),
-                        onPressed: () async {
-                          if (replyCtrl.text.trim().isEmpty) return;
-                          await ref.read(chatServiceProvider).sendTextMessage(
-                                myUid: me.uid,
-                                myName: me.displayName,
-                                peerUid: story.authorUid,
-                                body: 'Replied to your Status:\n${replyCtrl.text.trim()}',
-                              );
-                          if (ctx.mounted) Navigator.of(ctx).pop();
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    replyCtrl.dispose();
-  }
-
   @override
   Widget build(BuildContext context) {
     final db = ref.watch(appDatabaseProvider);
@@ -551,7 +372,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
                   final s = stories[i];
                   return FlatSurfaceCard(
                     padding: const EdgeInsets.all(12),
-                    onTap: () => _openStoryViewer(me, s),
+                    onTap: () => openStoryViewer(context, ref, me, s),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -601,51 +422,6 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
           ),
         );
       },
-    );
-  }
-}
-
-/// Minimal looping video story player (local file).
-class _VideoStoryPlayer extends StatefulWidget {
-  const _VideoStoryPlayer({required this.path});
-  final String path;
-
-  @override
-  State<_VideoStoryPlayer> createState() => _VideoStoryPlayerState();
-}
-
-class _VideoStoryPlayerState extends State<_VideoStoryPlayer> {
-  VideoPlayerController? _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    final controller = VideoPlayerController.file(File(widget.path));
-    _controller = controller;
-    controller.initialize().then((_) {
-      if (!mounted) return;
-      controller
-        ..setLooping(true)
-        ..play();
-      setState(() {});
-    }).catchError((_) {});
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final controller = _controller;
-    if (controller == null || !controller.value.isInitialized) {
-      return const Center(child: CircularProgressIndicator(color: Colors.white));
-    }
-    return AspectRatio(
-      aspectRatio: controller.value.aspectRatio,
-      child: VideoPlayer(controller),
     );
   }
 }

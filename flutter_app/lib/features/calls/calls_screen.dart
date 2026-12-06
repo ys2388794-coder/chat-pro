@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
+import '../../core/net/fetch_timeout.dart';
 import '../../core/glass/liquid_glass_surface.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
@@ -112,13 +113,16 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
         // The contact list is secondary: calls still load without it.
       }
       final supabase = ref.read(supabaseServiceProvider);
-      await supabase.ensureInitialized();
-      final rows = await supabase.client
-          .from('calls')
-          .select()
-          .or('caller_id.eq.${me.uid},callee_id.eq.${me.uid}')
-          .order('created_at', ascending: false)
-          .limit(60);
+      await withFetchTimeout(supabase.ensureInitialized(), label: 'calls');
+      final rows = await withFetchTimeout(
+        supabase.client
+            .from('calls')
+            .select()
+            .or('caller_id.eq.${me.uid},callee_id.eq.${me.uid}')
+            .order('created_at', ascending: false)
+            .limit(60),
+        label: 'calls',
+      );
       final list = (rows as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
 
       final relay = ref.read(relayRepositoryProvider);
@@ -152,6 +156,13 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
       _profiles[uid]?['displayName'] as String? ??
       _profiles[uid]?['username'] as String? ??
       (_isArabic ? 'مستخدم' : 'User');
+
+  /// Pull-to-refresh. Same fetch as first load, and it works from the failure
+  /// state: clearing the error first means the retry is the pull itself.
+  Future<void> _refresh() async {
+    if (mounted) setState(() => _error = null);
+    await _load();
+  }
 
   /// Retry from the failure state: clear the error, show the skeleton, reload
   /// through the existing [_load].
@@ -362,7 +373,13 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
         onPressed: () => _pickContactAndCall(),
         child: const Icon(Icons.add_call, color: DarkTrust.canvas),
       ),
-      body: ListView(
+      body: RefreshIndicator(
+        color: DarkTrust.accent,
+        onRefresh: _refresh,
+        child: ListView(
+        // Always scrollable so a pull works from the failure and empty states
+        // as well: the pull is the way out of a stuck screen.
+        physics: const AlwaysScrollableScrollPhysics(),
         // Clears the floating glass navigation pill.
         padding: const EdgeInsets.only(bottom: 116),
         children: [
@@ -448,6 +465,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                 ),
           ],
         ],
+        ),
       ),
     );
   }

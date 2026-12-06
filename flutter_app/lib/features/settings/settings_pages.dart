@@ -8,8 +8,6 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/db/app_database.dart';
-import '../../core/glass/glass_settings.dart';
-import '../../core/glass/glass_tier.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/router/app_router.dart';
 import '../../core/security/security_service.dart';
@@ -18,6 +16,7 @@ import '../../core/widgets/home_widget_service.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
 import 'settings_ui.dart';
+import '../../core/config/giphy_key.dart';
 
 /// The Settings sub-pages, one per section of the index.
 ///
@@ -49,13 +48,16 @@ class SettingsAccountPage extends ConsumerWidget {
           title: tr(context, ar: 'مفتاح GIPHY المجاني', en: 'GIPHY free API key'),
           subtitle: tr(context, ar: 'يفعّل البحث عن الصور المتحركة في استوديو الملصقات', en: 'Enables GIF search in the sticker and GIF studio'),
           onTap: () async {
-            final existing = await db.settingsDao.getString('byo_giphy_key') ?? '';
+            // Shows the built-in key as already set, so the field is never
+            // empty on a fresh install.
+            final existing =
+                resolveGiphyKey(await db.settingsDao.getString(kGiphyKeySetting));
             if (!context.mounted) return;
             await _editKeyDialog(
               context,
               title: tr(context, ar: 'مفتاح GIPHY', en: 'GIPHY API key'),
               current: existing,
-              onSave: (v) => db.settingsDao.setString('byo_giphy_key', v),
+              onSave: (v) => db.settingsDao.setString(kGiphyKeySetting, v),
             );
           },
         ),
@@ -392,7 +394,7 @@ class SettingsChatsPage extends StatelessWidget {
       children: [
         SettingsRow(
           title: tr(context, ar: 'المظهر', en: 'Appearance'),
-          subtitle: tr(context, ar: 'السمة، الزجاج، ودجات الشاشة الرئيسية', en: 'Theme, glass, home screen widgets'),
+          subtitle: tr(context, ar: 'السمة وودجات الشاشة الرئيسية', en: 'Theme and home screen widgets'),
           onTap: () => _push(context, const SettingsAppearancePage()),
         ),
       ],
@@ -407,7 +409,6 @@ class SettingsAppearancePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final db = ref.read(appDatabaseProvider);
     final mode = ref.watch(themeModeProvider);
-    final glass = ref.watch(glassSettingsProvider);
     final ar = isArabic(context);
 
     Widget themeRow(ThemeMode m, String arText, String enText) => SettingsRow(
@@ -429,27 +430,6 @@ class SettingsAppearancePage extends ConsumerWidget {
         // Only the choices that do something are offered.
         themeRow(ThemeMode.system, 'حسب النظام', 'System'),
         themeRow(ThemeMode.dark, 'داكن', 'Dark'),
-        SettingsLabel(tr(context, ar: 'المؤثرات', en: 'Effects')),
-        SettingsSwitchRow(
-          title: tr(context, ar: 'تقليل المؤثرات البصرية', en: 'Reduce visual effects'),
-          subtitle: tr(context, ar: 'أسطح مسطحة بتصميم Material 3، بدون زجاج', en: 'Flat Material 3 surfaces, no glass'),
-          value: glass.reduceEffects,
-          onChanged: (v) => glass.reduceEffects = v,
-        ),
-        SettingsLabel(tr(context, ar: 'جودة الزجاج', en: 'Glass quality')),
-        for (final tier in GlassTier.values)
-          SettingsRow(
-            title: _tierLabel(tier, ar),
-            subtitle: _tierDetail(tier, ar),
-            onTap: glass.reduceEffects ? null : () => glass.setTier(tier),
-            trailing: glass.tier == tier
-                ? Icon(Icons.check, color: EditorialTokens.of(context).accent, size: 22)
-                : const SizedBox(width: 22),
-          ),
-        if (glass.reduceEffects)
-          SettingsNote(tr(context, ar: 'الأسطح مسطحة الآن، لذا لا يغيّر اختيار الجودة شيئًا.', en: 'Surfaces are flat right now, so the quality choice does not change anything.')),
-        SettingsLabel(tr(context, ar: 'الأداء', en: 'Performance')),
-        _GlassDiagnostics(ar: ar),
         SettingsLabel(tr(context, ar: 'الشاشة الرئيسية', en: 'Home screen')),
         SettingsRow(
           title: tr(context, ar: 'مزامنة الودجات الآن', en: 'Sync widgets now'),
@@ -464,52 +444,6 @@ class SettingsAppearancePage extends ConsumerWidget {
   }
 }
 
-String _tierLabel(GlassTier t, bool ar) => switch (t) {
-      GlassTier.full => ar ? 'كاملة' : 'Full',
-      GlassTier.reduced => ar ? 'مخفضة' : 'Reduced',
-      GlassTier.staticTexture => ar ? 'ثابتة' : 'Static',
-    };
-
-String _tierDetail(GlassTier t, bool ar) => switch (t) {
-      GlassTier.full => ar ? 'كل سطح يقرأ الخلفية' : 'Every surface samples the backdrop',
-      GlassTier.reduced => ar ? 'زجاج بدون دمج ولا حركة هندسية' : 'Glass without the blend group or geometry motion',
-      GlassTier.staticTexture => ar ? 'نسيج زجاجي جاهز، بدون قراءة الخلفية' : 'A baked glass texture, no backdrop sampling',
-    };
-
-
-/// Live frame rate and the tier actually in force.
-///
-/// The value is the package's own estimate (mean frame time over the last 45
-/// frames), not a guess, and it comes from the shared monitor the provider
-/// owns, so the row never runs a timer of its own.
-class _GlassDiagnostics extends ConsumerWidget {
-  const _GlassDiagnostics({required this.ar});
-
-  final bool ar;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final glass = ref.watch(glassSettingsProvider);
-    // The provider owns the monitor's lifecycle (it starts it and stops it on
-    // dispose). This row never starts or stops it and runs no timer of its
-    // own: it reads the estimate once per build, which is enough for a
-    // diagnostic. A periodic Timer here kept pumpAndSettle-based widget tests
-    // spinning forever.
-    final monitor = ref.watch(glassMonitorProvider);
-    final fps = monitor.estimatedFps;
-    final refraction = glass.realGlass.value;
-    final state = glass.reduceEffects
-        ? (ar ? 'مسطح' : 'Flat')
-        : _tierLabel(glass.tier, ar);
-    final suffix = refraction == false
-        ? (ar ? ' · بدون انكسار' : ' · no refraction')
-        : '';
-    return SettingsRow(
-      title: ar ? 'معدل الإطارات' : 'Live frame rate',
-      subtitle: '${fps.round()} fps · $state$suffix',
-    );
-  }
-}
 
 // ---------------------------------------------------------- Notifications
 

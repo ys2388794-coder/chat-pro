@@ -12,12 +12,14 @@ import '../../features/chats/chat_list_screen.dart';
 import '../../features/communities/communities_screen.dart';
 import '../../features/social/groups/groups_screen.dart';
 import '../../features/profile/profile_screen.dart';
-import '../../features/social/instants_feed_screen.dart';
+import '../../features/chats/find_friends_screen.dart';
+import '../../features/social/status_strip.dart';
 import '../../features/social/stories_screen.dart';
 import '../db/app_database.dart';
 import '../glass/glass_backdrop.dart';
 import '../glass/glass_settings.dart';
 import '../glass/glass_widgets.dart';
+import '../glass/motion_spec.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import '../push/one_signal_service.dart';
 import '../network/relay_repository.dart';
@@ -332,13 +334,45 @@ class _AppLockScreenState extends ConsumerState<_AppLockScreen> {
   }
 }
 
-/// Floating-capsule navigation shell (Telegram-style pill bar):
-///  0: Chats (with total unread badge) + stories/notes tray
-///  1: Instants (first-class feed tab, Instagram-style)
+/// One shell page that survives being swiped away from.
+///
+/// Without this the [PageView] disposes a page once it is more than one screen
+/// away, and coming back to Chats would rebuild the list, re-run its streams
+/// and lose the scroll position.
+class _TabPage extends StatefulWidget {
+  const _TabPage({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_TabPage> createState() => _TabPageState();
+}
+
+class _TabPageState extends State<_TabPage> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
+/// Floating-capsule navigation shell (Telegram-style pill bar), five pages:
+///  0: Chats
+///  1: Groups (with the 24h statuses merged in at the top)
 ///  2: Calls
-///  3: Profile (avatar destination)
-/// Communities/Groups/Stories live on inside Chats via the hub button.
-/// The single Gemini assistant lives pinned inside the Chats tab.
+///  3: Search (find friends by username, phone or contact)
+///  4: Profile (avatar destination)
+///
+/// The pages live in a [PageView], so a horizontal swipe moves between them
+/// the way a page moves, and tapping the pill animates to the same place. Each
+/// page is kept alive, so a swipe back to Chats finds the list where it was.
+///
+/// Instants is not a page any more: it is a popup over the Chats screen.
+/// Communities live on inside Groups. The single assistant lives pinned
+/// inside the Chats tab.
 class MainNavigationShell extends ConsumerStatefulWidget {
   const MainNavigationShell({super.key});
 
@@ -348,6 +382,40 @@ class MainNavigationShell extends ConsumerStatefulWidget {
 
 class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   int _tabIndex = 0;
+  final PageController _pages = PageController();
+
+  /// The five pages, in the order the bar shows them.
+  static const List<({IconData icon, String label})> _destinations = [
+    (icon: Icons.chat_bubble_outline_rounded, label: 'Chats'),
+    (icon: Icons.group_outlined, label: 'Groups'),
+    (icon: Icons.call_outlined, label: 'Calls'),
+    (icon: Icons.search_rounded, label: 'Search'),
+    (icon: Icons.person_outline_rounded, label: 'Profile'),
+  ];
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  /// Tapping the bar moves the page, not just the highlight: the same motion
+  /// a swipe produces, so the two ways of changing page feel like one thing.
+  void _select(int index) {
+    if (index == _tabIndex) return;
+    setState(() => _tabIndex = index);
+    if (!_pages.hasClients) return;
+    _pages.animateToPage(
+      index,
+      duration: MotionSpec.select,
+      curve: MotionSpec.selectCurve,
+    );
+  }
+
+  void _onSwipe(int index) {
+    if (index == _tabIndex) return;
+    setState(() => _tabIndex = index);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -370,13 +438,23 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
             removeBottom: true,
             child: Scaffold(
               extendBody: true,
-              body: IndexedStack(
-                index: _tabIndex,
+              body: PageView(
+                controller: _pages,
+                onPageChanged: _onSwipe,
+                // The pages are whole screens with their own horizontal
+                // gestures only where they want them; the page itself snaps.
+                physics: const PageScrollPhysics(),
                 children: const [
-                  ChatListScreen(),
-                  InstantsFeedScreen(),
-                  CallsScreen(),
-                  ProfileScreen(),
+                  _TabPage(child: ChatListScreen()),
+                  _TabPage(
+                    child: GroupsScreen(
+                      statusStrip: StatusStrip(),
+                      showDiscover: false,
+                    ),
+                  ),
+                  _TabPage(child: CallsScreen()),
+                  _TabPage(child: FindFriendsScreen()),
+                  _TabPage(child: ProfileScreen()),
                 ],
               ),
             ),
@@ -414,14 +492,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                             ),
                             child: GlassNavPill(
                               grouped: glass.glassActive,
-                              items: const [
-                                (icon: Icons.chat_bubble_outline_rounded, label: 'Chats'),
-                                (icon: Icons.play_circle_outline_rounded, label: 'Instants'),
-                                (icon: Icons.call_outlined, label: 'Calls'),
-                                (icon: Icons.person_outline_rounded, label: 'Profile'),
-                              ],
+                              items: _destinations,
                               selectedIndex: _tabIndex,
-                              onSelected: (i) => setState(() => _tabIndex = i),
+                              onSelected: _select,
                             ),
                           ),
                         ),

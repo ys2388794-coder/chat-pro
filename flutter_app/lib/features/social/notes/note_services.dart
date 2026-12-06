@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 
 import '../../../core/db/app_database.dart';
+import '../../../core/config/giphy_key.dart';
 
 // ── On-device lists: GIF recents/favourites, saved songs ────────────────────
 // Kept in the local settings table, not on the server: they are personal
@@ -85,19 +86,24 @@ class NoGiphyKey implements Exception {
   const NoGiphyKey();
 }
 
-/// Reads the same on-device key the sticker studio uses (Settings > Account >
-/// "GIPHY free API key", settings key byo_giphy_key). With no key it throws
-/// [NoGiphyKey] and the sheet shows its empty state.
+/// GIPHY's free tier allows 100 requests an hour. A 429 is a rate limit, not a
+/// broken feature: the service retries once quietly and only surfaces this if
+/// the second attempt is limited too.
+class GiphyRateLimited implements Exception {
+  const GiphyRateLimited();
+}
+
+/// Uses the key saved in Settings (Settings > Account > "GIPHY free API key")
+/// when there is one, otherwise the built-in free-tier key from
+/// `core/config/giphy_key.dart`, so a fresh install can search GIFs without
+/// pasting anything. [NoGiphyKey] is kept for callers but is no longer thrown.
 class NoteGifService {
   NoteGifService(this._db, {http.Client? client}) : _http = client ?? http.Client();
   final AppDatabase _db;
   final http.Client _http;
 
-  Future<String> _key() async {
-    final k = (await _db.settingsDao.getString('byo_giphy_key'))?.trim() ?? '';
-    if (k.isEmpty) throw const NoGiphyKey();
-    return k;
-  }
+  Future<String> _key() async =>
+      resolveGiphyKey(await _db.settingsDao.getString(kGiphyKeySetting));
 
   Future<bool> hasKey() async {
     try {
@@ -121,7 +127,14 @@ class NoteGifService {
       'rating': 'pg-13',
       ...extra,
     });
-    final res = await _http.get(uri).timeout(const Duration(seconds: 12));
+    var res = await _http.get(uri).timeout(const Duration(seconds: 12));
+    if (res.statusCode == 429) {
+      // Free tier: one quiet retry, then a rate-limit result the sheet shows
+      // as a plain line rather than an error.
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      res = await _http.get(uri).timeout(const Duration(seconds: 12));
+      if (res.statusCode == 429) throw const GiphyRateLimited();
+    }
     if (res.statusCode != 200) {
       throw http.ClientException('GIPHY ${res.statusCode}', uri);
     }

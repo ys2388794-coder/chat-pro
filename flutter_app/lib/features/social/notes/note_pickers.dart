@@ -122,6 +122,7 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
   bool _loading = true;
   bool _noKey = false;
   bool _failed = false;
+  bool _rateLimited = false;
   Set<String> _favIds = {};
   late final NoteGifService _svc;
   late final NoteLocalLists _lists;
@@ -149,6 +150,7 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
       _loading = true;
       _failed = false;
       _noKey = false;
+      _rateLimited = false;
     });
     try {
       final favs = await _lists.read(NoteLocalLists.gifFavs);
@@ -180,6 +182,12 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
       setState(() {
         _items = items;
         _favIds = favs.map((e) => e['id'] as String).toSet();
+        _loading = false;
+      });
+    } on GiphyRateLimited {
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _rateLimited = true;
         _loading = false;
       });
     } on NoGiphyKey {
@@ -269,6 +277,14 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
               width: 24,
               height: 24,
               child: CircularProgressIndicator(strokeWidth: 2, color: DarkTrust.accent)));
+    }
+    if (_rateLimited) {
+      // A free-tier limit, said quietly: no error styling, no retry button.
+      return _stateMessage(
+        tr(context,
+            ar: 'جيفي مشغول دلوقتي. جرّب تاني بعد دقيقة.',
+            en: 'GIPHY is busy right now. Try again in a minute.'),
+      );
     }
     if (_failed) {
       return _stateMessage(

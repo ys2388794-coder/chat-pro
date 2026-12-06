@@ -68,8 +68,10 @@ class MotionSpec {
 
   // ------------------------------------------------------------- hick / fitts
   //
-  // Hick's law: at most four destinations in the bottom nav.
-  static const int maxDestinations = 4;
+  // Hick's law says fewer destinations are faster to choose. The owner's own
+  // list asks for five (Chats, Groups, Calls, Search, Profile), so five is the
+  // ceiling here and nothing may add a sixth without removing one.
+  static const int maxDestinations = 5;
 
   /// Fitts's law + Von Restorff: the primary action is the only filled
   /// control, and every target is at least this big.

@@ -15,6 +15,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/db/app_database.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/dark_trust.dart';
+import '../../core/config/giphy_key.dart';
 
 /// Custom Sticker Maker (crop, resize to 512x512 PNG, save locally) + Free BYO GIPHY GIF Picker.
 class StickerStudioScreen extends ConsumerStatefulWidget {
@@ -98,22 +99,28 @@ class _StickerStudioScreenState extends ConsumerState<StickerStudioScreen> {
 
   Future<void> _searchGiphy(String query) async {
     final db = ref.read(appDatabaseProvider);
-    final apiKey = await db.settingsDao.getString('byo_giphy_key');
-    if (apiKey == null || apiKey.trim().isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Add your free GIPHY API key in Settings → Account.')),
-        );
-      }
-      return;
-    }
+    final apiKey = resolveGiphyKey(await db.settingsDao.getString(kGiphyKeySetting));
 
     setState(() => _loadingGifs = true);
     try {
       final uri = Uri.parse(
         'https://api.giphy.com/v1/gifs/search?api_key=${apiKey.trim()}&q=${Uri.encodeComponent(query)}&limit=18&rating=pg-13',
       );
-      final resp = await http.get(uri);
+      var resp = await http.get(uri);
+      if (resp.statusCode == 429) {
+        // Free tier: one quiet retry, then say it plainly and keep the GIFs
+        // that are already on screen.
+        await Future<void>.delayed(const Duration(milliseconds: 900));
+        resp = await http.get(uri);
+        if (resp.statusCode == 429) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('GIPHY is busy right now. Try again in a minute.')),
+            );
+          }
+          return;
+        }
+      }
       if (resp.statusCode == 200) {
         final data = jsonDecode(resp.body) as Map<String, dynamic>;
         final list = (data['data'] as List<dynamic>? ?? []);

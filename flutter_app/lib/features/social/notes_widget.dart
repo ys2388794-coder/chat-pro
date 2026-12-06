@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/net/fetch_timeout.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/dark_trust.dart';
 import 'notes/note_bubble.dart';
@@ -361,6 +362,10 @@ class NoteThoughtBubble extends StatelessWidget {
 }
 
 /// Horizontal scrollable Notes Tray placed at the top of `ChatListScreen`.
+/// Bumped by a screen that wants the notes tray to re-fetch (the chat list's
+/// pull-to-refresh). The tray owns its fetch, so a counter is all it needs.
+final notesRefreshProvider = StateProvider<int>((_) => 0);
+
 class NotesTray extends ConsumerStatefulWidget {
   const NotesTray({super.key, required this.me});
 
@@ -386,22 +391,31 @@ class _NotesTrayState extends ConsumerState<NotesTray> {
   Future<_TrayData> _load() async {
     List<SocialNoteModel> notes = const [];
     try {
-      await supabaseService.ensureInitialized();
-      final rows = await supabaseService.client
-          .from('notes')
-          .select()
-          .gt('expires_at', DateTime.now().toUtc().toIso8601String())
-          .limit(40);
+      await withFetchTimeout(supabaseService.ensureInitialized(), label: 'notes');
+      final rows = await withFetchTimeout(
+        supabaseService.client
+            .from('notes')
+            .select()
+            .gt('expires_at', DateTime.now().toUtc().toIso8601String())
+            .limit(40),
+        label: 'notes',
+      );
       notes = (rows as List)
           .map((r) => SocialNoteModel.fromRow(Map<String, dynamic>.from(r as Map)))
           .where((n) => !n.isExpired)
           .toList();
     } catch (_) {}
     // Live name and photo for every author. A note row has neither.
-    final profiles = await fetchNoteProfiles(notes.map((n) => n.uid));
-    await NoteReactionsRepo.instance.load(
-      notes.map((n) => n.uid),
-      legacyLikedBy: {for (final n in notes) n.uid: n.likedBy},
+    final profiles = await withFetchTimeout(
+      fetchNoteProfiles(notes.map((n) => n.uid)),
+      label: 'notes',
+    );
+    await withFetchTimeout(
+      NoteReactionsRepo.instance.load(
+        notes.map((n) => n.uid),
+        legacyLikedBy: {for (final n in notes) n.uid: n.likedBy},
+      ),
+      label: 'notes',
     );
     return _TrayData(notes, profiles);
   }
@@ -410,6 +424,9 @@ class _NotesTrayState extends ConsumerState<NotesTray> {
 
   @override
   Widget build(BuildContext context) {
+    // A pull on the chat list refreshes the tray too: the tray is part of that
+    // list's content, and a stale note is the same failure as a stale chat.
+    ref.listen<int>(notesRefreshProvider, (_, __) => _reload());
     final me = widget.me;
     final db = ref.watch(appDatabaseProvider);
 

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,7 +20,7 @@ import '../settings/settings_screen.dart';
 import '../social/friend_service.dart';
 import '../ai/gemini_chat_screen.dart';
 import '../social/notes_widget.dart';
-import '../social/stories_screen.dart';
+import '../social/instants_popup.dart';
 import 'chat_screen.dart';
 import 'editorial_chat_list.dart';
 import 'find_friends_screen.dart';
@@ -118,6 +120,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   final Map<String, DateTime> _mutedUntil = {};
   List<Map<String, dynamic>> _remoteUsers = [];
 
+  /// How many Instants this device has not shown yet. Zero also means "the
+  /// count could not be read", which is why it never blocks anything.
+  int _unseenInstants = 0;
+
   // Streams are created once and reused: StreamBuilder resubscribes whenever
   // the stream instance differs, so building them in build() re-ran the query
   // and re-emitted the list on every parent rebuild.
@@ -160,6 +166,42 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     // written but never read back, so archived chats reappeared after a
     // restart.
     _loadArchiveMuteState();
+    unawaited(_loadUnseenInstants());
+  }
+
+  Future<void> _loadUnseenInstants() async {
+    final count = await unseenInstantsCount(ref.read(appDatabaseProvider));
+    if (mounted && count != _unseenInstants) {
+      setState(() => _unseenInstants = count);
+    }
+  }
+
+  /// Pull-to-refresh for the list and everything it carries.
+  ///
+  /// The list itself is a live local stream, so the honest refresh is to drop
+  /// the cached streams (a new stream re-runs the query), re-read the device's
+  /// archive state, re-run the notes fetch behind the tray, and re-run the
+  /// remote search if one is open. It never throws: a pull that fails still
+  /// leaves the list usable.
+  Future<void> _refresh() async {
+    setState(() {
+      _accountsStream = null;
+      _contactsStream = null;
+      _contactsUid = null;
+      _openConversationsStream = null;
+      _lockedConversationsStream = null;
+      _conversationsUid = null;
+    });
+    await _loadArchiveMuteState();
+    ref.read(notesRefreshProvider.notifier).state++;
+    unawaited(_loadUnseenInstants());
+    final query = _searchCtrl.text.trim();
+    if (query.isNotEmpty) {
+      final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+      if (me != null) await _onSearchChanged(query, me.uid);
+    }
+    // Give the fresh streams a beat to emit before the indicator retracts.
+    await Future<void>.delayed(const Duration(milliseconds: 400));
   }
 
   @override
@@ -558,11 +600,33 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                   MaterialPageRoute<void>(builder: (_) => const CommunitiesHubScreen()),
                 ),
               ),
+              // Instants is a popup here now, not a tab: you glance once,
+              // leave a reaction, and it is done. The dot is only for posts
+              // this device has not shown yet.
               IconButton(
-                tooltip: 'Camera',
-                icon: const Icon(Icons.camera_alt_outlined),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const StoriesScreen()),
+                tooltip: 'Instants',
+                onPressed: () async {
+                  await InstantsPopup.show(context);
+                  await _loadUnseenInstants();
+                },
+                icon: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(Icons.bolt_rounded),
+                    if (_unseenInstants > 0)
+                      Positioned(
+                        right: -1,
+                        top: -1,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: editorial.accent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               PopupMenuButton<String>(
@@ -791,7 +855,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
 
               // Active / Pinned / Locked Conversations List
               Expanded(
-                child: StreamBuilder<List<Contact>>(
+                child: RefreshIndicator(
+                  color: editorial.accent,
+                  backgroundColor: editorial.paper,
+                  onRefresh: _refresh,
+                  child: StreamBuilder<List<Contact>>(
                   stream: _contactStream(me.uid),
                   builder: (context, contactSnap) {
                     final contactMap = {
@@ -905,6 +973,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                       },
                     );
                   },
+                  ),
                 ),
               ),
             ],

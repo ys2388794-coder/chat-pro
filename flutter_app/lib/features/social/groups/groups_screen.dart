@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/auth/user_friendly_error.dart';
 import '../../../core/db/app_database.dart';
+import '../../../core/net/fetch_timeout.dart';
 import '../../../core/supabase/supabase_service.dart';
 import '../../../core/theme/editorial_tokens.dart';
 import '../../../core/widgets/editorial_states.dart';
@@ -217,12 +218,28 @@ class _EntryRow extends StatelessWidget {
 /// Groups (up to 256 members) backed by Supabase `conversations` +
 /// `conversation_members`, with Admin roles and group settings.
 class GroupsScreen extends ConsumerStatefulWidget {
-  const GroupsScreen({super.key, this.embedded = false});
+  const GroupsScreen({
+    super.key,
+    this.embedded = false,
+    this.statusStrip,
+    this.showDiscover,
+  });
 
   /// True when a parent screen already supplies the title and navigation (the
   /// Communities hub tab). Drops the dateline and 56pt title and keeps only the
   /// new-group action, so the header does not stack under the hub's app bar.
   final bool embedded;
+
+  /// Content pinned under the title, above the group list. The shell passes the
+  /// 24h statuses here: Groups is where statuses live now.
+  final Widget? statusStrip;
+
+  /// Whether the Discover rows (Communities, Find friends) are shown. Null
+  /// follows [embedded]; the shell hides them because it has its own
+  /// destinations for both.
+  final bool? showDiscover;
+
+  bool get _discoverVisible => showDiscover ?? !embedded;
 
   @override
   ConsumerState<GroupsScreen> createState() => _GroupsScreenState();
@@ -246,11 +263,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     try {
       final me = await _me();
       if (me == null) return;
-      await supabaseService.ensureInitialized();
-      final memberships = await supabaseService.client
-          .from('conversation_members')
-          .select('conversation_id')
-          .eq('user_id', me.uid);
+      await withFetchTimeout(supabaseService.ensureInitialized(), label: 'groups');
+      final memberships = await withFetchTimeout(
+        supabaseService.client
+            .from('conversation_members')
+            .select('conversation_id')
+            .eq('user_id', me.uid),
+        label: 'groups',
+      );
       final ids = (memberships as List)
           .map((r) => (r as Map)['conversation_id'] as String)
           .toList();
@@ -263,19 +283,25 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
         }
         return;
       }
-      final convs = await supabaseService.client
-          .from('conversations')
-          .select()
-          .inFilter('id', ids)
-          .eq('kind', 'group')
-          .order('created_at', ascending: false);
+      final convs = await withFetchTimeout(
+        supabaseService.client
+            .from('conversations')
+            .select()
+            .inFilter('id', ids)
+            .eq('kind', 'group')
+            .order('created_at', ascending: false),
+        label: 'groups',
+      );
       final entries = <_GroupEntry>[];
       for (final row in convs as List) {
         final map = Map<String, dynamic>.from(row as Map);
-        final members = await supabaseService.client
-            .from('conversation_members')
-            .select('user_id, role')
-            .eq('conversation_id', map['id']);
+        final members = await withFetchTimeout(
+          supabaseService.client
+              .from('conversation_members')
+              .select('user_id, role')
+              .eq('conversation_id', map['id']),
+          label: 'groups',
+        );
         entries.add(_GroupEntry(
           map,
           (members as List).map((m) => Map<String, dynamic>.from(m as Map)).toList(),
@@ -295,6 +321,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
         });
       }
     }
+  }
+
+  /// Pull-to-refresh: re-runs the same fetch the screen started with. Rows
+  /// already on screen stay while it runs, so a failed refresh never blanks a
+  /// list the person can still use.
+  Future<void> _refresh() async {
+    if (mounted) setState(() => _error = null);
+    await _load();
   }
 
   /// Retry from the failure state: clear the error, show the skeleton, reload.
@@ -572,7 +606,15 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
           backgroundColor: t.paper,
           body: SafeArea(
             bottom: false,
-            child: CustomScrollView(
+            child: RefreshIndicator(
+              color: t.accent,
+              backgroundColor: t.paper,
+              onRefresh: _refresh,
+              child: CustomScrollView(
+              // Always scrollable so the pull works from the failure and empty
+              // states too: a stuck screen recovers by pulling, not by force
+              // quitting the app.
+              physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
                 if (widget.embedded)
                   SliverToBoxAdapter(
@@ -622,6 +664,8 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                       ),
                     ),
                   ),
+                if (widget.statusStrip != null)
+                  SliverToBoxAdapter(child: widget.statusStrip!),
                 SliverToBoxAdapter(
                   child: Divider(
                     height: EditorialTokens.dividerThickness,
@@ -635,9 +679,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _SectionLabel(_t(context, 'DISCOVER', 'اكتشف')),
+                      if (widget._discoverVisible)
+                        _SectionLabel(_t(context, 'DISCOVER', 'اكتشف')),
                       // The hub already has a Communities tab.
-                      if (!widget.embedded)
+                      if (widget._discoverVisible)
                         _EntryRow(
                           title: _t(context, 'Communities', 'المجتمعات'),
                           subtitle: _t(context, 'Large communities with channels', 'مجتمعات كبيرة بقنوات فرعية'),
@@ -645,13 +690,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                             MaterialPageRoute<void>(builder: (_) => const CommunitiesScreen()),
                           ),
                         ),
-                      _EntryRow(
-                        title: _t(context, 'Find friends', 'إضافة أصدقاء'),
-                        subtitle: _t(context, 'By username, phone or contact', 'باسم المستخدم أو الهاتف أو جهات الاتصال'),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
+                      if (widget._discoverVisible)
+                        _EntryRow(
+                          title: _t(context, 'Find friends', 'إضافة أصدقاء'),
+                          subtitle: _t(context, 'By username, phone or contact', 'باسم المستخدم أو الهاتف أو جهات الاتصال'),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
+                          ),
                         ),
-                      ),
                       _SectionLabel(_t(context, 'YOUR GROUPS', 'مجموعاتك')),
                     ],
                   ),
@@ -700,6 +746,7 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   child: SizedBox(height: EditorialTokens.listBottomPadding),
                 ),
               ],
+              ),
             ),
           ),
         );

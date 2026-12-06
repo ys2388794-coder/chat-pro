@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:chat_pro/core/db/app_database.dart';
 import 'package:chat_pro/core/glass/glass_settings.dart';
-import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/router/app_router.dart';
 import 'package:chat_pro/core/security/security_service.dart';
 import 'package:chat_pro/core/theme/editorial_tokens.dart';
@@ -198,7 +197,7 @@ void main() {
     }
   });
 
-  testWidgets('the appearance page shows the live frame rate and the tier in force', (tester) async {
+  testWidgets('the appearance page has no rendering controls left', (tester) async {
     await pump(tester, const SettingsAppearancePage());
     // The page is a ListView, so a row below the fold is not built at all:
     // give the test a viewport tall enough to hold the whole page.
@@ -206,31 +205,19 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pump();
-    expect(find.text('Live frame rate'), findsOneWidget);
-    expect(find.textContaining('fps'), findsOneWidget);
-    final container = ProviderScope.containerOf(tester.element(find.byType(SettingsAppearancePage)));
 
-    // The row follows the controller, so the tier shown is the tier painting.
-    container.read(glassSettingsProvider).setTier(GlassTier.reduced);
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(find.textContaining('Reduced'), findsWidgets);
+    // The app decides how much glass a device can afford. Nothing in Settings
+    // exposes that decision, so none of these may come back.
+    expect(find.text('Reduce visual effects'), findsNothing);
+    expect(find.text('Glass quality'), findsNothing);
+    expect(find.text('Live frame rate'), findsNothing);
+    expect(find.textContaining('fps'), findsNothing);
+    expect(find.text('Full'), findsNothing);
+    expect(find.text('Reduced'), findsNothing);
 
-    // And it says so plainly when the surfaces are flat instead of glassy.
-    container.read(glassSettingsProvider).reduceEffects = true;
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(find.textContaining('Flat'), findsWidgets);
-
-    // The monitor only runs while the page is open; dispose must clear it.
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
-
-  testWidgets('the reduce-effects row flips the glass controller', (tester) async {
-    await pump(tester, const SettingsAppearancePage());
-    final container = ProviderScope.containerOf(tester.element(find.byType(SettingsAppearancePage)));
-    final before = container.read(glassSettingsProvider).reduceEffects;
-    await tester.tap(find.text('Reduce visual effects'));
-    await tester.pump();
-    expect(container.read(glassSettingsProvider).reduceEffects, !before);
+    // The theme rows that do something are still there.
+    expect(find.text('System'), findsOneWidget);
+    expect(find.text('Dark'), findsOneWidget);
   });
 
   testWidgets('notifications page lists only controls that do something', (tester) async {

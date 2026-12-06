@@ -65,6 +65,9 @@ class EditorialChatList extends StatelessWidget {
         children: [
           CustomScrollView(
         controller: scrollController,
+        // Always scrollable: the list is what the chat screen's pull-to-refresh
+        // attaches to, and an empty or short list must still accept the pull.
+        physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           if (leading != null)
             SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 4), child: leading)),
