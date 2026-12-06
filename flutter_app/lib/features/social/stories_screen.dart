@@ -12,6 +12,7 @@ import 'package:uuid/uuid.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../core/db/app_database.dart';
+import '../../core/widgets/avatar_ref.dart';
 import '../../core/widgets/one_time_tip.dart';
 import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_service.dart';
@@ -240,7 +241,9 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
         'author_id': me.uid,
         'media_type': 'image',
         'text': '',
-        'media_key': url,
+        // Store the object path, not the public URL, so the row keeps
+        // working when the bucket is private.
+        'media_key': mediaObjectPath(url) ?? url,
         'audience': 'contacts',
         'expires_at': expires.toUtc().toIso8601String(),
       });
@@ -285,7 +288,9 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
         'author_id': me.uid,
         'media_type': 'video',
         'text': '',
-        'media_key': url,
+        // Store the object path, not the public URL, so the row keeps
+        // working when the bucket is private.
+        'media_key': mediaObjectPath(url) ?? url,
         'audience': 'contacts',
         'expires_at': expires.toUtc().toIso8601String(),
       });
