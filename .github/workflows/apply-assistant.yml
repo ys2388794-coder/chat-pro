@@ -1,0 +1,77 @@
+name: apply-assistant
+
+# Applies the reviewed Chat Pro assistant patch to an existing branch.
+# workflow_dispatch only runs from the default branch, so this file lives on main.
+# It changes no app code, schema or function by itself: it only rewrites the five
+# reviewed files on the target branch and pushes them back to that same branch.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: Branch to apply the patch to
+        required: true
+        default: fix/assistant-151
+
+permissions:
+  contents: write
+
+env:
+  BASE_SHA: 24e80f4fdc1513e0787bb5afbd6e8f58d33c3866
+  PATCH_B64: |
+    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
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply the patch and push it to the target branch
+        env:
+          TARGET: ${{ inputs.target_branch }}
+        run: |
+          set -euo pipefail
+          git config user.name "chat-pro-bot"
+          git config user.email "chat-pro-bot@users.noreply.github.com"
+
+          FILES="flutter_app/lib/core/auth/user_friendly_error.dart
+          flutter_app/lib/features/ai/gemini_service.dart
+          flutter_app/lib/features/settings/settings_pages.dart
+          supabase/functions/ai-chat/index.ts
+          supabase/schema.sql"
+
+          git fetch --no-tags origin "$TARGET"
+          git checkout -B "$TARGET" "origin/$TARGET"
+
+          # Start the five files from the reviewed base, then apply the patch.
+          git checkout "$BASE_SHA" -- $FILES
+          printf '%s' "$PATCH_B64" | base64 -d | gunzip > /tmp/assistant-151.patch
+          git apply --3way --whitespace=nowarn /tmp/assistant-151.patch
+
+          # Path guard: only the five reviewed files, and only under flutter_app/ or supabase/.
+          changed="$(git status --porcelain | awk '{print $2}')"
+          echo "$changed"
+          if [ "$(printf '%s\n' "$changed" | grep -c .)" -ne 5 ]; then
+            echo "expected exactly 5 changed files"; exit 1
+          fi
+          printf '%s\n' "$changed" | while read -r f; do
+            case "$f" in
+              flutter_app/*|supabase/*) ;;
+              *) echo "refusing: $f is outside flutter_app/ and supabase/"; exit 1 ;;
+            esac
+          done
+
+          # Content check against the reviewed result.
+          printf '2e30fc43097df74c81f4d8d2e8f70a5b550626d153bbfaabce78ba5a24a5daf5  flutter_app/lib/core/auth/user_friendly_error.dart\n' > /tmp/want.sha256
+          printf 'ebd72fad74d4594af521d7d9e5e484aad21f8045a06363b28c0991634907d2f7  flutter_app/lib/features/ai/gemini_service.dart\n' >> /tmp/want.sha256
+          printf '5fe9606a0052b957c185bab4d5909013bd52843c120c13d5a503d8ead0e9f7ff  flutter_app/lib/features/settings/settings_pages.dart\n' >> /tmp/want.sha256
+          printf '5c3bb1a9d0ca73058f7a56a905cec0c940c95d4f7c208eb5cb17fc3d8f466bf9  supabase/functions/ai-chat/index.ts\n' >> /tmp/want.sha256
+          printf '30f429d68c536403413a982e18fa6d54e16e66fe7ed5c31e736ede27e9aa654b  supabase/schema.sql\n' >> /tmp/want.sha256
+          sha256sum -c /tmp/want.sha256
+
+          git add -A
+          git commit -m "assistant: land the reviewed five-file patch (workflow apply-assistant)"
+          git push origin "HEAD:$TARGET"
