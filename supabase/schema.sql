@@ -261,6 +261,16 @@ create table if not exists public.reports (
   created_at  timestamptz not null default now()
 );
 
+-- ── Built-in assistant memory (server-only) ────────────────────────────────
+create table if not exists public.ai_assistant_messages (
+  id          uuid primary key default gen_random_uuid(),
+  user_id     text not null,
+  role        text not null check (role in ('user','assistant')),
+  content     text not null,
+  created_at  timestamptz not null default now()
+);
+create index if not exists idx_ai_assistant_messages_user on public.ai_assistant_messages (user_id, created_at desc);
+
 -- ══ Row Level Security ═════════════════════════════════════════════════════
 alter table public.profiles enable row level security;
 alter table public.contacts enable row level security;
@@ -284,6 +294,7 @@ alter table public.instants_posts enable row level security;
 alter table public.typing_indicators enable row level security;
 alter table public.blocks enable row level security;
 alter table public.reports enable row level security;
+alter table public.ai_assistant_messages enable row level security;
 
 -- App-model policies: clients authenticate with Clerk and reach
 -- Supabase with the anon key only (user ids are Clerk ids stored in
@@ -313,6 +324,13 @@ create policy "app client access" on public.instants_posts for all using (true) 
 create policy "app client access" on public.typing_indicators for all using (true) with check (true);
 create policy "app client access" on public.blocks for all using (true) with check (true);
 create policy "app client access" on public.reports for all using (true) with check (true);
+
+-- ══ Server-only grants ═════════════════════════════════════════════════════
+-- public.ai_assistant_messages is the assistant's memory. The ai-chat Edge
+-- Function writes and reads it with the service role; the app itself never
+-- touches it, so the client roles get nothing and there is no policy for it.
+revoke all on public.ai_assistant_messages from anon, authenticated;
+grant select, insert, update, delete, truncate, references, trigger on public.ai_assistant_messages to service_role;
 
 -- ══ Realtime ═══════════════════════════════════════════════════════════════
 alter publication supabase_realtime add table public.messages;
