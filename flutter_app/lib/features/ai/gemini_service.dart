@@ -8,8 +8,7 @@ import '../../core/supabase/supabase_service.dart';
 /// Calls the `ai-chat` Supabase Edge Function, which routes to a free-tier
 /// provider in priority order: Groq (`GROQ_API_KEY`) -> OpenRouter
 /// (`OPENROUTER_API_KEY`) -> Gemini (`GEMINI_API_KEY`). All keys live only
-/// as server-side secrets — the APK never bundles an AI key. Falls back to
-/// the legacy `gemini-chat` function when `ai-chat` is not deployed.
+/// as server-side secrets — the APK never bundles an AI key.
 class GeminiService {
   GeminiService(this._supabase);
 
@@ -21,21 +20,20 @@ class GeminiService {
   }) async {
     final clean = prompt.trim();
     if (clean.isEmpty) return '';
-    await _supabase.ensureInitialized();
-    for (final functionName in const ['ai-chat', 'gemini-chat']) {
-      try {
-        final response = await _supabase.client.functions.invoke(
-          functionName,
-          body: {'prompt': clean, 'history': history},
-        );
-        final data = response.data as Map<String, dynamic>?;
-        final text = data?['text'] as String? ?? '';
-        if (text.isNotEmpty) return text;
-      } catch (_) {
-        // Try the next function name, then give up politely below.
-      }
+    try {
+      await _supabase.ensureInitialized();
+      final response = await _supabase.client.functions.invoke(
+        'ai-chat',
+        body: {'prompt': clean, 'history': history},
+      );
+      final data = response.data as Map<String, dynamic>?;
+      final text = data?['text'] as String? ?? '';
+      if (text.isNotEmpty) return text;
+    } catch (_) {
+      // Any failure (thrown, non-2xx, or an empty answer) is the same
+      // outcome for the person, and is worded below.
     }
-    throw const BackendUnavailableException();
+    throw const AssistantUnavailableException();
   }
 }
 

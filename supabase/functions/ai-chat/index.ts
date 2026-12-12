@@ -151,52 +151,61 @@ Deno.serve(async (req) => {
 
   let text = "";
   let provider = "";
-  try {
-    if (groqKey) {
-      provider = "groq";
-      text = await openAiCompatible(
+
+  // Each provider is genuinely tried in turn: a throw, a non-2xx answer or an
+  // empty reply moves on to the next configured one instead of ending the
+  // request, so a single provider's bad day is not the assistant's bad day.
+  if (!groqKey && !openRouterKey && !geminiKey) {
+    return json({ error: "assistant_not_configured" }, 503);
+  }
+
+  if (groqKey) {
+    try {
+      const answer = await openAiCompatible(
         "https://api.groq.com/openai/v1/chat/completions",
         groqKey,
         Deno.env.get("GROQ_MODEL") ?? "openai/gpt-oss-120b",
         messages,
       );
-    } else if (openRouterKey) {
-      provider = "openrouter";
-      text = await openAiCompatible(
+      if (answer) {
+        text = answer;
+        provider = "groq";
+      }
+    } catch {
+      // Falls through to the next provider.
+    }
+  }
+
+  if (!text && openRouterKey) {
+    try {
+      const answer = await openAiCompatible(
         "https://openrouter.ai/api/v1/chat/completions",
         openRouterKey,
         Deno.env.get("OPENROUTER_MODEL") ?? "meta-llama/llama-3.3-70b-instruct:free",
         messages,
       );
-    } else if (geminiKey) {
-      provider = "gemini";
-      const model = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.0-flash";
-      const contents = [
-        ...turns.map((t) => ({ role: t.role === "assistant" ? "model" : "user", parts: [{ text: t.text }] })),
-        { role: "user", parts: [{ text: prompt }] },
-      ];
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: system }] },
-            contents,
-            generationConfig: { temperature: 0.4 },
-          }),
-        },
-      );
-      if (!res.ok) return json({ error: "assistant_unavailable" }, 502);
-      const data = await res.json();
-      text = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
-      if (!text) return json({ error: "assistant_unavailable" }, 502);
-    } else {
-      return json({ error: "assistant_not_configured" }, 503);
+      if (answer) {
+        text = answer;
+        provider = "openrouter";
+      }
+    } catch {
+      // Falls through to the next provider.
     }
-  } catch {
-    return json({ error: "assistant_unavailable" }, 502);
   }
+
+  if (!text && geminiKey) {
+    try {
+      const answer = await geminiCompatible(geminiKey, system, turns, prompt);
+      if (answer) {
+        text = answer;
+        provider = "gemini";
+      }
+    } catch {
+      // No provider left; answered below.
+    }
+  }
+
+  if (!text) return json({ error: "assistant_unavailable" }, 502);
 
   if (uid && text) {
     // Best effort: a failed write must never lose the answer.
@@ -219,6 +228,38 @@ async function openAiCompatible(url: string, key: string, model: string, message
   if (!res.ok) throw new Error("upstream");
   const data = await res.json();
   const text = data?.choices?.[0]?.message?.content ?? "";
+  if (!text) throw new Error("empty");
+  return text as string;
+}
+
+/// Gemini speaks its own shape: the system prompt rides in systemInstruction
+/// and the turns are `contents`. Same prompt and turns as the other providers.
+async function geminiCompatible(
+  key: string,
+  system: string,
+  turns: Turn[],
+  prompt: string,
+): Promise<string> {
+  const model = Deno.env.get("GEMINI_MODEL") ?? "gemini-2.0-flash";
+  const contents = [
+    ...turns.map((t) => ({ role: t.role === "assistant" ? "model" : "user", parts: [{ text: t.text }] })),
+    { role: "user", parts: [{ text: prompt }] },
+  ];
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents,
+        generationConfig: { temperature: 0.4 },
+      }),
+    },
+  );
+  if (!res.ok) throw new Error("upstream");
+  const data = await res.json();
+  const text = data?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? "").join("") ?? "";
   if (!text) throw new Error("empty");
   return text as string;
 }

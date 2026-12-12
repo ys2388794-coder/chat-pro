@@ -13,6 +13,7 @@ import '../../core/router/app_router.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
+import '../ai/gemini_chat_screen.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
 import 'settings_ui.dart';
@@ -630,6 +631,7 @@ class SettingsHelpPage extends StatelessWidget {
             ar: 'مساعد مثبّت في المحادثات ("ابحث أو اسأل أي شيء"). مفتاح الواجهة موجود على الخادم فقط، وليس في التطبيق.',
             en: 'Assistant pinned in Chats ("Search or ask anything"). The API key lives only on the server, never in the app.',
           ),
+          onTap: () => _push(context, const GeminiChatScreen()),
         ),
       ],
     );
