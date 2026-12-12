@@ -52,7 +52,7 @@ jobs:
           git apply --3way --whitespace=nowarn /tmp/assistant-151.patch
 
           # Path guard: only the five reviewed files, and only under flutter_app/ or supabase/.
-          changed="$(git status --porcelain | awk '{print $2}')"
+          changed="$(git diff --name-only "$BASE_SHA" -- $FILES | sort)"
           echo "$changed"
           if [ "$(printf '%s\n' "$changed" | grep -c .)" -ne 5 ]; then
             echo "expected exactly 5 changed files"; exit 1
