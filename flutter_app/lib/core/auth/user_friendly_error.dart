@@ -14,6 +14,13 @@ class BackendUnavailableException implements Exception {
       reason.isEmpty ? 'BackendUnavailableException' : reason;
 }
 
+/// Raised when the built-in assistant cannot answer: the call failed, came
+/// back non-2xx, or returned no text. [friendlyErrorMessage] words it in the
+/// active UI language, so no technical detail ever reaches the person.
+class AssistantUnavailableException implements Exception {
+  const AssistantUnavailableException();
+}
+
 /// Raised when sign-in needs an extra email-code verification step.
 class VerificationNeededException implements Exception {
   const VerificationNeededException(
@@ -71,6 +78,15 @@ class AuthFailure implements Exception {
 /// and stack traces are never returned from this function.
 String friendlyErrorMessage(Object error, {required bool isArabic}) {
   if (error is UserFacingException) return error.messageFor(isArabic);
+
+  // The assistant is not answering. One short sentence, in this UI's
+  // language only — checked first so it can never fall through to a
+  // technical "not configured" message.
+  if (error is AssistantUnavailableException) {
+    return isArabic
+        ? 'المساعد مش متاح دلوقتي. جرّب تاني بعد شوية.'
+        : 'The assistant is unavailable right now. Try again in a moment.';
+  }
 
   // Backend failures: offline/timeout gets a friendly message, anything
   // else carries its exact reason — no generic catch-all.
