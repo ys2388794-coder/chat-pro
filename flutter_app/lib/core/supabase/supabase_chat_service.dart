@@ -166,26 +166,68 @@ class SupabaseChatService {
     String? senderName,
     /// Optional jsonb stored in messages.metadata, e.g. {'max_views': 1}.
     Map<String, dynamic>? metadata,
+    // Opt-in only: the composer keeps this UUID across all attempts.
+    String? attachmentId,
+    String? attachmentPath,
+    void Function()? checkAttachment,
   }) async {
     await _supabase.ensureInitialized();
     try {
-      final inserted = await _client
-          .from('messages')
-          .insert({
-            'conversation_id': conversationId,
-            'sender_id': senderId,
-            'type': type,
-            'body': body,
-            if (mediaUrl != null) 'media_key': mediaUrl,
-            if (fileName != null) 'file_name': fileName,
-            if (fileSizeBytes != null) 'file_size_bytes': fileSizeBytes,
-            if (durationMs != null) 'duration_ms': durationMs,
-            if (replyToId != null && isUuid(replyToId)) 'reply_to_id': replyToId,
-            if (metadata != null && metadata.isNotEmpty) 'metadata': metadata,
-          })
-          .select()
-          .single();
-      if (notifyPeerUid != null && notifyPeerUid != senderId) {
+      if (attachmentId != null && (attachmentPath == null ||
+          !RegExp('^chats/${RegExp.escape(senderId)}/${RegExp.escape(attachmentId)}'
+              r'(?:\.[a-z0-9]{1,12})?$').hasMatch(attachmentPath))) {
+        throw ArgumentError('Invalid queued attachment path');
+      }
+      final payload = {
+        if (attachmentId != null) 'id': attachmentId,
+        'conversation_id': conversationId,
+        'sender_id': senderId,
+        'type': type,
+        'body': body,
+        if (attachmentId != null) ...{
+          // Both columns are part of the same insert and recovery comparison.
+          'media_path': attachmentPath,
+          'media_key': attachmentPath,
+        } else if (mediaUrl != null) 'media_key': mediaUrl,
+        if (fileName != null) 'file_name': fileName,
+        if (fileSizeBytes != null) 'file_size_bytes': fileSizeBytes,
+        if (durationMs != null) 'duration_ms': durationMs,
+        if (replyToId != null && isUuid(replyToId)) 'reply_to_id': replyToId,
+        if (metadata != null && metadata.isNotEmpty) 'metadata': metadata,
+      };
+      Future<Map<String, dynamic>?> recover() async {
+        final row = await _client.from('messages').select()
+            .eq('id', attachmentId!).maybeSingle();
+        if (row == null) return null;
+        final meta = row['metadata'];
+        if (payload.entries.any((e) => e.key != 'metadata' && row[e.key] != e.value) ||
+            (meta is Map ? meta['max_views'] : null) != metadata?['max_views']) {
+          throw StateError('Attachment ID belongs to a different send');
+        }
+        return row;
+      }
+
+      // An earlier insert may have succeeded even if its response or the
+      // conversation bump failed. Never upsert over another sender's row.
+      Map<String, dynamic>? inserted;
+      var fresh = false;
+      if (attachmentId != null) {
+        checkAttachment?.call();
+        inserted = await recover();
+        // The lookup can outlive a timed-out or disposed queue slot.
+        checkAttachment?.call();
+      }
+      if (inserted == null) {
+        try {
+          inserted = await _client.from('messages').insert(payload).select().single();
+          fresh = true;
+        } on PostgrestException catch (e) {
+          if (attachmentId == null || e.code != '23505') rethrow;
+          inserted = await recover();
+          if (inserted == null) rethrow;
+        }
+      }
+      if (fresh && notifyPeerUid != null && notifyPeerUid != senderId) {
         unawaited(_supabase.notifyPeerPush(
           peerUid: notifyPeerUid,
           kind: 'message',
@@ -200,7 +242,7 @@ class SupabaseChatService {
           .from('conversations')
           .update({'last_message_at': DateTime.now().toUtc().toIso8601String()})
           .eq('id', conversationId);
-      return Map<String, dynamic>.from(inserted as Map);
+      return Map<String, dynamic>.from(inserted);
     } catch (e, st) {
       SupabaseService.reportFailure(
         e, st,

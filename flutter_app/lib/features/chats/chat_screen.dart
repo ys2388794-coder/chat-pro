@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/cupertino.dart' show CupertinoDatePicker, CupertinoDatePickerMode;
@@ -37,6 +38,9 @@ import '../calls/call_screen.dart';
 import '../social/contact_actions.dart';
 import '../social/friend_service.dart';
 import '../stickers/sticker_studio_screen.dart';
+import 'attachment_queue.dart';
+import 'attachment_upload.dart';
+import 'attachment_rows.dart';
 import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
 import '../../core/widgets/user_avatar.dart';
@@ -93,7 +97,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           .read(appDatabaseProvider)
           .accountsDao
           .watchAllAccounts()
-          .map((list) => list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull);
+          .map((list) {
+            final active = list.where((a) => a.isActive).firstOrNull;
+            if (_owner != active?.uid) {
+              _owner = active?.uid;
+              _resetThread();
+              if (mounted) setState(() {});
+            }
+            return active ?? list.firstOrNull;
+          });
 
   Stream<List<Message>> _messageStream(String uid) {
     if (_messagesStream == null || _messagesUid != uid) {
@@ -190,11 +202,53 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     unawaited(_loadPresence());
     unawaited(_flushDueScheduled());
     _remoteConvId = _groupRemoteId;
-    unawaited(_initRemoteSync());
+  }
+
+  String? _owner;
+  bool _picking = false;
+  late AttachmentQueue _attachments = AttachmentQueue(conversation: _attachmentConversation);
+  Completer<String?>? _lookup;
+
+  Future<String?> _attachmentConversation() {
+    final id = _remoteConvId;
+    if (id != null) return Future.value(id);
+    return _initRemoteSync();
+  }
+
+  @override
+  void didUpdateWidget(ChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.conversationId != widget.conversationId ||
+        oldWidget.peerUid != widget.peerUid || oldWidget.kind != widget.kind) {
+      _resetThread();
+    }
+  }
+
+  void _endLookup() {
+    final pending = _lookup;
+    _lookup = null;
+    if (pending != null && !pending.isCompleted) pending.complete(null);
+  }
+
+  void _resetThread() {
+    _attachments.dispose();
+    _endLookup();
+    _attachments = AttachmentQueue(conversation: _attachmentConversation);
+    _messagesStream = null;
+    _needsFriend = false;
+    final channel = _remoteChannel;
+    if (channel != null) {
+      unawaited(ref.read(supabaseChatServiceProvider).unsubscribe(channel));
+      _remoteChannel = null;
+    }
+    _remoteConvId = _groupRemoteId;
+    if (_owner != null) unawaited(_initRemoteSync());
   }
 
   @override
   void dispose() {
+    _attachments.dispose();
+    _endLookup();
     final channel = _remoteChannel;
     if (channel != null) {
       unawaited(ref.read(supabaseChatServiceProvider).unsubscribe(channel));
@@ -217,15 +271,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// ensures the conversation + memberships, loads history into the local
   /// Drift cache (single render source), and subscribes to Realtime so
   /// incoming messages appear instantly.
-  Future<void> _initRemoteSync() async {
-    if (_targetUid.isEmpty || (_isGroup && _groupRemoteId == null)) return;
+  Future<String?> _initRemoteSync() {
+    if (_targetUid.isEmpty || (_isGroup && _groupRemoteId == null)) {
+      return Future.value(null);
+    }
+    // Share the initial lookup with all waiting files. Release them as soon
+    // as the ID is known, independently of history import and Realtime.
+    final pending = _lookup;
+    if (pending != null) return pending.future;
+    final ready = _lookup = Completer<String?>();
+    final deadline = Timer(const Duration(seconds: 30), () {
+      if (_lookup == ready && !ready.isCompleted) _endLookup();
+    });
+    unawaited(_syncThread(ready));
+    return ready.future.whenComplete(deadline.cancel);
+  }
+
+  Future<void> _syncThread(Completer<String?> ready) async {
+    final scope = _attachments;
+    bool currentThread() => mounted && scope == _attachments && _lookup == ready;
     try {
       final me = await _me();
-      if (me == null) return;
+      if (!currentThread() || me == null || me.uid != _owner) return;
       // Friends-only: a direct conversation needs a mutual friendship, so ask
       // the database first instead of letting the insert fail.
       if (!_isGroup) {
         final status = await ref.read(friendServiceProvider).status(me.uid, _targetUid);
+        if (!currentThread()) return;
         if (status != FriendStatus.friends) {
           if (mounted) {
             setState(() {
@@ -244,7 +316,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final chat = ref.read(supabaseChatServiceProvider);
       final convId = _groupRemoteId ??
           await chat.ensureDirectConversation(myUid: me.uid, peerUid: _targetUid);
+      if (!currentThread() || convId.isEmpty) return;
       _remoteConvId = convId;
+      ready.complete(convId);
       // Remember the local↔remote mapping so chat-list archive/mute
       // actions can mirror into Supabase conversation_members.
       if (!_isGroup) {
@@ -255,6 +329,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
 
       final history = await chat.fetchMessages(convId);
+      if (!currentThread()) return;
       if (history.isNotEmpty) {
         // One transaction for the whole history, and one conversation update
         // at the end: a write per row made the message watch stream re-emit
@@ -262,24 +337,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         final db = ref.read(appDatabaseProvider);
         await db.transaction(() async {
           for (final row in history) {
+            if (!currentThread()) return;
             await _storeRemoteRow(me, row, countUnread: false, updateConversation: false);
           }
         });
+        if (!currentThread()) return;
         await _updateConversationFrom(me, _newestRow(history), countUnread: false);
       }
-      if (mounted) _scrollToBottom(force: true);
+      if (!currentThread()) return;
+      _scrollToBottom(force: true);
 
       _remoteChannel = chat.subscribeToMessages(convId, (row) {
         unawaited(() async {
-          final current = await _me();
-          if (current != null) await _storeRemoteRow(current, row, countUnread: true);
-          _scrollToBottom();
+          if (!currentThread()) return;
+          await _storeRemoteRow(me, row, countUnread: true);
+          if (currentThread()) _scrollToBottom();
         }());
       });
     } catch (_) {
       // Supabase unavailable: the encrypted relay fallback keeps working for
       // direct chats. A group has no fallback; its sends fail visibly.
-      if (!_isGroup) _remoteConvId = null;
+      if (currentThread() && !_isGroup) {
+        _remoteConvId = null;
+        _endLookup();
+      }
+    } finally {
+      if (currentThread() && !ready.isCompleted) _endLookup();
     }
   }
 
@@ -290,12 +373,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     bool updateConversation = true,
   }) async {
     final db = ref.read(appDatabaseProvider);
+    final scope = _attachments;
     final senderUid = row['sender_id'] as String? ?? '';
     final isMe = senderUid == me.uid;
     // A blocked contact's messages are dropped, not stored.
     if (!isMe && await _peerBlocked(me)) return;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
-    final mediaUrl = row['media_key'] as String?;
+    final media = row['type'] == 'image' || row['type'] == 'file'
+        ? {'media_path': chatObjectPath(row['media_path'])}
+        : {'mediaUrl': row['media_key']};
     final rowMeta = row['metadata'];
     final maxViews = rowMeta is Map && rowMeta['max_views'] is int
         ? (rowMeta['max_views'] as int).clamp(0, 2).toInt()
@@ -304,6 +390,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       // Realtime can hand the same row back after it was opened. Re-inserting
       // would restore the media URL, so an opened view-limited row stays put.
       final prior = await db.messagesDao.getMessage(me.uid, row['id'] as String);
+      if (!mounted || scope != _attachments) return;
       if (prior != null && prior.maxViews > 0 && prior.viewCount >= prior.maxViews) {
         return;
       }
@@ -325,14 +412,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           fileName: Value(row['file_name'] as String?),
           fileSizeBytes: Value(row['file_size_bytes'] as int?),
           durationMs: Value(row['duration_ms'] as int?),
-          metadataJson: Value(jsonEncode({'mediaUrl': mediaUrl})),
+          metadataJson: Value(jsonEncode(media)),
           replyToId: Value(row['reply_to_id'] as String?),
           maxViews: Value(maxViews),
           deliveryStatus: Value(isMe ? 'sent' : 'delivered'),
           createdAt: Value(created),
         ),
       );
-      if (updateConversation) {
+      if (mounted && scope == _attachments && updateConversation) {
         await _updateConversationFrom(me, row, countUnread: countUnread);
       }
     } catch (_) {}
@@ -347,11 +434,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     required bool countUnread,
   }) async {
     final db = ref.read(appDatabaseProvider);
+    final scope = _attachments;
     final senderUid = row['sender_id'] as String? ?? '';
     final isMe = senderUid == me.uid;
     if (!isMe && await _peerBlocked(me)) return;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
     final existing = await db.chatsDao.getConversation(me.uid, _targetUid);
+    if (!mounted || scope != _attachments) return;
     await db.chatsDao.upsertConversation(
       ConversationsCompanion(
         id: Value(_targetUid),
@@ -390,6 +479,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// tap handlers below are the same ones the old bubbles used.
   String _editorialBody(Message msg, String myUid) {
     final mine = msg.senderUid == myUid;
+    final opened = !mine && msg.maxViews > 0 && msg.viewCount >= msg.maxViews;
+    if (!opened && (msg.type == 'image' || msg.type == 'file') &&
+        cachedAttachmentPath(msg.metadataJson) == null) {
+      return attachmentUnavailable(_isArabic);
+    }
     if (msg.maxViews > 0) return _viewLimitedLabel(msg, mine);
     final name = msg.fileName;
     return switch (msg.type) {
@@ -410,7 +504,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (msg.maxViews > 0) return null;
     return switch (msg.type) {
       'voice' => () => _toggleVoicePlayback(msg),
-      'image' || 'video' || 'file' || 'location' => () => _openMessageMedia(msg),
+      'location' => () => _openMessageMedia(msg),
+      'image' || 'file' when cachedAttachmentPath(msg.metadataJson) != null =>
+        () => _openAttachment(msg),
+      'video' when _openableMediaUri(msg) != null =>
+        () => _openMessageMedia(msg),
       _ => null,
     };
   }
@@ -701,10 +799,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  /// Sends an edited media/file result: uploads to Supabase Storage and
-  /// inserts into public.messages (or stores locally as a fallback).
+  /// Immediate studio images and video notes retain the local-only fallback.
   Future<void> _sendMediaResult(PreSendResult result,
-      {required String messageType, int viewLimit = 0}) async {
+      {required String messageType}) async {
+    final scope = _attachments;
     final me = await _me();
     if (me == null) return;
     if (await _peerBlocked(me)) {
@@ -712,13 +810,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       return;
     }
     if (_blockedByNoServerPath()) return;
-    // View limits ride on messages.metadata, so they need the Supabase path.
-    if (viewLimit > 0 && (_remoteConvId == null || _isGroup)) {
-      _showNotice(_isArabic
-          ? 'العرض لمرة واحدة يحتاج محادثة متصلة'
-          : 'View once needs a connected direct chat');
-      return;
-    }
     final file = File(result.path);
     var size = 0;
     try {
@@ -728,6 +819,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final convId = _remoteConvId;
     if (convId != null) {
       try {
+        if (messageType == 'image') {
+          void checkThread() {
+            if (!mounted || scope != _attachments || _remoteConvId != convId) {
+              throw StateError('Thread changed');
+            }
+          }
+          checkThread();
+          final sent = await sendPrivateSticker(
+            service: ref.read(supabaseServiceProvider),
+            chat: ref.read(supabaseChatServiceProvider),
+            sticker: Attachment.photo(result, size, 0),
+            senderId: me.uid,
+            senderName: me.displayName,
+            conversationId: convId,
+            notifyPeerUid: _isGroup ? null : _targetUid,
+            checkThread: checkThread,
+          );
+          checkThread();
+          await _storeRemoteRow(me, sent, countUnread: false);
+          if (mounted && scope == _attachments) _scrollToBottom();
+          return;
+        }
         final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
               file: file,
               folder: 'chats/${me.uid}',
@@ -744,7 +857,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               mediaUrl: url,
               fileName: result.path.split(Platform.pathSeparator).last,
               fileSizeBytes: size,
-              metadata: viewLimit > 0 ? {'max_views': viewLimit} : null,
             );
         await _storeRemoteRow(me, sent, countUnread: false);
         _scrollToBottom();
@@ -778,17 +890,91 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _scrollToBottom();
   }
 
-  Future<void> _pickPhoto(ImageSource source, {int viewLimit = 0}) async {
-    final picked = await ImagePicker().pickImage(source: source);
-    if (picked == null || !mounted) return;
-    final result = await PreSendEditorScreen.show(
-      context,
-      filePath: picked.path,
-      type: 'image',
-      fileName: picked.name,
-    );
-    if (result != null) {
-      await _sendMediaResult(result, messageType: 'image', viewLimit: viewLimit);
+  Future<void> _pickPhoto(ImageSource source, {int viewLimit = 0}) =>
+      _pickAttachments(() async {
+        final scope = _attachments;
+        final picked = await ImagePicker().pickImage(source: source);
+        if (picked == null || !mounted || scope != _attachments) return [];
+        final result = await PreSendEditorScreen.show(
+          context, filePath: picked.path, type: 'image', fileName: picked.name,
+        );
+        if (result == null) return [];
+        return [Attachment.photo(result, await File(result.path).length(), viewLimit)];
+      });
+
+  Future<void> _pickDocument() => _pickAttachments(() async {
+    // file_picker 12 defaults to multi-select and no eager bytes on Android.
+    final files = await FilePicker.pickFiles();
+    return [
+      for (final file in files)
+        Attachment.document(file.path ?? '', file.name, file.lengthSync() ?? -1),
+    ];
+  });
+
+  Future<void> _pickAttachments(Future<List<Attachment>> Function() pick) async {
+    if (!mounted || _picking || _owner == null) return;
+    _picking = true;
+    final scope = _attachments;
+    bool current() => mounted && scope == _attachments;
+    try {
+      final me = await _me();
+      if (!current() || me == null || me.uid != _owner) return;
+      final files = await pick();
+      if (!current() || files.isEmpty) return;
+      final blocked = await _peerBlocked(me);
+      if (!current()) return;
+      if (blocked) {
+        _showBlockedNotice();
+        return;
+      }
+      if (_blockedByNoServerPath()) return;
+      final target = _targetUid;
+      final group = _isGroup;
+      if (group && files.any((f) => f.viewLimit > 0)) {
+        _showNotice(_isArabic ? 'العرض المحدود يحتاج محادثة فردية متصلة'
+            : 'Limited views need a connected direct chat');
+        return;
+      }
+
+      Future<void> guard(Attachment file, AttachmentAttempt attempt) async {
+        attempt.check();
+        final account = await _me();
+        attempt.check();
+        if (account?.uid != me.uid || !current()) throw StateError('Account changed');
+        final blocked = await _peerBlocked(me);
+        attempt.check();
+        if (blocked) {
+          _showBlockedNotice();
+          throw StateError('Blocked');
+        }
+        if (file.conversationId != _remoteConvId) throw StateError('Thread changed');
+      }
+
+      scope.add(files, upload: (file, attempt, retry) async {
+        await guard(file, attempt);
+        attempt.check();
+        return uploadAttachment(ref.read(supabaseServiceProvider), me.uid, file, attempt, retry);
+      }, send: (file, attempt, path) async {
+        await guard(file, attempt);
+        attempt.check();
+        if (ref.read(supabaseServiceProvider).client.auth.currentUser?.id != me.uid) {
+          throw StateError('Session changed');
+        }
+        final row = await ref.read(supabaseChatServiceProvider).sendMessage(
+          attachmentId: file.id, checkAttachment: attempt.check,
+          conversationId: file.conversationId, senderId: me.uid,
+          notifyPeerUid: group ? null : target, senderName: me.displayName,
+          type: file.type, body: file.body, attachmentPath: path, fileName: file.name,
+          fileSizeBytes: file.size, metadata: file.metadata,
+        );
+        attempt.check();
+        await _storeRemoteRow(me, row, countUnread: false);
+        if (current()) _scrollToBottom();
+      });
+    } catch (e) {
+      if (current()) _showNotice(friendlyErrorMessage(e, isArabic: _isArabic));
+    } finally {
+      _picking = false;
     }
   }
 
@@ -805,20 +991,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       PreSendResult(path: path, caption: '', type: 'image'),
       messageType: 'image',
     );
-  }
-
-  Future<void> _pickDocument() async {
-    final picked = await FilePicker.pickFiles(withData: false);
-    if (picked.isEmpty || !mounted) return;
-    final file = picked.first;
-    if (file.path == null) return;
-    final result = await PreSendEditorScreen.show(
-      context,
-      filePath: file.path!,
-      type: 'file',
-      fileName: file.name,
-    );
-    if (result != null) await _sendMediaResult(result, messageType: 'file');
   }
 
   Future<void> _recordVideoNote() async {
@@ -1122,9 +1294,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  // Unreferenced: voice playback / media open / location preview are not
-  // wired into the thread UI right now. Kept pending a decision.
-  // ignore: unused_element
+  // A local cache path alone is not a URL the external launcher can open.
+  Uri? _openableMediaUri(Message msg) {
+    final uri = Uri.tryParse(_mediaUrlSync(msg) ?? '');
+    if (uri == null || uri.host.isEmpty ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) return null;
+    return uri;
+  }
+
   Future<void> _openMessageMedia(Message msg) async {
     Uri? uri;
     if (msg.type == 'location') {
@@ -1133,8 +1310,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         uri = Uri.parse('https://www.openstreetmap.org/?mlat=${parts[0]}&mlon=${parts[1]}#map=15/${parts[0]}/${parts[1]}');
       }
     } else {
-      final url = _mediaUrlSync(msg);
-      if (url != null) uri = Uri.parse(url);
+      uri = _openableMediaUri(msg);
     }
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -1204,22 +1380,58 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         : 'PHOTO · $left LEFT · HOLD TO VIEW';
   }
 
-  /// Counts the view first, then shows the photo. Counting first means a
-  /// force-quit mid-view cannot hand out a free extra look. The count lives on
-  /// this device; the server does not enforce it.
-  Future<void> _openViewLimited(Message msg) async {
-    final me = await _me();
-    if (me == null) return;
-    final url = _mediaUrlSync(msg);
-    if (url == null) {
-      _showNotice(_isArabic ? 'لا يمكن عرض الصورة' : 'Photo is not available');
-      return;
+  final _openingAttachments = <String>{};
+
+  Future<void> _openAttachment(Message msg, {bool limited = false}) async {
+    if (limited != (msg.maxViews > 0) || !_openingAttachments.add(msg.id)) return;
+    final scope = _attachments;
+    bool current() => mounted && scope == _attachments &&
+        msg.ownerUid == _owner && msg.conversationId == _targetUid;
+    void unavailable() {
+      if (current()) _showNotice(attachmentUnavailable(_isArabic));
     }
-    await ref
-        .read(appDatabaseProvider)
-        .messagesDao
-        .incrementEphemeralView(me.uid, msg.id);
-    if (!mounted) return;
+    try {
+      if (!current()) return;
+      final path = cachedAttachmentPath(msg.metadataJson);
+      final reader = ChatAttachmentReader(ref.read(supabaseServiceProvider), msg.ownerUid);
+      if (msg.type == 'file' && !limited) {
+        final opened = await reader.openDocument(path, maxViews: msg.maxViews,
+          open: (uri) async => current() && await launchUrl(uri, mode: LaunchMode.externalApplication));
+        if (!opened) unavailable();
+        return;
+      }
+      if (msg.type != 'image' || (limited &&
+          (msg.senderUid == _owner || msg.viewCount >= msg.maxViews))) return;
+      final bytes = await reader.photo(path);
+      if (!current()) return;
+      if (bytes == null) {
+        unavailable();
+        return;
+      }
+      // Never launch a limited photo. Recheck and count before showing it,
+      // but don't spend a view on an authorization or download failure.
+      if (limited) {
+        final db = ref.read(appDatabaseProvider);
+        final allowed = await db.transaction(() async {
+          final fresh = await db.messagesDao.getMessage(msg.ownerUid, msg.id);
+          if (!current() || fresh == null || fresh.viewCount >= fresh.maxViews ||
+              fresh.maxViews != msg.maxViews || cachedAttachmentPath(fresh.metadataJson) != path) {
+            return false;
+          }
+          await db.messagesDao.incrementEphemeralView(msg.ownerUid, msg.id);
+          return true;
+        });
+        if (!allowed || !current()) return;
+      }
+      await _showPhoto(bytes);
+    } catch (_) {
+      unavailable();
+    } finally {
+      _openingAttachments.remove(msg.id);
+    }
+  }
+
+  Future<void> _showPhoto(Uint8List bytes) async {
     final editorial = EditorialTokens.of(context);
     await showDialog<void>(
       context: context,
@@ -1232,11 +1444,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               Expanded(
                 child: InteractiveViewer(
                   child: Center(
-                    child: Image.network(
-                      url,
+                    child: Image.memory(
+                      bytes,
                       fit: BoxFit.contain,
                       errorBuilder: (_, __, ___) => Text(
-                        _isArabic ? 'تعذر تحميل الصورة' : 'COULD NOT LOAD',
+                        attachmentUnavailable(_isArabic),
                         style: TextStyle(
                           fontSize: 10.5,
                           letterSpacing: 1.3,
@@ -1314,7 +1526,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 if (ctx.mounted) Navigator.of(ctx).pop();
               },
             ),
-            if (!isMe && msg.maxViews > 0 && msg.viewCount < msg.maxViews)
+            if (!isMe && msg.type == 'image' && msg.maxViews > 0 &&
+                msg.viewCount < msg.maxViews && cachedAttachmentPath(msg.metadataJson) != null)
               ListTile(
                 leading: const Icon(Icons.visibility_outlined),
                 title: Text(_isArabic
@@ -1322,7 +1535,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     : 'View photo (${msg.maxViews - msg.viewCount} left)'),
                 onTap: () {
                   Navigator.of(ctx).pop();
-                  _openViewLimited(msg);
+                  _openAttachment(msg, limited: true);
                 },
               ),
             if (isMe)
@@ -1529,6 +1742,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
             if (_notice != null) _noticeLine(),
             if (_needsFriend) _friendGate(),
+            ListenableBuilder(
+              listenable: _attachments,
+              builder: (_, _) => AttachmentRows(queue: _attachments, arabic: _isArabic),
+            ),
             _composer(theme),
           ],
         ),

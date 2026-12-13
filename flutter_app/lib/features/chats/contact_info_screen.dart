@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +15,7 @@ import '../../core/network/relay_repository.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../social/contact_actions.dart';
 import '../../core/theme/dark_trust.dart';
+import 'attachment_upload.dart';
 
 /// Contact / group info, laid out like WhatsApp's about-the-contact screen:
 ///
@@ -678,11 +680,12 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     final media = messages.where(_isMedia).toList();
     final links = <String>{};
     for (final message in messages) {
+      if (message.maxViews > 0 || message.type == 'image' || message.type == 'file') continue;
       for (final match in RegExp(r'https?://[^\s]+').allMatches(message.body)) {
         links.add(match.group(0)!);
       }
     }
-    final documents = messages.where((m) => m.type == 'file').length;
+    final documents = messages.where((m) => m.type == 'file' && m.maxViews == 0).length;
     final count = media.length + links.length + documents;
 
     return Column(
@@ -748,7 +751,9 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     );
     final path = message.localFilePath;
     Widget child;
-    if (path != null && File(path).existsSync()) {
+    if (message.type == 'image') {
+      child = _privatePhoto(message, _isArabic);
+    } else if (path != null && File(path).existsSync()) {
       child = Image.file(
         File(path),
         fit: BoxFit.cover,
@@ -1100,12 +1105,13 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
               final messages = messageSnap.data ?? const <Message>[];
               final media = messages.where(_isMedia).toList().reversed.toList();
               final documents = messages
-                  .where((m) => m.type == 'file')
+                  .where((m) => m.type == 'file' && m.maxViews == 0)
                   .toList()
                   .reversed
                   .toList();
               final links = <String>[];
               for (final message in messages.reversed) {
+                if (message.maxViews > 0 || message.type == 'image' || message.type == 'file') continue;
                 for (final match
                     in RegExp(r'https?://[^\s]+').allMatches(message.body)) {
                   final url = match.group(0)!;
@@ -1151,16 +1157,13 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
                     for (final document in documents)
                       ListTile(
                         leading: const Icon(Icons.insert_drive_file_outlined),
-                        title: Text(document.fileName ?? document.body,
+                        title: Text(document.fileName ?? _t('Document', 'مستند'),
                             maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(_ltr(_sizeLabel(document.fileSizeBytes ?? 0))),
-                        onTap: document.localFilePath == null
-                            ? null
-                            : () => SharePlus.instance.share(
-                                  ShareParams(
-                                    files: [XFile(document.localFilePath!)],
-                                  ),
-                                ),
+                        subtitle: Text(cachedAttachmentPath(document.metadataJson) == null
+                            ? attachmentUnavailable(_isArabic)
+                            : _ltr(_sizeLabel(document.fileSizeBytes ?? 0))),
+                        onTap: cachedAttachmentPath(document.metadataJson) == null
+                            ? null : () => _openDocument(document),
                       ),
                   ],
                   if (links.isNotEmpty) ...[
@@ -1188,6 +1191,16 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
     );
   }
 
+  Future<void> _openDocument(Message message) async {
+    final reader = ChatAttachmentReader(ref.read(supabaseServiceProvider), message.ownerUid);
+    final opened = await reader.openDocument(cachedAttachmentPath(message.metadataJson),
+        maxViews: message.maxViews,
+        open: (uri) async => mounted && await launchUrl(uri, mode: LaunchMode.externalApplication));
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(attachmentUnavailable(_isArabic))));
+    }
+  }
+
   Widget _sectionTitle(ThemeData theme, String text) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 8),
@@ -1203,6 +1216,9 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
   }
 
   Widget _galleryTile(ThemeData theme, Message message) {
+    if (message.type == 'image') {
+      return _privatePhoto(message, _isArabic, open: _openFullScreen);
+    }
     final scheme = theme.colorScheme;
     final placeholder = Container(
       color: scheme.surfaceContainerLow,
@@ -1260,7 +1276,34 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
+// Only keep photo bytes while a tile is visible. Rebuilding the contact
+// screen must not issue a new signing request for every thumbnail.
+final _galleryPhoto = FutureProvider.autoDispose.family<Uint8List?, (String, String)>((ref, key) {
+  return ChatAttachmentReader(ref.watch(supabaseServiceProvider), key.$1).photo(key.$2);
+});
+
+// Limited photos are only available through the counted thread viewer.
+Widget _privatePhoto(Message message, bool arabic, {ValueChanged<Widget>? open}) {
+  final path = cachedAttachmentPath(message.metadataJson);
+  final unavailable = Center(child: Text(attachmentUnavailable(arabic),
+      textAlign: TextAlign.center, style: const TextStyle(fontSize: 11)));
+  if (message.maxViews > 0 || path == null) return unavailable;
+  return Consumer(builder: (_, ref, _) {
+    final result = ref.watch(_galleryPhoto((message.ownerUid, path)));
+    if (result.isLoading) return const SizedBox.shrink();
+    final bytes = result.valueOrNull;
+    if (bytes == null) return unavailable;
+    return GestureDetector(
+      onTap: open == null ? null : () => open(Image.memory(bytes,
+          fit: BoxFit.contain, errorBuilder: (_, _, _) => unavailable)),
+      child: Image.memory(bytes, cacheWidth: 320, fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => unavailable),
+    );
+  });
+}
+
 bool _isMedia(Message message) {
+  if (message.maxViews > 0) return false;
   return message.type == 'image' ||
       message.type == 'video' ||
       message.type == 'video_note';
