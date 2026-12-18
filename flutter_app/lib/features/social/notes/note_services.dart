@@ -4,10 +4,12 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:geolocator/geolocator.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'package:http/http.dart' as http;
 
 import '../../../core/db/app_database.dart';
 import '../../../core/config/giphy_key.dart';
+import '../../../core/supabase/supabase_service.dart';
 
 // ── On-device lists: GIF recents/favourites, saved songs ────────────────────
 // Kept in the local settings table, not on the server: they are personal
@@ -156,7 +158,11 @@ class NoteGifService {
   }
 }
 
-// ── Songs (iTunes + Apple's public most-played feed, no key) ────────────────
+// ── Songs (YouTube, searched through the app's own server function) ────────
+//
+// The key that talks to YouTube lives only in the `music-search` Edge Function
+// (Supabase secret). The app sends the text, the function answers with public
+// video ids, titles, channels and lengths, and the note keeps one of those ids.
 
 class NoteSong {
   const NoteSong({
@@ -167,6 +173,8 @@ class NoteSong {
     this.artworkUrl = '',
     this.previewUrl = '',
     this.linkUrl = '',
+    this.videoId = '',
+    this.startS = 0,
   });
   final String id;
   final String title;
@@ -176,11 +184,32 @@ class NoteSong {
   final String previewUrl;
   final String linkUrl;
 
+  /// The YouTube video this song is. Empty for songs that came from a pasted
+  /// link the server could not match, and those open outside the app instead.
+  final String videoId;
+
+  /// The second playback starts at. Chosen in the note's song sheet.
+  final int startS;
+
+  bool get playsInApp => videoId.trim().isNotEmpty;
+
   String get durationLabel {
     final d = durationS;
     if (d == null || d <= 0) return '';
     return '${d ~/ 60}:${(d % 60).toString().padLeft(2, '0')}';
   }
+
+  NoteSong withStart(int seconds) => NoteSong(
+        id: id,
+        title: title,
+        artist: artist,
+        durationS: durationS,
+        artworkUrl: artworkUrl,
+        previewUrl: previewUrl,
+        linkUrl: linkUrl,
+        videoId: videoId,
+        startS: seconds,
+      );
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -190,6 +219,8 @@ class NoteSong {
         'art': artworkUrl,
         'prev': previewUrl,
         'link': linkUrl,
+        'vid': videoId,
+        'start': startS,
       };
   factory NoteSong.fromJson(Map<String, dynamic> j) => NoteSong(
         id: '${j['id']}',
@@ -199,93 +230,81 @@ class NoteSong {
         artworkUrl: j['art'] as String? ?? '',
         previewUrl: j['prev'] as String? ?? '',
         linkUrl: j['link'] as String? ?? '',
+        videoId: j['vid'] as String? ?? '',
+        startS: (j['start'] as num?)?.toInt() ?? 0,
       );
 
-  static NoteSong? fromItunes(Map m) {
-    final title = m['trackName'] as String?;
-    if (title == null || title.isEmpty) return null;
-    final ms = (m['trackTimeMillis'] as num?)?.toInt();
-    final art = (m['artworkUrl100'] as String? ?? '').replaceAll('100x100', '200x200');
-    final name = m['artistName'] as String? ?? '';
+  /// One row of the `music-search` function's answer.
+  factory NoteSong.fromSearchResult(Map<String, dynamic> j) {
+    final videoId = '${j['videoId'] ?? ''}'.trim();
     return NoteSong(
-      id: '${m['trackId']}',
-      title: title,
-      artist: name,
-      durationS: ms == null ? null : (ms / 1000).round(),
-      artworkUrl: art,
-      previewUrl: m['previewUrl'] as String? ?? '',
-      linkUrl: 'https://music.youtube.com/search?q=${Uri.encodeComponent('$title $name')}',
+      id: videoId,
+      title: '${j['title'] ?? ''}'.trim(),
+      artist: '${j['channel'] ?? ''}'.trim(),
+      durationS: (j['durationS'] as num?)?.toInt(),
+      artworkUrl: '${j['thumbnail'] ?? ''}'.trim(),
+      linkUrl: videoId.isEmpty ? '' : 'https://music.youtube.com/watch?v=$videoId',
+      videoId: videoId,
     );
   }
 }
 
+/// The song search is not switched on for this build: the server has no
+/// YouTube key yet. A different message from "no results" and from "the
+/// network failed", because the person can do nothing about it.
+class NoteMusicUnavailable implements Exception {
+  const NoteMusicUnavailable();
+}
+
 class NoteMusicService {
-  NoteMusicService({http.Client? client}) : _http = client ?? http.Client();
-  final http.Client _http;
+  NoteMusicService(this._supabase);
+
+  final SupabaseService _supabase;
 
   Future<List<NoteSong>> search(String q) async {
-    final uri = Uri.https('itunes.apple.com', 'search', {
-      'term': q.trim(),
-      'media': 'music',
-      'entity': 'song',
-      'limit': '25',
-    });
-    final res = await _http.get(uri).timeout(const Duration(seconds: 12));
-    if (res.statusCode != 200) throw http.ClientException('iTunes ${res.statusCode}', uri);
-    final results = (jsonDecode(res.body) as Map<String, dynamic>)['results'] as List? ?? [];
-    return results.map((e) => NoteSong.fromItunes(e as Map)).whereType<NoteSong>().toList();
+    final query = q.trim();
+    if (query.isEmpty) return const [];
+    return _ask({'query': query});
   }
 
-  /// Apple's public most-played chart for the device's country, falling back to
-  /// the US chart. Chart entries have no preview or length, so the ids are
-  /// looked up in one batch.
-  Future<List<NoteSong>> trending() async {
-    final cc = (PlatformDispatcher.instance.locale.countryCode ?? 'us').toLowerCase();
-    for (final country in {cc, 'us'}) {
-      try {
-        final uri = Uri.https(
-            'rss.applemarketingtools.com', 'api/v2/$country/music/most-played/25/songs.json');
-        final res = await _http.get(uri).timeout(const Duration(seconds: 12));
-        if (res.statusCode != 200) continue;
-        final feed = (jsonDecode(res.body) as Map<String, dynamic>)['feed'] as Map;
-        final ids = (feed['results'] as List).map((e) => (e as Map)['id']).join(',');
-        if (ids.isEmpty) continue;
-        final look = await _http
-            .get(Uri.https('itunes.apple.com', 'lookup', {'id': ids, 'country': country}))
-            .timeout(const Duration(seconds: 12));
-        if (look.statusCode != 200) continue;
-        final results = (jsonDecode(look.body) as Map<String, dynamic>)['results'] as List? ?? [];
-        final songs =
-            results.map((e) => NoteSong.fromItunes(e as Map)).whereType<NoteSong>().toList();
-        if (songs.isNotEmpty) return songs;
-      } catch (e) {
-        debugPrint('notes music: trending $country failed: $e');
-      }
-    }
-    return [];
+  Future<List<NoteSong>> trending() => _ask({'region': _region});
+
+  /// The country whose music chart is shown. Egypt when the device does not
+  /// say, which is where most of the app's people are.
+  static String get _region {
+    final cc = (PlatformDispatcher.instance.locale.countryCode ?? '').toUpperCase();
+    return cc.length == 2 ? cc : 'EG';
   }
 
-  /// "For you" is built from songs the user saved or used before: a search for
-  /// each of their first few artists. With no history there is nothing to base
-  /// it on, so the caller shows trending and says so.
-  Future<List<NoteSong>> forYou(List<NoteSong> history) async {
-    final artists = <String>[];
-    for (final s in history) {
-      final a = s.artist.split(',').first.trim();
-      if (a.isNotEmpty && !artists.contains(a)) artists.add(a);
-      if (artists.length == 3) break;
+  /// The best match for a title and artist, used when a song arrived from a
+  /// pasted link and has no video id of its own. Best effort: null when the
+  /// server cannot answer, and the note keeps its link-only song.
+  Future<NoteSong?> findVideo(String title, String artist) async {
+    final clean = '$title ${artist.split('·').first}'.trim();
+    if (clean.isEmpty) return null;
+    try {
+      final songs = await search(clean);
+      return songs.isEmpty ? null : songs.first;
+    } catch (e) {
+      debugPrint('notes music: findVideo failed: $e');
+      return null;
     }
-    if (artists.isEmpty) return [];
-    final out = <NoteSong>[];
-    final seen = history.map((s) => s.id).toSet();
-    for (final a in artists) {
-      try {
-        for (final s in (await search(a)).take(8)) {
-          if (seen.add(s.id)) out.add(s);
-        }
-      } catch (_) {}
+  }
+
+  Future<List<NoteSong>> _ask(Map<String, dynamic> body) async {
+    await _supabase.ensureInitialized();
+    try {
+      final res = await _supabase.client.functions.invoke('music-search', body: body);
+      final data = res.data;
+      final rows = (data is Map ? data['songs'] : null) as List? ?? const [];
+      return rows
+          .map((e) => NoteSong.fromSearchResult(Map<String, dynamic>.from(e as Map)))
+          .where((s) => s.videoId.isNotEmpty)
+          .toList();
+    } on FunctionException catch (e) {
+      if (e.status == 503) throw const NoteMusicUnavailable();
+      rethrow;
     }
-    return out;
   }
 }
 

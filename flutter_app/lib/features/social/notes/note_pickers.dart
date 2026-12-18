@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/db/app_database.dart';
+import '../../../core/supabase/supabase_service.dart';
 import '../../../core/theme/dark_trust.dart';
 import '../../settings/settings_ui.dart' show tr;
 import 'note_services.dart';
@@ -384,18 +384,17 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
   Set<String> _saved = {};
   bool _loading = true;
   bool _failed = false;
+  bool _unavailable = false;
   bool _forYouIsTrending = false;
   bool _spotifyDismissed = true;
-  String? _playingId;
   int _gen = 0;
   late final NoteMusicService _svc;
   late final NoteLocalLists _lists;
-  final AudioPlayer _player = AudioPlayer();
 
   @override
   void initState() {
     super.initState();
-    _svc = NoteMusicService();
+    _svc = NoteMusicService(ref.read(supabaseServiceProvider));
     _lists = NoteLocalLists(ref.read(appDatabaseProvider));
     ref.read(appDatabaseProvider).settingsDao.getString(NoteLocalLists.spotifyCardDismissed).then((v) {
       if (mounted) setState(() => _spotifyDismissed = v == '1');
@@ -407,7 +406,6 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
   void dispose() {
     _debounce?.cancel();
     _q.dispose();
-    _player.dispose();
     super.dispose();
   }
 
@@ -422,6 +420,7 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
     setState(() {
       _loading = true;
       _failed = false;
+      _unavailable = false;
     });
     try {
       final savedRows = await _lists.read(NoteLocalLists.songsSaved);
@@ -433,7 +432,7 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
       } else {
         switch (_tab) {
           case _MusicTab.forYou:
-            items = await _svc.forYou(await _history());
+            items = await _history();
             if (items.isEmpty) {
               items = await _svc.trending();
               fallback = true;
@@ -453,6 +452,12 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
         _forYouIsTrending = fallback;
         _loading = false;
       });
+    } on NoteMusicUnavailable {
+      if (!mounted || gen != _gen) return;
+      setState(() {
+        _unavailable = true;
+        _loading = false;
+      });
     } catch (e) {
       debugPrint('notes music: load failed: $e');
       if (!mounted || gen != _gen) return;
@@ -460,23 +465,6 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
         _failed = true;
         _loading = false;
       });
-    }
-  }
-
-  Future<void> _togglePreview(NoteSong s) async {
-    if (s.previewUrl.isEmpty) return;
-    try {
-      if (_playingId == s.id) {
-        await _player.stop();
-        setState(() => _playingId = null);
-        return;
-      }
-      setState(() => _playingId = s.id);
-      await _player.setUrl(s.previewUrl);
-      await _player.play();
-      if (mounted && _playingId == s.id) setState(() => _playingId = null);
-    } catch (_) {
-      if (mounted) setState(() => _playingId = null);
     }
   }
 
@@ -492,7 +480,6 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
 
   Future<void> _choose(NoteSong s) async {
     await _lists.pushFront(NoteLocalLists.songsRecent, s.toJson(), max: 20);
-    await _player.stop();
     if (mounted) Navigator.of(context).pop(s);
   }
 
@@ -620,6 +607,11 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
               height: 24,
               child: CircularProgressIndicator(strokeWidth: 2, color: DarkTrust.accent)));
     }
+    if (_unavailable) {
+      return _stateMessage(tr(context,
+          ar: 'البحث عن الأغاني محتاج مفتاح يوتيوب في السيرفر. قول لحد المسؤول يفعّله.',
+          en: 'Song search needs the YouTube key on the server. Ask whoever runs it to switch it on.'));
+    }
     if (_failed) {
       return _stateMessage(
         tr(context, ar: 'مقدرناش نحمل الأغاني.', en: "Couldn't load songs."),
@@ -638,45 +630,25 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
       itemBuilder: (_, i) {
         final s = _items[i];
         final saved = _saved.contains(s.id);
-        final playing = _playingId == s.id;
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: () => _choose(s),
           child: SizedBox(
             height: 68,
             child: Row(children: [
-              GestureDetector(
-                onTap: () => _togglePreview(s),
-                child: Stack(alignment: Alignment.center, children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: SizedBox(
-                      width: 48,
-                      height: 48,
-                      child: s.artworkUrl.isEmpty
-                          ? const ColoredBox(color: DarkTrust.canvas)
-                          : CachedNetworkImage(
-                              imageUrl: s.artworkUrl,
-                              fit: BoxFit.cover,
-                              errorWidget: (_, __, ___) => const ColoredBox(color: DarkTrust.canvas),
-                            ),
-                    ),
-                  ),
-                  if (s.previewUrl.isNotEmpty)
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: DarkTrust.canvas.withValues(alpha: playing ? 0.7 : 0.35),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                        size: 24,
-                        color: playing ? DarkTrust.accent : DarkTrust.text,
-                      ),
-                    ),
-                ]),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: s.artworkUrl.isEmpty
+                      ? const ColoredBox(color: DarkTrust.canvas)
+                      : CachedNetworkImage(
+                          imageUrl: s.artworkUrl,
+                          fit: BoxFit.cover,
+                          errorWidget: (_, __, ___) => const ColoredBox(color: DarkTrust.canvas),
+                        ),
+                ),
               ),
               const SizedBox(width: 14),
               Expanded(

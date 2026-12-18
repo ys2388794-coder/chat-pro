@@ -13,10 +13,13 @@ import 'note_model.dart';
 import 'note_profiles.dart';
 import 'note_reactions.dart';
 import 'note_reply.dart';
+import 'note_services.dart';
+import 'note_song_player.dart';
 import 'note_spotify.dart';
 
-/// Opens a note's song. A Spotify link goes to the Spotify app first and to the
-/// web page if the app is not installed; anything else opens as before.
+/// Opens a note's song outside the app, for the songs that have no video: a
+/// Spotify link goes to the Spotify app first and to the web page if the app is
+/// not installed; anything else opens as before.
 Future<void> _openSong(String url) async {
   final ref = SpotifyLink.parse(url);
   if (ref != null) {
@@ -115,6 +118,29 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
 
   /// Best effort, as before. Under the auth migration only note_set_flag can
   /// write viewed_by, so go through it.
+  /// Plays the note's song here, from the second the author chose. A song with
+  /// no video (a pasted link the server could not match) opens outside instead.
+  Future<void> _playNoteSong(SocialNoteModel n) async {
+    if (n.songVideoId.isNotEmpty) {
+      await showNoteSongSheet(
+        context,
+        song: NoteSong(
+          id: n.songVideoId,
+          videoId: n.songVideoId,
+          title: n.songTitle,
+          artist: n.songArtist,
+          durationS: n.songDurationS,
+          artworkUrl: n.songArtworkUrl,
+          linkUrl: n.songUrl,
+        ),
+        initialStart: n.songStartS,
+      );
+      return;
+    }
+    if (n.songUrl.isEmpty) return;
+    await _openSong(n.songUrl);
+  }
+
   Future<void> _recordView() async {
     try {
       await supabaseService.ensureInitialized();
@@ -277,7 +303,7 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
                   child: Column(mainAxisSize: MainAxisSize.min, children: [
                     if (n.hasMusic)
                       GestureDetector(
-                        onTap: n.songUrl.isEmpty ? null : () => _openSong(n.songUrl),
+                        onTap: () => _playNoteSong(n),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           if (n.songArtworkUrl.isNotEmpty)
                             ClipRRect(
@@ -292,6 +318,11 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
                             child: Text('${n.songTitle} · ${n.songArtist}',
                                 maxLines: 2, overflow: TextOverflow.ellipsis, style: _t(13, color: style.fg)),
                           ),
+                          if (n.songVideoId.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Icon(Icons.play_circle_fill_rounded,
+                                size: 18, color: style.fg.withValues(alpha: 0.8)),
+                          ],
                         ]),
                       ),
                     if (n.hasMusic && (n.text.isNotEmpty || n.hasGif)) const SizedBox(height: 8),
