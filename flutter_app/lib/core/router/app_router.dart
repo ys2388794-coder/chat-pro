@@ -20,6 +20,7 @@ import '../network/relay_repository.dart';
 import '../network/webrtc_p2p_service.dart';
 import '../security/security_service.dart';
 import '../supabase/supabase_service.dart';
+import '../sync/conversation_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/startup_screen.dart';
 
@@ -155,6 +156,9 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
         final accounts = snap.data!;
         final active = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
         if (active == null) {
+          if (_listenersStartedUid != null) {
+            ref.read(conversationSyncServiceProvider).stop();
+          }
           _listenersStartedUid = null;
           return const AuthScreen();
         }
@@ -165,6 +169,7 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
             try {
               ref.read(relayRepositoryProvider).startInboxListener(active.uid);
               ref.read(webRtcP2pServiceProvider).startSignaling(active.uid);
+              unawaited(ref.read(conversationSyncServiceProvider).start(active.uid));
               _listenForIncomingCalls(active);
               // Link this device to the Clerk user for OneSignal push,
               // through the single serialized service (never a direct

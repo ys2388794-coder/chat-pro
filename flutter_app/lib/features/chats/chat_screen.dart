@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:flutter/cupertino.dart' show CupertinoDatePicker, CupertinoDatePickerMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,6 +25,7 @@ import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_chat_service.dart';
 import '../../core/supabase/supabase_service.dart';
+import '../../core/sync/conversation_sync_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/one_time_tip.dart';
 import '../calls/call_screen.dart';
@@ -96,6 +97,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     unawaited(_loadPresence());
     unawaited(_flushDueScheduled());
     unawaited(_initRemoteSync());
+    if (!_isGroup) {
+      ref.read(conversationSyncServiceProvider).openChatPeerUid = _targetUid;
+    }
   }
 
   @override
@@ -104,6 +108,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (channel != null) {
       unawaited(ref.read(supabaseChatServiceProvider).unsubscribe(channel));
     }
+    final sync = ref.read(conversationSyncServiceProvider);
+    if (sync.openChatPeerUid == _targetUid) sync.openChatPeerUid = null;
     unawaited(_recorder.dispose());
     unawaited(_audioPlayer.dispose());
     _textController.dispose();
@@ -159,6 +165,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
     final mediaUrl = row['media_key'] as String?;
     try {
+      // The conversation sync service may have stored this row already (and
+      // counted it as unread). Do not count it twice.
+      final alreadyStored = await (db.select(db.messages)
+                ..where((t) => t.ownerUid.equals(me.uid) & t.id.equals(row['id'] as String)))
+              .getSingleOrNull() !=
+          null;
       await db.messagesDao.insertMessage(
         MessagesCompanion(
           id: Value(row['id'] as String),
@@ -187,7 +199,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           avatar: Value(widget.avatar ?? '💬'),
           lastMessagePreview: Value(_previewFor(row)),
           lastMessageAt: Value(created),
-          unreadCount: Value(countUnread && !isMe
+          unreadCount: Value(countUnread && !isMe && !alreadyStored
               ? (existing?.unreadCount ?? 0) + 1
               : (existing?.unreadCount ?? 0)),
           isPinned: Value(existing?.isPinned ?? false),

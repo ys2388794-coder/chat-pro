@@ -1,0 +1,71 @@
+name: Unit Tests (Flutter)
+
+# Runs the Dart/Flutter unit tests in flutter_app/test on every PR.
+# integration_test.yml only runs integration_test/ on an emulator, and
+# build_apk.yml runs unit tests only on push to main / manual dispatch —
+# without this workflow, PRs never execute the unit suite (including the
+# ConversationSyncService tests, which need generated Drift code and
+# libsqlite3 for NativeDatabase.memory()).
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      # drift's NativeDatabase.memory() dlopen()s libsqlite3.so; the dev
+      # package provides the unversioned symlink on the runner.
+      - name: Install libsqlite3
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+
+      - name: Install dependencies
+        working-directory: ./flutter_app
+        run: flutter pub get
+
+      - name: Generate code (drift database, l10n)
+        working-directory: ./flutter_app
+        run: |
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+
+      # Same convention as build_apk.yml: only analyzer errors fail the job;
+      # pre-existing warnings/infos do not block tests.
+      - name: Analyze Flutter app
+        working-directory: ./flutter_app
+        run: |
+          set +e
+          flutter analyze --no-pub --no-fatal-infos > /tmp/flutter-analyze.log 2>&1
+          analyze_status=$?
+          set -e
+          cat /tmp/flutter-analyze.log
+          if grep -E '^[[:space:]]*error[[:space:]]*•' /tmp/flutter-analyze.log > /tmp/flutter-analysis-errors.log; then
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done < /tmp/flutter-analysis-errors.log
+            echo "::error::Flutter analysis reported compile errors."
+            exit 1
+          fi
+          if [ "$analyze_status" -ne 0 ]; then
+            echo "Analyzer returned $analyze_status, but reported no errors; continuing with the unit tests."
+          fi
+
+      - name: Run unit tests
+        working-directory: ./flutter_app
+        run: flutter test
