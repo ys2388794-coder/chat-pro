@@ -1192,10 +1192,19 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
   }
 
   Future<void> _openDocument(Message message) async {
-    final reader = ChatAttachmentReader(ref.read(supabaseServiceProvider), message.ownerUid);
-    final opened = await reader.openDocument(cachedAttachmentPath(message.metadataJson),
+    final reader = ChatAttachmentReader(
+      ref.read(supabaseServiceProvider),
+      message.ownerUid,
+      ref.read(e2eeServiceProvider),
+    );
+    final opened = await reader.openDocument(
+        cachedAttachmentPath(message.metadataJson),
         maxViews: message.maxViews,
-        open: (uri) async => mounted && await launchUrl(uri, mode: LaunchMode.externalApplication));
+        key: attachmentFileKey(message.metadataJson),
+        open: (uri) async => mounted &&
+            (uri.isScheme('file')
+                ? await Share.shareXFiles([XFile(uri.toFilePath())]).then((_) => true)
+                : await launchUrl(uri, mode: LaunchMode.externalApplication)));
     if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(attachmentUnavailable(_isArabic))));
     }

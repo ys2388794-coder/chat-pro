@@ -66,9 +66,6 @@ class AppLocalizationsAr extends AppLocalizations {
   String get lockedChats => 'المحادثات المقفلة';
 
   @override
-  String get typeMessage => 'رسالة مشفرة...';
-
-  @override
   String get continueWithGoogle => 'المتابعة باستخدام جوجل';
 
   @override

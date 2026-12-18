@@ -66,9 +66,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lockedChats => 'Locked Chats';
 
   @override
-  String get typeMessage => 'Encrypted message...';
-
-  @override
   String get continueWithGoogle => 'Continue with Google';
 
   @override

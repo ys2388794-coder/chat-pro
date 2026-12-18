@@ -30,6 +30,13 @@ class Attachment {
   String get extension => p.extension(name).toLowerCase();
   String objectPath(String uid) =>
       'chats/$uid/$id${RegExp(r'^\.[a-z0-9]{1,12}$').hasMatch(extension) ? extension : ''}';
+
+  /// Ciphertext never carries the original extension: the name and the key
+  /// travel inside the sealed message instead.
+  String sealedObjectPath(String uid) => 'chats/$uid/$id.bin';
+
+  /// Base64 AES-256-GCM key of the sealed bytes, set when the upload runs.
+  String? sealedKey;
   Map<String, dynamic>? get metadata =>
       viewLimit == 0 ? null : {'max_views': viewLimit};
 

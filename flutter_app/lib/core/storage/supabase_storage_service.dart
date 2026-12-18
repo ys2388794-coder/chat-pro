@@ -42,6 +42,31 @@ class SupabaseStorageService {
     return _supabase.client.storage.from(bucket).getPublicUrl(objectPath);
   }
 
+  /// Uploads ciphertext and returns the bucket-relative object path. No URL:
+  /// the bucket is private, and a URL to ciphertext is useless to the reader
+  /// that has no key anyway.
+  Future<String> uploadSealedFile({
+    required File file,
+    required String folder,
+  }) async {
+    await _supabase.ensureInitialized();
+    final objectPath =
+        '$folder/${DateTime.now().millisecondsSinceEpoch}_${file.path.hashCode.abs()}.bin';
+    try {
+      await _supabase.client.storage.from(bucket).upload(
+            objectPath,
+            file,
+            fileOptions: const FileOptions(
+              contentType: 'application/octet-stream',
+              upsert: true,
+            ),
+          );
+    } catch (_) {
+      throw const BackendUnavailableException();
+    }
+    return objectPath;
+  }
+
   /// Uploads raw bytes (e.g. recorded voice notes) and returns a public URL.
   Future<String> uploadBytes({
     required List<int> bytes,

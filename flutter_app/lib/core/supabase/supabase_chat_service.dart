@@ -4,6 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../auth/user_friendly_error.dart';
+import '../crypto/e2ee_service.dart';
+import '../crypto/message_envelope.dart';
+import '../network/relay_repository.dart' show e2eeServiceProvider;
 import 'supabase_service.dart';
 
 /// Direct (1-on-1) conversations on Supabase Postgres:
@@ -12,9 +15,10 @@ import 'supabase_service.dart';
 /// both membership rows; sending inserts into `messages` and bumps
 /// `conversations.last_message_at`.
 class SupabaseChatService {
-  SupabaseChatService(this._supabase);
+  SupabaseChatService(this._supabase, this._e2ee);
 
   final SupabaseService _supabase;
+  final E2eeService _e2ee;
 
   SupabaseClient get _client => _supabase.client;
 
@@ -169,6 +173,18 @@ class SupabaseChatService {
     /// `messages` requires it, and it is what makes a direct row readable by
     /// exactly two people.
     String? toUid,
+
+    /// The recipient's published X25519 key. When present the body is sealed
+    /// to it and the row carries no readable text at all.
+    String? peerPublicKey,
+
+    /// Base64 32-byte key of the sealed attachment, carried inside the
+    /// sealed body rather than in a column.
+    String? fileKey,
+
+    /// Storage object path of a sealed attachment (no public URL exists for
+    /// ciphertext; the reader signs the path itself).
+    String? mediaPath,
     /// Optional jsonb stored in messages.metadata, e.g. {'max_views': 1}.
     Map<String, dynamic>? metadata,
     // Opt-in only: the composer keeps this UUID across all attempts.
@@ -184,11 +200,28 @@ class SupabaseChatService {
         throw ArgumentError('Invalid queued attachment path');
       }
       // public.messages is a delivery queue: a direct row must name its
-      // recipient (messages_insert checks to_id), and the app never sent it,
-      // so every direct send was rejected and showed NOT SENT. The push
-      // recipient is the same person; toUid stays available for callers that
-      // want to be explicit.
+      // recipient (messages_insert checks to_id). The push recipient is the
+      // same person; toUid stays available for callers that want to be
+      // explicit.
       final recipient = toUid ?? notifyPeerUid;
+      // A direct chat seals the body: the text, the file name, the file key
+      // and the reply target all travel inside the envelope, so the row holds
+      // no readable content. Group rows stay plain until sender keys land;
+      // nothing in the app claims otherwise for a group.
+      final sealed = peerPublicKey != null && peerPublicKey.isNotEmpty;
+      final storedBody = sealed
+          ? await _e2ee.sealBody(
+              peerPublicKey,
+              EnvelopePayload(
+                type: type,
+                body: body,
+                replyToId: replyToId,
+                meta: metadata ?? const <String, dynamic>{},
+                fileName: fileName,
+                fileKey: fileKey,
+              ),
+            )
+          : body;
       final payload = {
         if (attachmentId != null) 'id': attachmentId,
         'conversation_id': conversationId,
@@ -196,24 +229,42 @@ class SupabaseChatService {
         if (recipient != null && recipient.isNotEmpty && recipient != senderId)
           'to_id': recipient,
         'type': type,
-        'body': body,
+        'body': storedBody,
         if (attachmentId != null) ...{
           // Both columns are part of the same insert and recovery comparison.
           'media_path': attachmentPath,
           'media_key': attachmentPath,
+        } else if (mediaPath != null) ...{
+          'media_path': mediaPath,
+          'media_key': mediaPath,
         } else if (mediaUrl != null) 'media_key': mediaUrl,
-        if (fileName != null) 'file_name': fileName,
+        if (!sealed && fileName != null) 'file_name': fileName,
         if (fileSizeBytes != null) 'file_size_bytes': fileSizeBytes,
         if (durationMs != null) 'duration_ms': durationMs,
-        if (replyToId != null && isUuid(replyToId)) 'reply_to_id': replyToId,
+        if (!sealed && replyToId != null && isUuid(replyToId)) 'reply_to_id': replyToId,
         if (metadata != null && metadata.isNotEmpty) 'metadata': metadata,
       };
       Future<Map<String, dynamic>?> recover() async {
         final row = await _client.from('messages').select()
             .eq('id', attachmentId!).maybeSingle();
         if (row == null) return null;
+        // Compare only the structural columns. A sealed body is different on
+        // every attempt (fresh nonce), so comparing it would turn a legitimate
+        // retry into a fake collision.
+        const stable = <String>{
+          'conversation_id',
+          'sender_id',
+          'type',
+          'to_id',
+          'media_path',
+          'media_key',
+          'file_size_bytes',
+          'duration_ms',
+        };
         final meta = row['metadata'];
-        if (payload.entries.any((e) => e.key != 'metadata' && row[e.key] != e.value) ||
+        if (payload.entries.any(
+              (e) => stable.contains(e.key) && row[e.key] != e.value,
+            ) ||
             (meta is Map ? meta['max_views'] : null) != metadata?['max_views']) {
           throw StateError('Attachment ID belongs to a different send');
         }
@@ -247,7 +298,6 @@ class SupabaseChatService {
           senderId: senderId,
           senderName: senderName,
           messageType: type,
-          body: body,
           conversationId: conversationId,
         ));
       }
@@ -269,5 +319,8 @@ class SupabaseChatService {
 }
 
 final supabaseChatServiceProvider = Provider<SupabaseChatService>((ref) {
-  return SupabaseChatService(ref.watch(supabaseServiceProvider));
+  return SupabaseChatService(
+    ref.watch(supabaseServiceProvider),
+    ref.watch(e2eeServiceProvider),
+  );
 });
