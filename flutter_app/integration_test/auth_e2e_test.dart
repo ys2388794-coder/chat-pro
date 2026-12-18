@@ -70,7 +70,11 @@ void main() {
       username: username,
       displayName: 'E2E User',
     );
-    expect(created.user, isNotNull, reason: 'email confirmation must be off');
+    // needsVerification means the stack asked for an email confirmation, so
+    // signUp returns no session. Say so instead of a bare null.
+    expect(created.user, isNotNull,
+        reason: 'email confirmation must be off (needsVerification='
+            '${created.needsVerification})');
     final uid = created.user!.id;
     expect(created.user!.username, username);
     expect(created.user!.email, email);
