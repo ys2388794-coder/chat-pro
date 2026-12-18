@@ -355,7 +355,7 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
 
 // ── Music sheet ─────────────────────────────────────────────────────────────
 
-enum _MusicTab { forYou, trending, saved, original }
+enum _MusicTab { forYou, trending, saved }
 
 class NoteMusicSheet extends ConsumerStatefulWidget {
   const NoteMusicSheet({super.key});
@@ -441,8 +441,6 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
             items = await _svc.trending();
           case _MusicTab.saved:
             items = savedRows.map(NoteSong.fromJson).toList();
-          case _MusicTab.original:
-            items = const [];
         }
       }
       if (!mounted || gen != _gen) return;
@@ -490,7 +488,6 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
       _MusicTab.forYou: tr(context, ar: 'ليك', en: 'For you'),
       _MusicTab.trending: tr(context, ar: 'الرائج', en: 'Trending'),
       _MusicTab.saved: tr(context, ar: 'المحفوظ', en: 'Saved'),
-      _MusicTab.original: tr(context, ar: 'صوت أصلي', en: 'Original audio'),
     };
     return Column(children: [
       _grab(),
@@ -595,11 +592,6 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
   }
 
   Widget _body(BuildContext context) {
-    if (_tab == _MusicTab.original && _q.text.trim().isEmpty) {
-      return _stateMessage(tr(context,
-          ar: 'الصوت الأصلي لسه مش متاح. هيجي في نسخة جاية.',
-          en: 'Original audio is not available yet. It comes in a later version.'));
-    }
     if (_loading) {
       return const Center(
           child: SizedBox(
