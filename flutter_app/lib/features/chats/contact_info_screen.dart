@@ -1348,12 +1348,17 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
     final reader = ChatAttachmentReader(
       ref.read(supabaseServiceProvider),
       message.ownerUid,
+      ref.read(e2eeServiceProvider),
     );
     final opened = await reader.openDocument(
       cachedAttachmentPath(message.metadataJson),
       maxViews: message.maxViews,
+      key: attachmentFileKey(message.metadataJson),
       open: (uri) async =>
-          mounted && await launchUrl(uri, mode: LaunchMode.externalApplication),
+          mounted &&
+          (uri.isScheme('file')
+              ? await Share.shareXFiles([XFile(uri.toFilePath())]).then((_) => true)
+              : await launchUrl(uri, mode: LaunchMode.externalApplication)),
     );
     if (!opened && mounted) {
       ScaffoldMessenger.of(
