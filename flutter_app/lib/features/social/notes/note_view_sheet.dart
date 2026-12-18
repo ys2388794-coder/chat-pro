@@ -12,6 +12,7 @@ import 'note_compose_screen.dart';
 import 'note_model.dart';
 import 'note_profiles.dart';
 import 'note_reactions.dart';
+import 'note_replies.dart';
 import 'note_reply.dart';
 import 'note_spotify.dart';
 
@@ -105,6 +106,17 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
       if (mounted) setState(() => _profiles = p);
     });
     if (!_own) _recordView();
+    if (_own) _loadReplies();
+  }
+
+  /// Replies on my own note, with the repliers' current names and photos.
+  Future<void> _loadReplies() async {
+    final repo = NoteRepliesRepo.instance;
+    await repo.load([widget.note.uid]);
+    final ids = repo.repliesOf(widget.note.uid).map((r) => r.userId).toSet();
+    if (ids.isEmpty) return;
+    final p = await fetchNoteProfiles(ids);
+    if (mounted) setState(() => _profiles = {..._profiles, ...p});
   }
 
   @override
@@ -128,7 +140,12 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
 
   String _snippet() => widget.note.text.isNotEmpty ? '"${widget.note.text}"' : '🎵 ${widget.note.songTitle}';
 
-  Future<void> _reply({required String peerUid, required String peerName, required String body}) async {
+  Future<void> _reply({
+    required String peerUid,
+    required String peerName,
+    required String body,
+    String? noteReplyBody,
+  }) async {
     if (_sending) return;
     setState(() {
       _sending = true;
@@ -153,6 +170,19 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
       };
       if (r == NoteReplyResult.sent || r == NoteReplyResult.sentUnsynced) _replyCtrl.clear();
     });
+    // The chat message is the delivery; this is the copy that sits on the note
+    // so its author can read replies there. If it fails, the reply was still
+    // sent, so nothing is rolled back and the person is not told otherwise.
+    final onNote = noteReplyBody?.trim() ?? '';
+    if (onNote.isNotEmpty &&
+        (r == NoteReplyResult.sent || r == NoteReplyResult.sentUnsynced)) {
+      try {
+        await NoteRepliesRepo.instance
+            .add(noteAuthorId: widget.note.uid, userId: widget.me.uid, body: onNote);
+      } catch (e) {
+        debugPrint('note reply sent to chat but not saved on the note: $e');
+      }
+    }
   }
 
   Future<void> _toggleHeart() async {
@@ -226,6 +256,7 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
       await supabaseService.ensureInitialized();
       await supabaseService.client.from('notes').delete().eq('author_id', widget.me.uid);
       NoteReactionsRepo.instance.forget(widget.me.uid);
+      NoteRepliesRepo.instance.forget(widget.me.uid);
     } catch (e) {
       debugPrint('notes delete failed: $e');
       if (mounted) {
@@ -420,6 +451,7 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
       peerUid: widget.note.uid,
       peerName: widget.displayName,
       body: 'Replied to your note (${_snippet()}):\n$clean',
+      noteReplyBody: clean,
     );
   }
 
@@ -442,6 +474,15 @@ class _NoteViewSheetState extends ConsumerState<NoteViewSheet> {
 
   List<Widget> _ownBody(BuildContext context) {
     return [
+      AnimatedBuilder(
+        animation: NoteRepliesRepo.instance,
+        builder: (_, __) => NoteRepliesSection(
+          replies: NoteRepliesRepo.instance.repliesOf(widget.note.uid),
+          nameFor: _nameFor,
+          avatarFor: _avatarFor,
+          onOpen: (r) => _replyToReactor(r.userId, _nameFor(r.userId)),
+        ),
+      ),
       AnimatedBuilder(
         animation: NoteReactionsRepo.instance,
         builder: (_, __) {
