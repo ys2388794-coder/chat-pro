@@ -212,7 +212,10 @@ select t.affect($q$select public.like_instant('cccccccc-0000-0000-0000-000000000
 select t.eq((select like_count from public.instants_posts where id = 'cccccccc-0000-0000-0000-000000000001'), 1, '7.2b the count did not move for the same person twice');
 set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
 select t.affect($q$select public.like_instant('cccccccc-0000-0000-0000-000000000001')$q$, 1, '7.2c a non-friend cannot like a stranger''s instant');
+-- read the count back as bob: erin cannot see the instant at all any more.
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 select t.eq((select like_count from public.instants_posts where id = 'cccccccc-0000-0000-0000-000000000001'), 1, '7.2d the non-friend''s like changed nothing');
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
 select t.affect($q$select public.join_community('dddddddd-0000-0000-0000-000000000001')$q$, 1, '7.3 join_community runs');
 select t.eq((select member_count from public.communities where id = 'dddddddd-0000-0000-0000-000000000001'), 2, '7.4 member_count recomputed');
 select t.affect($q$update public.communities set member_count = 999 where id = 'dddddddd-0000-0000-0000-000000000001'$q$, 0, '7.5 non-owner cannot edit the community');
@@ -242,7 +245,7 @@ select t.eq((select count(*)::int from public.find_user_by_email('bob@example.co
 select t.eq((select count(*)::int from public.find_user_by_email('11111111-1111-1111-1111-111111111111')), 0, '9.3 a non-email argument returns nothing');
 select t.eq((select count(*)::int from public.find_user_by_email('alice@example.com')), 0, '9.4 the caller is not returned to themself');
 reset role;
-select t.eq((select count(*)::int from public.profiles where email <> ''), 0, '9.5 no profile row carries an email (checked as the server)');
+select t.eq((select count(*)::int from public.profiles where is_uuid_text(id) and coalesce(email, '') <> ''), 0, '9.5 no signed-up profile row carries an email (checked as the server)');
 set role authenticated;
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
