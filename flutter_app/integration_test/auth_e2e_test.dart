@@ -79,10 +79,13 @@ void main() {
     expect(created.user!.username, username);
     expect(created.user!.email, email);
 
-    // 2. Signing out keeps a refresh token for this account on the device.
+    // 2. Signing out really signs out: the stored refresh token for this
+    //    account is deleted, so nobody holding the device can sign back in
+    //    without the password. This is what the app does; the test used to
+    //    expect the token to survive, which no release build has ever done.
     await auth.signOut();
     expect(auth.currentUser, isNull);
-    expect(await store.read(uid), isNotNull);
+    expect(await store.read(uid), isNull);
 
     // 3. Username sign-in goes through the username-signin function: the
     //    client never resolves the address itself.
