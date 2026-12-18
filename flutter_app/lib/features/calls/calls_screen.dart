@@ -7,12 +7,14 @@ import 'package:intl/intl.dart';
 import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
 import '../../core/net/fetch_timeout.dart';
-import '../../core/glass/liquid_glass_surface.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/network/webrtc_p2p_service.dart';
+import '../../core/router/app_router.dart';
 import '../../core/supabase/supabase_service.dart';
-import '../../core/widgets/editorial_states.dart';
 import '../../core/theme/dark_trust.dart';
+import '../../core/theme/editorial_tokens.dart';
+import '../../core/widgets/editorial_rows.dart';
+import '../../core/widgets/editorial_states.dart';
 
 @visibleForTesting
 class CallsPreview {
@@ -34,24 +36,33 @@ class CallsPreview {
 
 @visibleForTesting
 class CallsPreviewPeer {
-  const CallsPreviewPeer(this.peerUid, this.name, {this.avatar = '', this.favorite = false});
+  const CallsPreviewPeer(
+    this.peerUid,
+    this.name, {
+    this.avatar = '',
+    this.favorite = false,
+  });
   final String peerUid;
   final String name;
   final String avatar;
   final bool favorite;
 }
 
-/// Calls tab, modelled on the WhatsApp Calls screen the user supplied: small
-/// title with search and menu, round action buttons, Recent with avatars,
-/// Start a call with a Hide pill, and a green phone-plus FAB. Weights stay at
-/// w500 or below, targets are 48dp or more, strings are bilingual.
+/// Calls tab, modelled on the WhatsApp Calls screen the user supplied: a small
+/// title with search and menu, three round actions, Recent rows, and a Start a
+/// call section with a Hide pill.
+///
+/// The rows and the round actions are drawn in the Editorial language the chat
+/// list uses (see editorial_rows.dart): flat surfaces, hairlines, 17/w500 names
+/// and one faint detail line. Glass stays on the dock and the composer only.
 class CallsScreen extends ConsumerStatefulWidget {
   const CallsScreen({super.key}) : _preview = null;
 
   /// Renders fixed rows without touching the database or Supabase. Used by the
   /// render test only.
   @visibleForTesting
-  const CallsScreen.preview({super.key, required CallsPreview preview}) : _preview = preview;
+  const CallsScreen.preview({super.key, required CallsPreview preview})
+    : _preview = preview;
 
   final CallsPreview? _preview;
 
@@ -68,7 +79,8 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   List<_Peer> _peers = [];
   bool _hideContacts = false;
 
-  bool get _isArabic => mounted && Localizations.localeOf(context).languageCode == 'ar';
+  bool get _isArabic =>
+      mounted && Localizations.localeOf(context).languageCode == 'ar';
 
   @override
   void initState() {
@@ -81,7 +93,8 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
         _profiles[e.key] = {'displayName': e.value};
       }
       _peers = [
-        for (final c in preview.peers) _Peer(c.peerUid, c.name, '', c.avatar, c.favorite, 0),
+        for (final c in preview.peers)
+          _Peer(c.peerUid, c.name, '', c.avatar, c.favorite, 0),
       ];
       _loading = preview.loading;
       if (preview.failed) _error = StateError('preview');
@@ -92,7 +105,10 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
 
   Future<void> _load() async {
     try {
-      final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+      final me = await ref
+          .read(appDatabaseProvider)
+          .accountsDao
+          .getActiveAccount();
       if (me == null) {
         if (mounted) setState(() => _loading = false);
         return;
@@ -107,7 +123,14 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
         _peers = [
           for (final c in contacts)
             if (!c.isBlocked)
-              _Peer(c.peerUid, c.displayName, c.username, c.avatar, c.isCloseFriend, c.streakCount),
+              _Peer(
+                c.peerUid,
+                c.displayName,
+                c.username,
+                c.avatar,
+                c.isCloseFriend,
+                c.streakCount,
+              ),
         ];
       } catch (_) {
         // The contact list is secondary: calls still load without it.
@@ -123,12 +146,16 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
             .limit(60),
         label: 'calls',
       );
-      final list = (rows as List).map((r) => Map<String, dynamic>.from(r as Map)).toList();
+      final list = (rows as List)
+          .map((r) => Map<String, dynamic>.from(r as Map))
+          .toList();
 
       final relay = ref.read(relayRepositoryProvider);
       final others = <String>{};
       for (final c in list) {
-        final other = c['caller_id'] == me.uid ? c['callee_id'] : c['caller_id'];
+        final other = c['caller_id'] == me.uid
+            ? c['callee_id']
+            : c['caller_id'];
         if (other is String) others.add(other);
       }
       for (final uid in others) {
@@ -191,13 +218,18 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
       unawaited(_load());
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(_isArabic ? 'جارٍ الاتصال الآمن…' : 'Connecting securely…')),
+          SnackBar(
+            content: Text(
+              _isArabic ? 'جارٍ الاتصال الآمن…' : 'Connecting securely…',
+            ),
+          ),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
+        );
       }
     }
   }
@@ -211,13 +243,16 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   }) async {
     if (_meUid == null) return;
     final ar = _isArabic;
+    final t = EditorialTokens.of(context);
     var peers = [..._peers];
     if (favoritesOnly) {
-      peers = peers.where((p) => p.favorite).toList()..sort((a, b) => b.streak.compareTo(a.streak));
+      peers = peers.where((p) => p.favorite).toList()
+        ..sort((a, b) => b.streak.compareTo(a.streak));
     }
     final picked = await showModalBottomSheet<_Peer>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: t.paper,
       builder: (ctx) {
         var query = '';
         return StatefulBuilder(
@@ -232,7 +267,9 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                 .toList();
             return SafeArea(
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.75),
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.75,
+                ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -252,7 +289,8 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                         padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                         child: TextField(
                           autofocus: true,
-                          onChanged: (v) => setSheet(() => query = v.trim().toLowerCase()),
+                          onChanged: (v) =>
+                              setSheet(() => query = v.trim().toLowerCase()),
                           decoration: InputDecoration(
                             hintText: ar
                                 ? 'ابحث بالاسم أو اسم المستخدم'
@@ -270,9 +308,15 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                                     ? (ar
                                           ? 'لا مفضلة بعد. أضف أصدقاء مقرّبين من معلومات جهة الاتصال.'
                                           : 'No favorites yet. Add close friends from a contact\'s info.')
-                                    : (ar ? 'لا توجد جهات اتصال' : 'No contacts found'),
+                                    : (ar
+                                          ? 'لا توجد جهات اتصال'
+                                          : 'No contacts found'),
                                 style: Theme.of(ctx).textTheme.bodyMedium
-                                    ?.copyWith(color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                                    ?.copyWith(
+                                      color: Theme.of(ctx)
+                                          .colorScheme
+                                          .onSurfaceVariant,
+                                    ),
                               ),
                             )
                           : ListView(
@@ -281,9 +325,15 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                                 for (final c in shown)
                                   ListTile(
                                     minVerticalPadding: 8,
-                                    leading: _avatar(ctx, c.name, c.avatar, 44),
+                                    leading: EditorialAvatarTile(
+                                      value: c.avatar,
+                                      size: 44,
+                                      radius: 14,
+                                    ),
                                     title: Text(c.name),
-                                    subtitle: c.username.isEmpty ? null : Text('@${c.username}'),
+                                    subtitle: c.username.isEmpty
+                                        ? null
+                                        : Text('@${c.username}'),
                                     onTap: () => Navigator.of(ctx).pop(c),
                                   ),
                               ],
@@ -300,33 +350,6 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     if (picked != null) await _startCall(picked.peerUid, kind);
   }
 
-  /// Round avatar. TODO(avatars): swap for the shared UserAvatar once it is in
-  /// the tree; this is the only call site on this screen. Until then an http(s)
-  /// value falls back to the initial rather than printing the URL.
-  Widget _avatar(BuildContext context, String name, String value, double size) {
-    final scheme = Theme.of(context).colorScheme;
-    final isUrl = value.startsWith('http://') || value.startsWith('https://');
-    final Widget child;
-    if (value.isEmpty) {
-      child = Icon(Icons.person_rounded, size: size * 0.5, color: scheme.onSurfaceVariant);
-    } else if (isUrl) {
-      final initial = name.trim().isEmpty ? '?' : name.trim().characters.first.toUpperCase();
-      child = Text(
-        initial,
-        style: TextStyle(fontSize: size * 0.4, color: scheme.onSurface),
-      );
-    } else {
-      child = Text(value, style: TextStyle(fontSize: size * 0.45));
-    }
-    return Container(
-      width: size,
-      height: size,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(color: scheme.surfaceContainerHigh, shape: BoxShape.circle),
-      child: child,
-    );
-  }
-
   /// intl writes Arabic-Indic digits for 'ar'; the rest of the screen uses
   /// Latin digits, so dates match times, durations and counts.
   String _latin(String v) => v.replaceAllMapped(
@@ -334,8 +357,27 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     (m) => String.fromCharCode(m[0]!.codeUnitAt(0) - 0x0660 + 0x30),
   );
 
-  String _whenLabel(DateTime at) =>
-      _latin(DateFormat('MMM d, h:mm a', _isArabic ? 'ar' : 'en').format(at));
+  /// Short, WhatsApp-style: the time for today, "Yesterday" for yesterday, the
+  /// date for anything older. A full date and time on every row was longer than
+  /// the line and ellipsized the duration away.
+  String _whenLabel(DateTime at) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(at.year, at.month, at.day);
+    final diff = today.difference(day).inDays;
+    final time = _latin(
+      DateFormat('h:mm a', _isArabic ? 'ar' : 'en').format(at),
+    );
+    if (diff <= 0) return time;
+    if (diff == 1) return _isArabic ? 'أمس $time' : 'Yesterday $time';
+    final sameYear = at.year == now.year;
+    return _latin(
+      DateFormat(
+        sameYear ? 'd MMM' : 'd MMM y',
+        _isArabic ? 'ar' : 'en',
+      ).format(at),
+    );
+  }
 
   String _durationLabel(int sec) {
     final m = sec ~/ 60;
@@ -347,156 +389,202 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final t = EditorialTokens.of(context);
     final ar = _isArabic;
-    final sectionStyle = theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w500);
     return Scaffold(
+      backgroundColor: t.paper,
       appBar: AppBar(
+        titleSpacing: 20,
         title: Text(
           ar ? 'المكالمات' : 'Calls',
-          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w500),
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w600,
+          ),
         ),
         actions: [
+          IconButton(
+            tooltip: ar ? 'بحث' : 'Search',
+            // 48dp of real tap area: the app bar's default is 40.
+            constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            icon: const Icon(Icons.search_rounded),
+            onPressed: () => _pickContactAndCall(searchable: true),
+          ),
           PopupMenuButton<String>(
             tooltip: ar ? 'المزيد' : 'More',
-            child: const SizedBox(width: 48, height: 48, child: Icon(Icons.more_vert_rounded)),
-            onSelected: (_) => _load(),
+            child: const SizedBox(
+              width: 48,
+              height: 48,
+              child: Icon(Icons.more_vert_rounded),
+            ),
+            onSelected: (v) {
+              if (v == 'refresh') unawaited(_refresh());
+            },
             itemBuilder: (_) => [
-              PopupMenuItem<String>(value: 'refresh', child: Text(ar ? 'تحديث' : 'Refresh')),
+              PopupMenuItem<String>(
+                value: 'refresh',
+                child: Text(ar ? 'تحديث' : 'Refresh'),
+              ),
             ],
           ),
+          const SizedBox(width: 4),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        backgroundColor: DarkTrust.accent,
-        tooltip: ar ? 'مكالمة جديدة' : 'New call',
-        onPressed: () => _pickContactAndCall(),
-        child: const Icon(Icons.add_call, color: DarkTrust.canvas),
+      floatingActionButton: Padding(
+        // The shell's glass dock paints above this Scaffold, so the button has
+        // to sit clear of it instead of behind it.
+        padding: EdgeInsets.only(
+          bottom: kGlassDockClearance + _viewBottomInset(context),
+        ),
+        child: FloatingActionButton(
+          backgroundColor: t.accent,
+          foregroundColor: t.paper,
+          tooltip: ar ? 'مكالمة جديدة' : 'New call',
+          onPressed: () => _pickContactAndCall(),
+          child: const Icon(Icons.add_call),
+        ),
       ),
-      body: RefreshIndicator(
-        color: DarkTrust.accent,
-        onRefresh: _refresh,
-        child: ListView(
-        // Always scrollable so a pull works from the failure and empty states
-        // as well: the pull is the way out of a stuck screen.
-        physics: const AlwaysScrollableScrollPhysics(),
-        // Clears the floating glass navigation pill.
-        padding: const EdgeInsets.only(bottom: 116),
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-            child: Row(
-              children: [
-                _action(context, Icons.call_rounded, ar ? 'اتصال' : 'Call', _pickContactAndCall),
-                _action(
-                  context,
-                  Icons.search_rounded,
-                  ar ? 'بحث' : 'Search',
-                  () => _pickContactAndCall(searchable: true),
-                ),
-                _action(
-                  context,
-                  Icons.favorite_rounded,
-                  ar ? 'المفضلة' : 'Favorites',
-                  () => _pickContactAndCall(favoritesOnly: true),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(20, 16, 20, 4),
-            child: Text(ar ? 'الأخيرة' : 'Recent', style: sectionStyle),
-          ),
-          if (_loading || _error != null || _calls.isEmpty)
-            EditorialStateView(
-              phase: resolveEditorialPhase(loading: _loading, empty: _calls.isEmpty, error: _error),
-              headline: ar ? 'لا مكالمات بعد' : 'No calls yet',
-              body: ar
-                  ? 'المكالمات التي تجريها وتستقبلها ستظهر هنا.'
-                  : 'Calls you make and receive will appear here.',
-              failureHeadline: ar ? 'تعذّر تحميل المكالمات' : "Couldn't load calls",
-              failureBody: ar
-                  ? 'تحقّق من الاتصال وحاول مرة أخرى.'
-                  : 'Check your connection and try again.',
-              actionLabel: ar ? 'إعادة المحاولة' : 'Retry',
-              onAction: _retry,
-              populated: const SizedBox.shrink(),
-            )
-          else
-            for (final call in _calls) _callTile(context, call),
-          if (_peers.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsetsDirectional.fromSTEB(20, 20, 12, 4),
-              child: Row(
-                children: [
-                  Expanded(child: Text(ar ? 'ابدأ مكالمة' : 'Start a call', style: sectionStyle)),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(20),
-                    onTap: () => setState(() => _hideContacts = !_hideContacts),
-                    child: Container(
-                      constraints: const BoxConstraints(minHeight: 48, minWidth: 64),
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(24),
+      body: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          color: t.accent,
+          backgroundColor: t.paper,
+          onRefresh: _refresh,
+          child: CustomScrollView(
+            // Always scrollable so a pull works from the failure and empty
+            // states as well: the pull is the way out of a stuck screen.
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 14, 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: EditorialActionTile(
+                          icon: Icons.call_rounded,
+                          label: ar ? 'اتصال' : 'Call',
+                          onTap: () => _pickContactAndCall(),
+                        ),
                       ),
-                      child: Text(
-                        _hideContacts ? (ar ? 'إظهار' : 'Show') : (ar ? 'إخفاء' : 'Hide'),
-                        style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w500),
+                      Expanded(
+                        child: EditorialActionTile(
+                          icon: Icons.search_rounded,
+                          label: ar ? 'بحث' : 'Search',
+                          onTap: () => _pickContactAndCall(searchable: true),
+                        ),
                       ),
+                      Expanded(
+                        child: EditorialActionTile(
+                          icon: Icons.favorite_rounded,
+                          label: ar ? 'المفضلة' : 'Favorites',
+                          onTap: () => _pickContactAndCall(favoritesOnly: true),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: EditorialSectionLabel(ar ? 'الأخيرة' : 'Recent'),
+              ),
+              if (_loading || _error != null || _calls.isEmpty)
+                SliverToBoxAdapter(
+                  child: EditorialStateView(
+                    phase: resolveEditorialPhase(
+                      loading: _loading,
+                      empty: _calls.isEmpty,
+                      error: _error,
+                    ),
+                    headline: ar ? 'لا مكالمات بعد' : 'No calls yet',
+                    body: ar
+                        ? 'المكالمات التي تجريها وتستقبلها ستظهر هنا.'
+                        : 'Calls you make and receive will appear here.',
+                    failureHeadline: ar
+                        ? 'تعذّر تحميل المكالمات'
+                        : "Couldn't load calls",
+                    failureBody: ar
+                        ? 'تحقّق من الاتصال وحاول مرة أخرى.'
+                        : 'Check your connection and try again.',
+                    actionLabel: ar ? 'إعادة المحاولة' : 'Retry',
+                    onAction: _retry,
+                    // The empty state offers the one useful thing on this
+                    // screen: starting a call.
+                    emptyActionLabel: ar ? 'مكالمة جديدة' : 'New call',
+                    populated: const SizedBox.shrink(),
+                  ),
+                )
+              else
+                SliverList.builder(
+                  itemCount: _calls.length,
+                  itemBuilder: (_, i) =>
+                      _callRow(_calls[i], i == _calls.length - 1),
+                ),
+              if (_peers.isNotEmpty) ...[
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      EditorialTokens.rowPaddingH,
+                      24,
+                      EditorialTokens.rowPaddingH - 6,
+                      0,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            (ar ? 'ابدأ مكالمة' : 'Start a call').toUpperCase(),
+                            style: TextStyle(
+                              fontSize: EditorialTokens.datelineSize,
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: EditorialTokens.datelineTracking,
+                              color: t.inkFaint,
+                            ),
+                          ),
+                        ),
+                        EditorialTextAction(
+                          label: _hideContacts
+                              ? (ar ? 'إظهار' : 'Show')
+                              : (ar ? 'إخفاء' : 'Hide'),
+                          accent: false,
+                          onTap: () =>
+                              setState(() => _hideContacts = !_hideContacts),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ),
-            if (!_hideContacts)
-              for (final p in _peers)
-                ListTile(
-                  minVerticalPadding: 8,
-                  leading: _avatar(context, p.name, p.avatar, 44),
-                  title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  trailing: IconButton(
-                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                    tooltip: ar ? 'اتصال' : 'Call',
-                    icon: const Icon(Icons.call_rounded),
-                    onPressed: () => _startCall(p.peerUid, 'voice'),
+                ),
+                if (!_hideContacts)
+                  SliverList.builder(
+                    itemCount: _peers.length,
+                    itemBuilder: (_, i) {
+                      final p = _peers[i];
+                      return EditorialRow(
+                        avatar: p.avatar,
+                        title: p.name,
+                        subtitle: Text(
+                          p.username.isEmpty
+                              ? (ar ? 'جهة اتصال' : 'Contact')
+                              : '@${p.username}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: editorialPreviewStyle(t),
+                        ),
+                        showDivider: i < _peers.length - 1,
+                        trailing: IconButton(
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                          tooltip: ar ? 'اتصال' : 'Call',
+                          icon: Icon(Icons.call_rounded, color: t.ink),
+                          onPressed: () => _startCall(p.peerUid, 'voice'),
+                        ),
+                      );
+                    },
                   ),
-                ),
-          ],
-        ],
-        ),
-      ),
-    );
-  }
-
-  Widget _action(BuildContext context, IconData icon, String label, VoidCallback onTap) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Expanded(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Column(
-            children: [
-              LiquidGlassSurface(
-                borderRadius: 32,
-                width: 64,
-                height: 64,
-                child: Icon(icon, color: scheme.onSurface, size: 26),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                label,
-                textAlign: TextAlign.center,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
-                ),
+              ],
+              const SliverToBoxAdapter(
+                child: SizedBox(height: EditorialTokens.listBottomPadding),
               ),
             ],
           ),
@@ -505,16 +593,17 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     );
   }
 
-  Widget _callTile(BuildContext context, Map<String, dynamic> call) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+  Widget _callRow(Map<String, dynamic> call, bool last) {
+    final t = EditorialTokens.of(context);
     final ar = _isArabic;
     final meUid = _meUid ?? '';
     final outgoing = call['caller_id'] == meUid;
-    final other = (outgoing ? call['callee_id'] : call['caller_id']) as String? ?? '';
+    final other =
+        (outgoing ? call['callee_id'] : call['caller_id']) as String? ?? '';
     final kind = call['kind'] as String? ?? 'voice';
     final status = call['status'] as String? ?? 'completed';
-    final created = DateTime.tryParse(call['created_at'] as String? ?? '')?.toLocal();
+    final created = DateTime.tryParse(call['created_at'] as String? ?? '')
+        ?.toLocal();
     final missed = status == 'missed' || status == 'declined';
     final sec = call['duration_sec'] as int? ?? 0;
     // A duration only when the call has one; otherwise the status stands alone.
@@ -525,29 +614,26 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
     };
     final detail = [
       if (created != null) _whenLabel(created),
-      if (statusWord != null) statusWord else if (!missed && sec > 0) _durationLabel(sec),
+      if (statusWord != null)
+        statusWord
+      else if (!missed && sec > 0)
+        _durationLabel(sec),
     ].join(' · ');
     final name = _nameFor(other);
     final avatar = _profiles[other]?['avatar'] as String? ?? '';
 
-    return ListTile(
-      minVerticalPadding: 8,
-      leading: _avatar(context, name, avatar, 48),
-      title: Text(
-        name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontWeight: FontWeight.w500,
-          color: missed && !outgoing ? scheme.error : null,
-        ),
-      ),
+    return EditorialRow(
+      avatar: avatar,
+      title: name,
+      // An unanswered incoming call is the one row that earns the danger colour.
+      titleColor: missed && !outgoing ? DarkTrust.danger : null,
+      showDivider: !last,
       subtitle: Row(
         children: [
           Icon(
             outgoing ? Icons.call_made_rounded : Icons.call_received_rounded,
             size: 15,
-            color: missed ? DarkTrust.danger : DarkTrust.accent,
+            color: missed ? DarkTrust.danger : t.accent,
           ),
           const SizedBox(width: 5),
           Flexible(
@@ -555,23 +641,40 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
               detail,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall,
+              style: editorialPreviewStyle(t),
             ),
           ),
         ],
       ),
       trailing: IconButton(
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        tooltip: kind == 'video' ? (ar ? 'مكالمة فيديو' : 'Video call') : (ar ? 'اتصال' : 'Call'),
-        icon: Icon(kind == 'video' ? Icons.videocam_rounded : Icons.call_rounded),
+        tooltip: kind == 'video'
+            ? (ar ? 'مكالمة فيديو' : 'Video call')
+            : (ar ? 'اتصال' : 'Call'),
+        icon: Icon(
+          kind == 'video' ? Icons.videocam_rounded : Icons.call_rounded,
+          color: t.ink,
+        ),
         onPressed: () => _startCall(other, kind),
       ),
     );
   }
 }
 
+double _viewBottomInset(BuildContext context) {
+  final view = View.of(context);
+  return view.padding.bottom / view.devicePixelRatio;
+}
+
 class _Peer {
-  const _Peer(this.peerUid, this.name, this.username, this.avatar, this.favorite, this.streak);
+  const _Peer(
+    this.peerUid,
+    this.name,
+    this.username,
+    this.avatar,
+    this.favorite,
+    this.streak,
+  );
   final String peerUid;
   final String name;
   final String username;

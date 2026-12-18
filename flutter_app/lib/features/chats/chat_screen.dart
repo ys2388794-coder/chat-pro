@@ -1644,7 +1644,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
             if (_searchOpen) _searchLine(),
             Expanded(
-              child: ColoredBox(
+              child: RefreshIndicator(
+                // Pull-to-refresh on every page: a thread that has stopped
+                // updating recovers by pulling instead of force-quitting.
+                color: et.accent,
+                backgroundColor: et.paper,
+                onRefresh: _pullToRefresh,
+                child: ColoredBox(
                 color: et.paper,
                 child: StreamBuilder<LocalAccount?>(
                     stream: _accountStream,
@@ -1694,6 +1700,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               dateline: DateFormat('EEEE · d MMMM')
                                   .format(DateTime.now())
                                   .toUpperCase(),
+                              onStart: _composerFocus.requestFocus,
                             );
                           }
                           final thread = EditorialThread(
@@ -1739,6 +1746,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     },
                 ),
               ),
+              ),
             ),
             if (_notice != null) _noticeLine(),
             if (_needsFriend) _friendGate(),
@@ -1751,6 +1759,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
       ),
     );
+  }
+
+  /// Pull-to-refresh on the thread: drop the cached stream and listen again.
+  Future<void> _pullToRefresh() async {
+    setState(() {
+      _messagesStream = null;
+      _threadReload++;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 400));
   }
 
   void _toggleSearch() {
@@ -2511,32 +2528,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 /// fixed "FRIDAY, 4 DECEMBER" and a dead NEW CHAT tap, so the dateline is the
 /// real date and the dead tap is gone.
 class _EmptyThread extends StatelessWidget {
-  const _EmptyThread({required this.title, this.dateline = ''});
+  const _EmptyThread({required this.title, this.dateline = '', this.onStart});
 
   final String? title;
   final String dateline;
+
+  /// Puts the cursor in the composer: the one action an empty thread has.
+  final VoidCallback? onStart;
 
   @override
   Widget build(BuildContext context) {
     final t = EditorialTokens.of(context);
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     return ListView(
+      // Scrollable even with one line, so the pull-to-refresh above still
+      // works on a conversation that has nothing in it yet.
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: EditorialTokens.listBottomPadding),
       children: [
         // No dateline and no oversized title: the app bar already says which
-        // conversation this is. One quiet line is enough.
-        Padding(
-          padding: const EdgeInsets.fromLTRB(28, 32, 28, 0),
-          child: Text(
-            ar
-                ? 'لا توجد رسائل بعد. اكتب أول رسالة أدناه.'
-                : 'No messages yet. Write the first one below.',
-            style: TextStyle(
-              fontSize: 15.5,
-              height: 1.4,
-              color: t.ink.withValues(alpha: EditorialTokens.previewOpacity),
-            ),
-          ),
+        // conversation this is. One quiet line, and the composer's own action.
+        EditorialStateMessage(
+          body: ar
+              ? 'لا توجد رسائل بعد. اكتب أول رسالة أدناه.'
+              : 'No messages yet. Write the first one below.',
+          actionLabel: ar ? 'اكتب رسالة' : 'Write a message',
+          onAction: onStart,
         ),
       ],
     );
