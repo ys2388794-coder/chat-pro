@@ -13,6 +13,14 @@ import 'package:chat_pro/features/calls/calls_screen.dart';
 String _iso(DateTime d) => d.toUtc().toIso8601String();
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // The rows draw real avatars through UserAvatar, whose photo path uses the
+  // image cache; without a temp dir the plugin throws and fails the render.
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+    const MethodChannel('plugins.flutter.io/path_provider'),
+    (call) async => Directory.systemTemp.path,
+  );
   final now = DateTime.now();
   final preview = CallsPreview(
     meUid: 'me',

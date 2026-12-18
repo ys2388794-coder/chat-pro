@@ -9,10 +9,17 @@ class DarkTrust {
   const DarkTrust._();
 
   /// Scaffold, thread canvas, inactive wells. About 60% of a screen.
-  static const Color canvas = Color(0xFF0B1220);
+  ///
+  /// Near-black with only a hint of blue (the owner asked for black rather than
+  /// navy): the blue channel is six points above red and four above green, so it
+  /// reads as black with a cool cast instead of a blue field.
+  static const Color canvas = Color(0xFF080A0E);
 
   /// Rows, cards, inputs, dock, bubbles, control tracks. About 30%.
-  static const Color surface = Color(0xFF101418);
+  ///
+  /// Lifted off the near-black canvas by the same step it had before, so a row
+  /// still reads as raised: 18/22/29 against the canvas' 8/10/14.
+  static const Color surface = Color(0xFF12161D);
 
   /// Primary actions, active states, security marks. About 10%.
   static const Color accent = Color(0xFF00D1A9);

@@ -61,6 +61,7 @@ class EditorialStateView extends StatelessWidget {
     this.failureHeadline,
     this.failureBody,
     this.emptyActionLabel,
+    this.emptyAction,
     this.loadingRows = 6,
     this.loadingIsThread = false,
   });
@@ -90,6 +91,10 @@ class EditorialStateView extends StatelessWidget {
   /// genuinely useful to offer. Most screens leave this null.
   final String? emptyActionLabel;
 
+  /// Empty: what [emptyActionLabel] runs. Falls back to [onAction], which is the
+  /// retry, so a screen with one useful action passes only that.
+  final VoidCallback? emptyAction;
+
   final VoidCallback? onAction;
 
   /// How many skeleton rows to draw while loading.
@@ -110,7 +115,7 @@ class EditorialStateView extends StatelessWidget {
           headline: headline,
           body: body,
           actionLabel: emptyActionLabel,
-          onAction: emptyActionLabel == null ? null : onAction,
+          onAction: emptyActionLabel == null ? null : (emptyAction ?? onAction),
         );
       case EditorialPhase.failure:
         return EditorialStateMessage(
@@ -175,7 +180,11 @@ class EditorialStateMessage extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 320),
               child: Text(
                 body!,
-                style: TextStyle(fontSize: 15.5, height: 1.45, color: tokens.inkFaint),
+                style: TextStyle(
+                  fontSize: 15.5,
+                  height: 1.45,
+                  color: tokens.inkFaint,
+                ),
               ),
             ),
           ],
@@ -280,7 +289,9 @@ class _EditorialRowSkeletonState extends State<EditorialRowSkeleton>
       child: AnimatedBuilder(
         animation: _pulse,
         builder: (context, _) {
-          final bone = tokens.ink.withValues(alpha: 0.05 + (0.03 * _pulse.value));
+          final bone = tokens.ink.withValues(
+            alpha: 0.05 + (0.03 * _pulse.value),
+          );
           // Both columns stretch: without it the bars shrink to their own
           // intrinsic width and the row centres itself, which puts the bones
           // ~84pt in from the gutter instead of on it.
@@ -303,10 +314,16 @@ class _EditorialRowSkeletonState extends State<EditorialRowSkeleton>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _SkeletonBar(
-                              colour: bone, widthFactor: i.isEven ? 0.52 : 0.42, height: 12),
+                            colour: bone,
+                            widthFactor: i.isEven ? 0.52 : 0.42,
+                            height: 12,
+                          ),
                           const SizedBox(height: 9),
                           _SkeletonBar(
-                              colour: bone, widthFactor: i.isEven ? 0.30 : 0.36, height: 9),
+                            colour: bone,
+                            widthFactor: i.isEven ? 0.30 : 0.36,
+                            height: 9,
+                          ),
                         ],
                       ),
                     ),
@@ -330,7 +347,8 @@ class EditorialThreadSkeleton extends StatefulWidget {
   final int rows;
 
   @override
-  State<EditorialThreadSkeleton> createState() => _EditorialThreadSkeletonState();
+  State<EditorialThreadSkeleton> createState() =>
+      _EditorialThreadSkeletonState();
 }
 
 class _EditorialThreadSkeletonState extends State<EditorialThreadSkeleton>
@@ -364,7 +382,9 @@ class _EditorialThreadSkeletonState extends State<EditorialThreadSkeleton>
       child: AnimatedBuilder(
         animation: _pulse,
         builder: (context, _) {
-          final bone = tokens.ink.withValues(alpha: 0.05 + (0.03 * _pulse.value));
+          final bone = tokens.ink.withValues(
+            alpha: 0.05 + (0.03 * _pulse.value),
+          );
           return Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(
               EditorialTokens.rowPaddingH,
@@ -448,7 +468,9 @@ class _EditorialRule extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       height: EditorialTokens.dividerThickness,
-      margin: const EdgeInsetsDirectional.symmetric(horizontal: EditorialTokens.dividerInset),
+      margin: const EdgeInsetsDirectional.symmetric(
+        horizontal: EditorialTokens.dividerInset,
+      ),
       color: tokens.ruleInk.withValues(alpha: EditorialTokens.dividerOpacity),
     );
   }

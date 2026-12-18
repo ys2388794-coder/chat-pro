@@ -716,6 +716,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                       failureBody: _t(context, 'Check your connection and try again.', 'تحقّق من الاتصال وحاول مرة أخرى.'),
                       actionLabel: _t(context, 'Retry', 'إعادة المحاولة'),
                       onAction: _retry,
+                      // An empty groups list still has the one useful thing on
+                      // this screen: making a group.
+                      emptyActionLabel: _t(context, 'New group', 'مجموعة جديدة'),
+                      emptyAction: () => _createGroupDialog(me),
                       populated: const SizedBox.shrink(),
                     ),
                   )
