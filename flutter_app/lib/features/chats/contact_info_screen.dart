@@ -459,14 +459,20 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
 
   /// True when the refusal is "this account is not in the conversation any
   /// more", which means the leave already happened somewhere else.
+  ///
+  /// The server raises exactly `not a member`. The looser checks are a fallback
+  /// for a code that arrives with underscores or with a longer sentence around
+  /// it, so a wording change on the server does not turn "already left" into an
+  /// error the person has to read.
   static bool _isNotMember(Object error) {
     final text = error is PostgrestException
         ? '${error.code} ${error.message} ${error.details ?? ''} ${error.hint ?? ''}'
         : error.toString();
-    final lower = text.toLowerCase().replaceAll('_', ' ');
-    return lower.contains('not a member') ||
-        lower.contains('not member') ||
-        lower.contains('not in conversation');
+    final lower = text.toLowerCase();
+    if (lower.contains('not a member')) return true;
+    final spaced = lower.replaceAll('_', ' ');
+    return spaced.contains('not member') ||
+        spaced.contains('not in conversation');
   }
 
   Future<void> _showSecurityCode() async {
