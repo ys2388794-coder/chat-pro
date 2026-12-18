@@ -149,7 +149,10 @@ jobs:
           # The app ships with email confirmation off (no SMTP), and the e2e
           # sign-up expects a session straight away. If the local stack
           # disagrees, say so here instead of failing inside the test.
-          curl -sS "$SUPABASE_URL/auth/v1/settings" -H "apikey: $SUPABASE_ANON_KEY" -o /tmp/auth-settings.json
+          # This step runs on the runner, where 10.0.2.2 (the emulator's alias
+          # for the host) does not exist: ask the stack on loopback instead.
+          HOST_URL="${SUPABASE_URL/10.0.2.2/127.0.0.1}"
+          curl -sS --max-time 15 "$HOST_URL/auth/v1/settings" -H "apikey: $SUPABASE_ANON_KEY" -o /tmp/auth-settings.json
           cat /tmp/auth-settings.json
           python3 - <<'PY2'
           import json
