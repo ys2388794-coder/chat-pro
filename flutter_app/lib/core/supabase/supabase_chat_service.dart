@@ -164,6 +164,11 @@ class SupabaseChatService {
     String? replyToId,
     String? notifyPeerUid,
     String? senderName,
+
+    /// Direct chats: the recipient of this row. The queue policy on
+    /// `messages` requires it, and it is what makes a direct row readable by
+    /// exactly two people.
+    String? toUid,
     /// Optional jsonb stored in messages.metadata, e.g. {'max_views': 1}.
     Map<String, dynamic>? metadata,
     // Opt-in only: the composer keeps this UUID across all attempts.
@@ -178,10 +183,18 @@ class SupabaseChatService {
               r'(?:\.[a-z0-9]{1,12})?$').hasMatch(attachmentPath))) {
         throw ArgumentError('Invalid queued attachment path');
       }
+      // public.messages is a delivery queue: a direct row must name its
+      // recipient (messages_insert checks to_id), and the app never sent it,
+      // so every direct send was rejected and showed NOT SENT. The push
+      // recipient is the same person; toUid stays available for callers that
+      // want to be explicit.
+      final recipient = toUid ?? notifyPeerUid;
       final payload = {
         if (attachmentId != null) 'id': attachmentId,
         'conversation_id': conversationId,
         'sender_id': senderId,
+        if (recipient != null && recipient.isNotEmpty && recipient != senderId)
+          'to_id': recipient,
         'type': type,
         'body': body,
         if (attachmentId != null) ...{
