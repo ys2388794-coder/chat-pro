@@ -143,6 +143,26 @@ jobs:
           echo "SUPABASE_ANON_KEY=$ANON" >> "$GITHUB_ENV"
           echo "E2E_RUN=1" >> "$GITHUB_ENV"
 
+      - name: Assert the stack does not ask for email confirmation
+        run: |
+          set -euo pipefail
+          # The app ships with email confirmation off (no SMTP), and the e2e
+          # sign-up expects a session straight away. If the local stack
+          # disagrees, say so here instead of failing inside the test.
+          curl -sS "$SUPABASE_URL/auth/v1/settings" -H "apikey: $SUPABASE_ANON_KEY" -o /tmp/auth-settings.json
+          cat /tmp/auth-settings.json
+          python3 - <<'PY2'
+          import json
+          settings = json.load(open('/tmp/auth-settings.json'))
+          autoconfirm = settings.get('mailer_autoconfirm')
+          print('mailer_autoconfirm =', autoconfirm)
+          print('disable_signup =', settings.get('disable_signup'))
+          if autoconfirm is not True:
+              raise SystemExit(
+                  '::error::the local stack requires email confirmation '
+                  '(mailer_autoconfirm is not true), so sign-up returns no session')
+          PY2
+
       - name: Run integration tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         # SUPABASE_URL / SUPABASE_ANON_KEY / E2E_RUN come from $GITHUB_ENV and
