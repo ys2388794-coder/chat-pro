@@ -9,6 +9,7 @@ import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/storage/avatar_service.dart';
 import '../../core/supabase/supabase_service.dart';
+import '../../core/sync/conversation_sync_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/editorial_tokens.dart';
@@ -201,6 +202,12 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     await _loadArchiveMuteState();
     ref.read(notesRefreshProvider.notifier).state++;
     unawaited(_loadUnseenInstants());
+    // A pull is the moment to ask the server for conversations this device
+    // has never seen, not only to re-read the local table.
+    final account = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+    if (account != null) {
+      await ref.read(conversationSyncServiceProvider).syncNow(account.uid);
+    }
     final query = _searchCtrl.text.trim();
     if (query.isNotEmpty) {
       final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();

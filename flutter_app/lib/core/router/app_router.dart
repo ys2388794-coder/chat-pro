@@ -26,6 +26,7 @@ import '../network/relay_repository.dart';
 import '../network/webrtc_p2p_service.dart';
 import '../security/security_service.dart';
 import '../supabase/supabase_service.dart';
+import '../sync/conversation_sync_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/startup_screen.dart';
 
@@ -174,6 +175,9 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
         final accounts = snap.data!;
         final active = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
         if (active == null) {
+          if (_listenersStartedUid != null) {
+            ref.read(conversationSyncServiceProvider).stop();
+          }
           _listenersStartedUid = null;
           return const AuthScreen();
         }
@@ -203,6 +207,7 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
               final restored = await authService.activateAccount(active.uid);
               _restoringUids.remove(active.uid);
               if (!restored) {
+                ref.read(conversationSyncServiceProvider).stop();
                 _listenersStartedUid = null;
                 await ref
                     .read(appDatabaseProvider)
@@ -220,6 +225,10 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
           WidgetsBinding.instance.addPostFrameCallback((_) {
             try {
               ref.read(relayRepositoryProvider).startInboxListener(active.uid);
+              // Chats the other person starts must appear here without a
+              // manual refresh: pull the server's conversations now and keep
+              // listening for new ones.
+              ref.read(conversationSyncServiceProvider).start(active.uid);
               ref.read(webRtcP2pServiceProvider).startSignaling(active.uid);
               _listenForIncomingCalls(active);
               // Link this device to the user for OneSignal push,

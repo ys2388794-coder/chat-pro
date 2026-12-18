@@ -11,6 +11,7 @@ import '../auth/user_friendly_error.dart';
 import '../crypto/e2ee_service.dart';
 import '../db/app_database.dart';
 import '../supabase/supabase_service.dart';
+import 'relay_retry_policy.dart';
 
 /// Supabase-backed relay + directory repository.
 ///
@@ -32,6 +33,16 @@ class RelayRepository {
   final _uuid = const Uuid();
 
   RealtimeChannel? _inboxChannel;
+
+  /// Envelopes that arrived but could not be stored yet, keyed by record id:
+  /// the retry timer, the payload to retry with, and the attempts made.
+  final Map<String, Timer> _retryTimers = {};
+  final Map<String, Map<String, dynamic>> _retryPayloads = {};
+  final Map<String, int> _retryAttempts = {};
+
+  /// Envelopes being processed right now, so the backlog pass and a Realtime
+  /// event for the same row cannot write it twice.
+  final Set<String> _processing = {};
 
   SupabaseClient get _client => _supabase.client;
 
@@ -325,14 +336,42 @@ class RelayRepository {
     }
   }
 
-  Future<void> _processRelayRecord(String myUid, Map<String, dynamic> data) async {
+  Future<void> _processRelayRecord(
+    String myUid,
+    Map<String, dynamic> data, {
+    bool forceRefresh = false,
+  }) async {
     final recordId = data['id'] as String?;
     final senderUid = data['from_id'] as String?;
     final ciphertext = data['ct'] as String?;
     final iv = data['iv'] as String?;
     final relayType = data['type'] as String? ?? 'text';
     if (recordId == null) return;
+    if (!_processing.add(recordId)) return;
+    try {
+      await _storeRelayRecord(
+        myUid,
+        recordId: recordId,
+        senderUid: senderUid,
+        ciphertext: ciphertext,
+        iv: iv,
+        relayType: relayType,
+        forceRefresh: forceRefresh,
+      );
+    } finally {
+      _processing.remove(recordId);
+    }
+  }
 
+  Future<void> _storeRelayRecord(
+    String myUid, {
+    required String recordId,
+    required String? senderUid,
+    required String? ciphertext,
+    required String? iv,
+    required String relayType,
+    required bool forceRefresh,
+  }) async {
     Future<void> ack() async {
       try {
         await _client.from('relay_messages').delete().eq('id', recordId);
@@ -346,9 +385,24 @@ class RelayRepository {
     }
 
     try {
-      final peer = await fetchAndCachePeerProfile(myUid, senderUid);
+      final peer = await fetchAndCachePeerProfile(
+        myUid,
+        senderUid,
+        forceRefresh: forceRefresh,
+      );
       final peerKey = peer?['identityKey'] as String? ?? '';
-      if (peerKey.isEmpty) return; // Retry later when the key is known.
+      if (peerKey.isEmpty) {
+        // The sender's key is not here yet. Retry on a backoff instead of
+        // waiting for the next app start; the envelope stays on the server.
+        _scheduleRetry(myUid, recordId, {
+          'id': recordId,
+          'from_id': senderUid,
+          'ct': ciphertext,
+          'iv': iv,
+          'type': relayType,
+        });
+        return;
+      }
 
       final clearText = await _e2ee.decrypt(
         EncryptedPayload(ct: ciphertext, iv: iv),
@@ -397,10 +451,43 @@ class RelayRepository {
         ),
       );
       await _db.contactsDao.recordDailyActivity(myUid, senderUid, now);
+      _clearRetry(recordId);
       await ack();
     } catch (_) {
-      // Keep the envelope so it can be retried later.
+      // Keep the envelope and retry: a failed decrypt or a half-written row is
+      // worth another attempt, and the server copy is still there.
+      _scheduleRetry(myUid, recordId, {
+        'id': recordId,
+        'from_id': senderUid,
+        'ct': ciphertext,
+        'iv': iv,
+        'type': relayType,
+      });
     }
+  }
+
+  /// Queues one more attempt for an envelope that could not be stored.
+  void _scheduleRetry(String myUid, String recordId, Map<String, dynamic> data) {
+    if (_retryTimers.containsKey(recordId)) return;
+    final attempts = (_retryAttempts[recordId] ?? 0) + 1;
+    if (!RelayRetryPolicy.shouldRetry(attempts)) {
+      _clearRetry(recordId);
+      return;
+    }
+    _retryAttempts[recordId] = attempts;
+    _retryPayloads[recordId] = data;
+    _retryTimers[recordId] = Timer(RelayRetryPolicy.delayAfter(attempts), () {
+      _retryTimers.remove(recordId);
+      final payload = _retryPayloads[recordId];
+      if (payload == null) return;
+      unawaited(_processRelayRecord(myUid, payload, forceRefresh: true));
+    });
+  }
+
+  void _clearRetry(String recordId) {
+    _retryTimers.remove(recordId)?.cancel();
+    _retryPayloads.remove(recordId);
+    _retryAttempts.remove(recordId);
   }
 
   String _previewForType(String type, String body) {
@@ -456,6 +543,13 @@ class RelayRepository {
   void stopInboxListener() {
     final channel = _inboxChannel;
     _inboxChannel = null;
+    for (final timer in _retryTimers.values) {
+      timer.cancel();
+    }
+    _retryTimers.clear();
+    _retryPayloads.clear();
+    _retryAttempts.clear();
+    _processing.clear();
     if (channel != null && _supabase.isReady) {
       unawaited(_supabase.client.removeChannel(channel));
     }
