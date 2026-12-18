@@ -39,7 +39,10 @@ class InstantsSeen {
   static Future<void> markSeen(AppDatabase db, Iterable<String> ids) async {
     if (ids.isEmpty) return;
     final current = await _readList(db, _seenKey);
-    final merged = <String>[...ids, ...current.where((id) => !ids.contains(id))];
+    final merged = <String>[
+      ...ids,
+      ...current.where((id) => !ids.contains(id)),
+    ];
     if (merged.length > _cap) merged.removeRange(_cap, merged.length);
     await db.settingsDao.setString(_seenKey, jsonEncode(merged));
   }
@@ -60,7 +63,11 @@ class InstantsSeen {
     return const {};
   }
 
-  static Future<void> setReaction(AppDatabase db, String id, String emoji) async {
+  static Future<void> setReaction(
+    AppDatabase db,
+    String id,
+    String emoji,
+  ) async {
     final current = await reactions(db);
     current[id] = emoji;
     final trimmed = current.entries.take(_cap).toList();
@@ -84,7 +91,9 @@ Future<List<Map<String, dynamic>>> fetchInstants({int limit = 30}) async {
     final rows = await withFetchTimeout(
       client
           .from('instants_posts')
-          .select('*, profiles!instants_posts_author_id_fkey(username, display_name, avatar_url)')
+          .select(
+            '*, profiles!instants_posts_author_id_fkey(username, display_name, avatar_url)',
+          )
           .order('created_at', ascending: false)
           .limit(limit),
       label: 'Instants',
@@ -141,7 +150,10 @@ class InstantsPopup {
       transitionDuration: const Duration(milliseconds: 240),
       pageBuilder: (_, __, ___) => const _InstantsPopupPage(),
       transitionBuilder: (context, animation, _, child) {
-        final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
         return FadeTransition(
           opacity: curved,
           child: ScaleTransition(
@@ -195,7 +207,9 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
       // What is new comes first; a second open in the same session still has
       // something to show rather than an empty popup.
       final unseen = posts.where((p) => !seen.contains(p['id'])).toList();
-      final ordered = unseen.isEmpty ? posts : [...unseen, ...posts.where((p) => seen.contains(p['id']))];
+      final ordered = unseen.isEmpty
+          ? posts
+          : [...unseen, ...posts.where((p) => seen.contains(p['id']))];
       if (!mounted) return;
       setState(() {
         _posts = ordered;
@@ -242,7 +256,9 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
           maxLength: 500,
           style: const TextStyle(color: DarkTrust.text),
           decoration: InputDecoration(
-            hintText: _isArabic ? 'شارك تحديثًا مع شبكتك' : 'Share an update with your network',
+            hintText: _isArabic
+                ? 'شارك تحديثًا مع شبكتك'
+                : 'Share an update with your network',
           ),
         ),
         actions: [
@@ -275,7 +291,9 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              _isArabic ? 'تعذّر النشر. حاول مرة أخرى.' : "Couldn't post. Try again.",
+              _isArabic
+                  ? 'تعذّر النشر. حاول مرة أخرى.'
+                  : "Couldn't post. Try again.",
             ),
           ),
         );
@@ -284,7 +302,9 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
   }
 
   Future<void> _react(String emoji) async {
-    final post = _posts.isEmpty ? null : _posts[_index.clamp(0, _posts.length - 1)];
+    final post = _posts.isEmpty
+        ? null
+        : _posts[_index.clamp(0, _posts.length - 1)];
     final id = post?['id'];
     if (id is! String) return;
     setState(() => _sentEmoji = emoji);
@@ -328,7 +348,10 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
 
   Future<void> _close() async {
     final db = ref.read(appDatabaseProvider);
-    await InstantsSeen.markSeen(db, _posts.map((p) => p['id']).whereType<String>());
+    await InstantsSeen.markSeen(
+      db,
+      _posts.map((p) => p['id']).whereType<String>(),
+    );
     if (mounted) Navigator.of(context).maybePop();
   }
 
@@ -358,12 +381,7 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
                     // and on a single short post too.
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.zero,
-                    children: [
-                      SizedBox(
-                        height: 520,
-                        child: _body(),
-                      ),
-                    ],
+                    children: [SizedBox(height: 520, child: _body())],
                   ),
                 ),
               ),
@@ -381,9 +399,7 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
     if (_error != null) {
       return _ErrorState(
         arabic: _isArabic,
-        message: _isArabic
-            ? 'تعذّر تحميل اللقطات.'
-            : "Couldn't load Instants.",
+        message: _isArabic ? 'تعذّر تحميل اللقطات.' : "Couldn't load Instants.",
         onRetry: _load,
       );
     }
@@ -393,10 +409,12 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
 
     final post = _posts[_index.clamp(0, _posts.length - 1)];
     final profile = post['profiles'] as Map<String, dynamic>?;
-    final author = profile?['display_name'] as String? ??
+    final author =
+        profile?['display_name'] as String? ??
         profile?['username'] as String? ??
         (profile == null ? (post['author_id'] as String? ?? '') : '');
-    final when = DateTime.tryParse(post['created_at'] as String? ?? '')?.toLocal();
+    final when = DateTime.tryParse(post['created_at'] as String? ?? '')
+        ?.toLocal();
     final text = post['text'] as String? ?? '';
     final reacted = _reactions[post['id']];
 
@@ -460,7 +478,9 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      author.isEmpty ? (_isArabic ? 'مستخدم' : 'Someone') : author,
+                      author.isEmpty
+                          ? (_isArabic ? 'مستخدم' : 'Someone')
+                          : author,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -517,9 +537,14 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: Text(
-              _isArabic ? 'تم إرسال التفاعل $_sentEmoji' : 'Reaction sent $_sentEmoji',
+              _isArabic
+                  ? 'تم إرسال التفاعل $_sentEmoji'
+                  : 'Reaction sent $_sentEmoji',
               textAlign: TextAlign.center,
-              style: TextStyle(color: DarkTrust.text.withValues(alpha: 0.6), fontSize: 12),
+              style: TextStyle(
+                color: DarkTrust.text.withValues(alpha: 0.6),
+                fontSize: 12,
+              ),
             ),
           ),
         Padding(
@@ -597,13 +622,20 @@ class _ErrorState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.cloud_off_rounded, size: 40, color: DarkTrust.text.withValues(alpha: 0.5)),
+          Icon(
+            Icons.cloud_off_rounded,
+            size: 40,
+            color: DarkTrust.text.withValues(alpha: 0.5),
+          ),
           const SizedBox(height: 10),
           Text(message, style: const TextStyle(color: DarkTrust.text)),
           const SizedBox(height: 4),
           Text(
             arabic ? 'اسحب للأسفل للمحاولة مرة أخرى' : 'Pull down to try again',
-            style: TextStyle(color: DarkTrust.text.withValues(alpha: 0.5), fontSize: 12),
+            style: TextStyle(
+              color: DarkTrust.text.withValues(alpha: 0.5),
+              fontSize: 12,
+            ),
           ),
           const SizedBox(height: 10),
           TextButton(
@@ -628,17 +660,23 @@ class _EmptyState extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.bolt_rounded, size: 40, color: DarkTrust.text.withValues(alpha: 0.5)),
+          Icon(
+            Icons.bolt_rounded,
+            size: 40,
+            color: DarkTrust.text.withValues(alpha: 0.5),
+          ),
           const SizedBox(height: 10),
+          // The feed is your friends' posts (the server returns only those),
+          // so the empty line says whose posts are missing.
           Text(
-            arabic ? 'لا توجد لقطات جديدة' : 'No new Instants',
+            arabic
+                ? 'لا توجد لقطات من أصدقائك بعد'
+                : 'No Instants from your friends yet',
+            textAlign: TextAlign.center,
             style: const TextStyle(color: DarkTrust.text),
           ),
           const SizedBox(height: 10),
-          TextButton(
-            onPressed: onClose,
-            child: Text(arabic ? 'تم' : 'Done'),
-          ),
+          TextButton(onPressed: onClose, child: Text(arabic ? 'تم' : 'Done')),
         ],
       ),
     );
