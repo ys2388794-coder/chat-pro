@@ -407,6 +407,18 @@ class MessagesDao extends DatabaseAccessor<AppDatabase> with _$MessagesDaoMixin 
     ));
   }
 
+  /// Moves a message through the delivery lifecycle (pending | sent |
+  /// delivered | read | failed) without touching its body or timestamps.
+  Future<void> setDeliveryStatus(String ownerUid, String messageId, String status) =>
+      (update(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId)))
+          .write(MessagesCompanion(deliveryStatus: Value(status)));
+
+  /// Records (or clears) the on-device copy of an attachment. Used when a send
+  /// or upload fails and the local file must not be presented as delivered.
+  Future<void> setLocalPath(String ownerUid, String messageId, String? path) =>
+      (update(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId)))
+          .write(MessagesCompanion(localFilePath: Value(path)));
+
   Future<void> deleteMessage(String ownerUid, String messageId) =>
       (delete(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId))).go();
 

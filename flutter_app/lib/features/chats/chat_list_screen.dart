@@ -8,6 +8,8 @@ import '../../core/network/relay_repository.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/glass/starter_prompts.dart';
+import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
@@ -18,6 +20,7 @@ import '../ai/gemini_chat_screen.dart';
 import '../social/notes_widget.dart';
 import '../social/stories_screen.dart';
 import 'chat_screen.dart';
+import 'editorial_chat_list.dart';
 import 'find_friends_screen.dart';
 
 class ChatListScreen extends ConsumerStatefulWidget {
@@ -198,6 +201,22 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     } catch (_) {
       if (mounted) setState(() => _loadingRemote = false);
     }
+  }
+
+  /// Starter prompt: open a real thread whose composer already holds the
+  /// fuller sentence, focused and unsent. The user edits and sends.
+  void _fillComposer(String text) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => ChatScreen(draft: text)),
+    );
+  }
+
+  /// The one real action of the first-run page: the same destination as the
+  /// floating button, kept in one place.
+  void _startChat(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
+    );
   }
 
   Future<void> _openConversation(LocalAccount me, Conversation conv) async {
@@ -397,7 +416,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
 
+        final editorial = EditorialTokens.of(context);
         return Scaffold(
+          // The paper is the page the glass samples: the dock's refraction has
+          // a surface to bend instead of a flat white sheet.
+          backgroundColor: editorial.paper,
           appBar: AppBar(
             titleSpacing: 16,
             title: InkWell(
@@ -712,193 +735,93 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           };
                         }).toList();
                         if (chats.isEmpty) {
-                          final isAr = Localizations.localeOf(context).languageCode == 'ar';
-                          final (emptyIcon, emptyText) = _showLockedVault
-                              ? (Icons.lock_rounded, isAr ? 'لا توجد محادثات مقفلة في الخزنة.' : 'No locked chats in your vault.')
-                              : _showArchived
-                                  ? (Icons.archive_outlined, isAr ? 'لا توجد محادثات مؤرشفة بعد. اضغط مطولاً على أي محادثة لأرشفتها.' : 'No archived chats yet. Long-press any chat to archive it.')
-                                  : switch (_filter) {
-                                      'unread' => (Icons.mark_chat_read_rounded, isAr ? 'أنت على اطلاع بكل شيء — لا رسائل غير مقروءة.' : 'You are all caught up — no unread chats.'),
-                                      'favorites' => (Icons.star_outline_rounded, isAr ? 'لا مفضلة بعد. حدّد الأصدقاء المقربين بنجمة لتراهم هنا.' : 'No favorites yet. Star close friends to pin them here.'),
-                                      'groups' => (Icons.groups_outlined, isAr ? 'لا توجد مجموعات بعد.' : 'No groups yet.'),
-                                      _ => (Icons.forum_outlined, isAr ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة مشفرة.' : 'Search a @username above to start an E2EE conversation.'),
-                                    };
-                          return Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(32),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(emptyIcon, size: 54, color: theme.colorScheme.outline),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    emptyText,
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      color: theme.colorScheme.onSurfaceVariant,
-                                    ),
+                          final isAr =
+                              Localizations.localeOf(context).languageCode == 'ar';
+                          // The first-run state is a quiet editorial page with
+                          // one real action. Filtered/archived/vault states
+                          // keep their explanatory copy.
+                          final firstRun = !_showLockedVault &&
+                              !_showArchived &&
+                              _filter == 'all' &&
+                              allChats.isEmpty;
+                          return EditorialChatList(
+                            rows: const [],
+                            title: isAr ? 'المحادثات' : 'Chats',
+                            dateline: DateFormat('EEEE · d MMMM')
+                                .format(DateTime.now())
+                                .toUpperCase(),
+                            countLine: '',
+                            onTap: (_) {},
+                            onLongPress: (_) {},
+                            empty: firstRun
+                                ? _FirstRunEmpty(
+                                    onStart: () => _startChat(context),
+                                    onPrompt: _fillComposer,
+                                  )
+                                : _EmptyNote(
+                                    icon: _showLockedVault
+                                        ? Icons.lock_rounded
+                                        : _showArchived
+                                            ? Icons.archive_outlined
+                                            : switch (_filter) {
+                                                'unread' => Icons.mark_chat_read_rounded,
+                                                'favorites' => Icons.star_outline_rounded,
+                                                'groups' => Icons.groups_outlined,
+                                                _ => Icons.forum_outlined,
+                                              },
+                                    message: _showLockedVault
+                                        ? (isAr
+                                            ? 'لا توجد محادثات مقفلة في الخزنة.'
+                                            : 'No locked chats in your vault.')
+                                        : _showArchived
+                                            ? (isAr
+                                                ? 'لا توجد محادثات مؤرشفة بعد. اضغط مطولاً على أي محادثة لأرشفتها.'
+                                                : 'No archived chats yet. Long-press any chat to archive it.')
+                                            : switch (_filter) {
+                                                'unread' => isAr
+                                                    ? 'أنت على اطلاع بكل شيء — لا رسائل غير مقروءة.'
+                                                    : 'You are all caught up — no unread chats.',
+                                                'favorites' => isAr
+                                                    ? 'لا مفضلة بعد. حدّد الأصدقاء المقربين بنجمة لتراهم هنا.'
+                                                    : 'No favorites yet. Star close friends to pin them here.',
+                                                'groups' => isAr
+                                                    ? 'لا توجد مجموعات بعد.'
+                                                    : 'No groups yet.',
+                                                _ => isAr
+                                                    ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة مشفرة.'
+                                                    : 'Search a @username above to start an E2EE conversation.',
+                                              },
                                   ),
-                                  if (!_showLockedVault && !_showArchived && _filter == 'all') ...[
-                                    const SizedBox(height: 14),
-                                    FilledButton.icon(
-                                      onPressed: () => Navigator.of(context).push(
-                                        MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
-                                      ),
-                                      icon: const Icon(Icons.person_search_rounded),
-                                      label: Text(isAr ? 'العثور على الأصدقاء' : 'Find Friends'),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    OutlinedButton.icon(
-                                      onPressed: () => Navigator.of(context).push(
-                                        MaterialPageRoute<void>(builder: (_) => const MigrationAndImportScreen()),
-                                      ),
-                                      icon: const Icon(Icons.upload_file_rounded),
-                                      label: Text(isAr ? 'استيراد سجل واتساب (.txt)' : 'Import WhatsApp .txt History'),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
                           );
                         }
 
-                        return ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 80),
-                          itemCount: chats.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
-                          itemBuilder: (context, idx) {
-                            final conv = chats[idx];
-                            final contact = contactMap[conv.id];
-                            final displayTitle = contact?.privateNickname ?? conv.title;
-                            final streak = contact?.streakCount ?? 0;
-
-                            return _EntranceTile(
-                              key: ValueKey('chat-${conv.id}'),
-                              child: GestureDetector(
-                              onLongPress: () => _showChatActions(me, conv),
-                              child: FlatSurfaceCard(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                              onTap: () => _openConversation(me, conv),
-                              child: Row(
-                                children: [
-                                  Hero(
-                                    tag: 'conv-avatar-${conv.id}',
-                                    child: Stack(
-                                    children: [
-                                      CircleAvatar(
-                                        radius: 24,
-                                        backgroundColor: theme.colorScheme.surfaceContainerHigh,
-                                        child: Text(conv.avatar, style: const TextStyle(fontSize: 22)),
-                                      ),
-                                      if (conv.kind == 'direct')
-                                        Positioned(
-                                          right: 0,
-                                          bottom: 0,
-                                          child: _PresenceDot(peerUid: conv.id),
-                                        ),
-                                    ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                displayTitle,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: theme.textTheme.titleSmall?.copyWith(
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
-                                            if (streak > 0) ...[
-                                              const SizedBox(width: 6),
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: AppTheme.streakOrange.withValues(alpha: 0.15),
-                                                  borderRadius: BorderRadius.circular(8),
-                                                ),
-                                                child: Text(
-                                                  '🔥 $streak',
-                                                  style: const TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: AppTheme.streakOrange,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                            if (conv.isPinned) ...[
-                                              const SizedBox(width: 4),
-                                              Icon(Icons.push_pin_rounded, size: 14, color: theme.colorScheme.primary),
-                                            ],
-                                            if (_isMutedNow(conv.id)) ...[
-                                              const SizedBox(width: 4),
-                                              Icon(Icons.notifications_off_rounded,
-                                                  size: 14, color: theme.colorScheme.onSurfaceVariant),
-                                            ],
-                                            if (conv.isLocked) ...[
-                                              const SizedBox(width: 4),
-                                              Icon(Icons.lock_rounded, size: 14, color: theme.colorScheme.tertiary),
-                                            ],
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          conv.lastMessagePreview.isEmpty
-                                              ? 'End-to-end encrypted chat'
-                                              : conv.lastMessagePreview,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.bodySmall?.copyWith(
-                                            color: theme.colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      if (conv.lastMessageAt != null)
-                                        Text(
-                                          DateFormat.Hm().format(conv.lastMessageAt!),
-                                          style: theme.textTheme.labelSmall?.copyWith(
-                                            color: theme.colorScheme.onSurfaceVariant,
-                                          ),
-                                        ),
-                                      const SizedBox(height: 6),
-                                      if (conv.unreadCount > 0)
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                          decoration: const BoxDecoration(
-                                            color: AppTheme.badgeCoral,
-                                            borderRadius: BorderRadius.all(Radius.circular(10)),
-                                          ),
-                                          child: Text(
-                                            '${conv.unreadCount}',
-                                            style: TextStyle(
-                                              color: theme.colorScheme.onPrimary,
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              ),
-                              ),
-                            );
-                          },
+                        final isArabic = Localizations.localeOf(context).languageCode == 'ar';
+                        final rows = [
+                          for (final conv in chats)
+                            EditorialChatRow(
+                              id: conv.id,
+                              name: contactMap[conv.id]?.privateNickname ?? conv.title,
+                              preview: conv.lastMessagePreview.isEmpty
+                                  ? (isArabic ? 'محادثة مشفرة من الطرف إلى الطرف' : 'End-to-end encrypted chat')
+                                  : conv.lastMessagePreview,
+                              timestamp: conv.lastMessageAt,
+                              unreadCount: conv.unreadCount,
+                            ),
+                        ];
+                        final unread = chats.where((c) => c.unreadCount > 0).length;
+                        return EditorialChatList(
+                          rows: rows,
+                          title: isArabic ? 'المحادثات' : 'Chats',
+                          dateline: DateFormat('EEEE · d MMMM')
+                              .format(DateTime.now())
+                              .toUpperCase(),
+                          countLine: isArabic
+                              ? '${chats.length} محادثة · $unread غير مقروءة'
+                              : '${chats.length} ${chats.length == 1 ? 'conversation' : 'conversations'} · $unread unread',
+                          onTap: (i) => _openConversation(me, chats[i]),
+                          onLongPress: (i) => _showChatActions(me, chats[i]),
+                          scrollController: null,
+                          onNewChat: () => _startChat(context),
                         );
                       },
                     );
@@ -913,87 +836,119 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   }
 }
 
-/// Small green presence dot; loads peer presence once (Supabase last_seen).
-class _PresenceDot extends ConsumerStatefulWidget {
-  const _PresenceDot({required this.peerUid});
-  final String peerUid;
+/// First run: quiet editorial type, one line, then starter prompts, then the
+/// same New chat action the list header carries.
+///
+/// Ported from the harness design rather than copied: the harness hard-coded
+/// "FRIDAY, 4 DECEMBER" and its prompt rows only filled a dummy composer. Here
+/// the date comes from the clock, and a prompt opens a real thread with the
+/// sentence already in the composer, focused and unsent.
+class _FirstRunEmpty extends StatelessWidget {
+  const _FirstRunEmpty({required this.onStart, required this.onPrompt});
 
-  @override
-  ConsumerState<_PresenceDot> createState() => _PresenceDotState();
-}
+  final VoidCallback onStart;
 
-class _PresenceDotState extends ConsumerState<_PresenceDot> {
-  bool _online = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final online = await ref.read(relayRepositoryProvider).isPeerOnline(widget.peerUid);
-      if (mounted) setState(() => _online = online);
-    } catch (_) {}
-  }
+  /// Called with the fuller sentence a prompt row fills the composer with.
+  final void Function(String fill) onPrompt;
 
   @override
   Widget build(BuildContext context) {
-    if (!_online) return const SizedBox.shrink();
-    return Container(
-      width: 13,
-      height: 13,
-      decoration: BoxDecoration(
-        color: AppTheme.accentGreen,
-        shape: BoxShape.circle,
-        border: Border.all(color: Theme.of(context).scaffoldBackgroundColor, width: 2),
-      ),
+    final t = EditorialTokens.of(context);
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final soft = t.ink.withValues(alpha: EditorialTokens.previewOpacity);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            EditorialTokens.rowPaddingH,
+            20,
+            EditorialTokens.rowPaddingH,
+            18,
+          ),
+          child: Text(
+            ar ? 'ابدأ بشخص واحد.' : 'Start with one person.',
+            style: TextStyle(fontSize: 16, color: soft),
+          ),
+        ),
+        for (final prompt in starterPrompts)
+          StarterPromptRow(
+            label: prompt.label(ar),
+            tokens: t,
+            onTap: () => onPrompt(prompt.fill(ar)),
+          ),
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            EditorialTokens.rowPaddingH - 4,
+            22,
+            EditorialTokens.rowPaddingH,
+            18,
+          ),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: NewChatAction(
+              onTap: onStart,
+              accent: t.accent,
+              underlined: true,
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(
+            EditorialTokens.rowPaddingH,
+            0,
+            EditorialTokens.rowPaddingH,
+            0,
+          ),
+          child: Text(
+            ar ? 'مشفّرة من الطرف إلى الطرف' : 'END-TO-END ENCRYPTED',
+            style: TextStyle(
+              fontSize: 11,
+              letterSpacing: 1.6,
+              fontWeight: FontWeight.w700,
+              color: soft,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
-/// One-time staggered entrance for chat tiles (spring slide + fade).
-class _EntranceTile extends StatefulWidget {
-  const _EntranceTile({super.key, required this.child});
-  final Widget child;
+/// A filtered, archived or locked list with nothing in it: the reason, no CTA.
+class _EmptyNote extends StatelessWidget {
+  const _EmptyNote({required this.icon, required this.message});
 
-  @override
-  State<_EntranceTile> createState() => _EntranceTileState();
-}
-
-class _EntranceTileState extends State<_EntranceTile>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 420),
-    )..forward();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
+  final IconData icon;
+  final String message;
 
   @override
   Widget build(BuildContext context) {
-    final curve = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack);
-    return AnimatedBuilder(
-      animation: curve,
-      child: widget.child,
-      builder: (context, child) {
-        final v = curve.value.clamp(0.0, 1.0);
-        return Opacity(
-          opacity: v,
-          child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: child),
-        );
-      },
+    final t = EditorialTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        EditorialTokens.rowPaddingH,
+        28,
+        EditorialTokens.rowPaddingH,
+        0,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 28, color: t.ink.withValues(alpha: 0.35)),
+          const SizedBox(height: 12),
+          Text(
+            message,
+            style: TextStyle(
+              fontSize: 15.5,
+              height: 1.4,
+              color: t.ink.withValues(alpha: EditorialTokens.previewOpacity),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -46,6 +46,39 @@ jobs:
       # time via --dart-define from GitHub Secrets. Empty fallbacks are safe:
       # the app shows polite "service unavailable" messages when a backend is
       # not configured, and never bundles Gemini/R2 server secrets.
+      # Flutter GPU is opt-in on Android through the manifest. Without this key
+      # liquid_glass_renderer falls back to FakeGlass, which reads as plain blur
+      # on every device. The CLI flag does not work on Android; only the
+      # meta-data does, and a missing or misspelled key silently defaults false.
+      - name: Enable Impeller and Flutter GPU in the Android manifest
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          # The package name stays com.example.chat_pro, the applicationId the
+          # generated project has always produced and the one shipped APKs use.
+          grep -q 'applicationId = "com.example.chat_pro"' android/app/build.gradle.kts || {
+            echo "::error title=android package::generated applicationId is not com.example.chat_pro"
+            grep -n 'applicationId' android/app/build.gradle.kts || true
+            exit 1
+          }
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          xml = manifest.read_text()
+          keys = [
+              '        <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="true" />',
+              '        <meta-data android:name="io.flutter.embedding.android.EnableFlutterGPU" android:value="true" />',
+          ]
+          if 'EnableFlutterGPU' in xml:
+              print('Flutter GPU already enabled in the generated manifest')
+          else:
+              if '</application>' not in xml:
+                  raise SystemExit('generated manifest has no </application>')
+              block = chr(10).join(keys) + chr(10)
+              manifest.write_text(xml.replace('</application>', block + '    </application>', 1))
+              print('Inserted EnableImpeller + EnableFlutterGPU')
+          PY
+          grep -nE 'EnableImpeller|EnableFlutterGPU' android/app/src/main/AndroidManifest.xml
       - name: Report backend configuration (Clerk / Supabase / Sentry)
         shell: bash
         env:
@@ -201,6 +234,20 @@ jobs:
             exit "$build_status"
           fi
 
+      - name: Assert Flutter GPU is enabled in the merged manifest
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          merged=$(find build/app/intermediates -name AndroidManifest.xml -path '*release*' 2>/dev/null | head -n 1)
+          if [ -z "$merged" ]; then
+            echo "::error title=flutter gpu::no merged release manifest found; the build output layout changed"
+            exit 1
+          fi
+          echo "merged manifest: $merged"
+          grep -nE 'EnableImpeller|EnableFlutterGPU' "$merged" || {
+            echo "::error title=flutter gpu::EnableFlutterGPU missing from the merged manifest; glass falls back to FakeGlass"
+            exit 1
+          }
       # Print the release signing fingerprints (useful when enabling native
       # Google OAuth in the Clerk dashboard for release builds).
       - name: Print APK signing fingerprints

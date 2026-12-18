@@ -53,6 +53,39 @@ jobs:
           fi
           python3 tool/configure_android_release.py
 
+      # Flutter GPU is opt-in on Android through the manifest. Without this key
+      # liquid_glass_renderer falls back to FakeGlass, which reads as plain blur
+      # on every device. The CLI flag does not work on Android; only the
+      # meta-data does, and a missing or misspelled key silently defaults false.
+      - name: Enable Impeller and Flutter GPU in the Android manifest
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          # The package name stays com.example.chat_pro, the applicationId the
+          # generated project has always produced and the one shipped APKs use.
+          grep -q 'applicationId = "com.example.chat_pro"' android/app/build.gradle.kts || {
+            echo "::error title=android package::generated applicationId is not com.example.chat_pro"
+            grep -n 'applicationId' android/app/build.gradle.kts || true
+            exit 1
+          }
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path('android/app/src/main/AndroidManifest.xml')
+          xml = manifest.read_text()
+          keys = [
+              '        <meta-data android:name="io.flutter.embedding.android.EnableImpeller" android:value="true" />',
+              '        <meta-data android:name="io.flutter.embedding.android.EnableFlutterGPU" android:value="true" />',
+          ]
+          if 'EnableFlutterGPU' in xml:
+              print('Flutter GPU already enabled in the generated manifest')
+          else:
+              if '</application>' not in xml:
+                  raise SystemExit('generated manifest has no </application>')
+              block = chr(10).join(keys) + chr(10)
+              manifest.write_text(xml.replace('</application>', block + '    </application>', 1))
+              print('Inserted EnableImpeller + EnableFlutterGPU')
+          PY
+          grep -nE 'EnableImpeller|EnableFlutterGPU' android/app/src/main/AndroidManifest.xml
       - name: Install dependencies
         working-directory: ./flutter_app
         run: flutter pub get

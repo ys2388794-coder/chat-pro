@@ -11,6 +11,13 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
+
+  # iOS 27-style liquid glass: real bevel refraction on Flutter GPU.
+  # Pinned exactly: 1.0.0-dev.0 rewrote the API without deprecations, and
+  # 1.0.0-dev.2 caps Dart at <3.14.0, which a current stable toolchain rejects.
+  liquid_glass_renderer: 1.0.0-dev.3
+  flutter_gpu:
+    sdk: flutter
   intl: any
 
   # Clerk (auth via REST + OAuth), Supabase (PostgreSQL + Realtime), Sentry.
@@ -81,10 +88,15 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   generate: true
+  # The liquid-glass shaders and the Flutter GPU geometry bundle ship with
+  # liquid_glass_renderer; the app no longer lists a shaders: section.
   assets:
     - assets/images/
     - assets/stickers/
     - assets/avatars/
+    # OFL-licensed Inter faces used by AppTheme + tests. Bundled so tests never
+    # fetch fonts from the network (see test/flutter_test_config.dart).
+    - assets/google_fonts/
 flutter_launcher_icons:
   android: true
   ios: false

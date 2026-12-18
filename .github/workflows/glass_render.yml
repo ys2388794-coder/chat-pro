@@ -1,0 +1,149 @@
+name: Liquid glass checks
+
+# Verifies the package renderer integration on every PR:
+#  * analyzer errors fail the job (same policy as build_apk.yml),
+#  * the full unit + widget suite runs,
+#  * a Linux desktop build proves the build hook compiles the Flutter GPU
+#    shader bundle and that the app still compiles where real glass cannot run.
+#
+# Real refraction needs Impeller + Flutter GPU on a physical device, which a
+# GitHub runner does not have; the widget tests exercise the FakeGlass path and
+# the visible fallback chip instead. This workflow is read-only.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      # The release build links the full desktop embedder, including the
+      # gstreamer plugins the video-note path pulls in, so install them here
+      # rather than discovering them at link time.
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev \
+            liblzma-dev libstdc++-12-dev libglu1-mesa \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libsecret-1-dev \
+            libcurl4-openssl-dev
+
+      # The pinned liquid_glass_renderer carries a Dart SDK lower/upper bound and
+      # a Flutter GPU build hook, so report both tool versions and prove the
+      # resolution instead of letting a solver failure look like a code error.
+      - name: Toolchain and dependency resolution
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          flutter --version
+          dart --version
+          flutter pub get
+          grep -A2 '^  liquid_glass_renderer:' pubspec.lock
+
+      # Only the Linux desktop runner needs a platform project: the repo ships
+      # android/, ios/ and linux/ only in generated form.
+      - name: Generate the Linux desktop project
+        working-directory: ./flutter_app
+        shell: bash
+        run: flutter create --platforms=linux --project-name chat_pro .
+
+      - name: Generate code (drift database, l10n)
+        working-directory: ./flutter_app
+        run: |
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyze
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings > /tmp/analyze.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/analyze.log
+          if grep -E '^[[:space:]]*error[[:space:]]*•' /tmp/analyze.log > /tmp/analyze-errors.log; then
+            head -n 40 /tmp/analyze-errors.log | while IFS= read -r line; do
+              echo "::error title=analyze::${line}"
+            done
+            exit 1
+          fi
+          echo "Analyzer exit $status but no error-level diagnostics."
+
+      # The suite runs one file per step, so a failure points at the file
+      # instead of a flattened 400-line tail (the job logs are not always
+      # downloadable). All files always run; the job fails at the end.
+      - name: Unit + widget tests
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          failed=""
+          mkdir -p /tmp/test-logs
+          for f in $(find test -name '*_test.dart' | sort); do
+            name=$(echo "$f" | tr '/' '_')
+            echo "::group::$f"
+            flutter test --no-pub --reporter expanded "$f" > "/tmp/test-logs/${name}.log" 2>&1
+            status=$?
+            tail -n 40 "/tmp/test-logs/${name}.log"
+            echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              failed="$failed $f"
+              echo "::error title=failing-test::$f"
+              # Annotations are capped at 10 per step, so spend all ten on the
+              # first traceback in the file, chunked, instead of one line each.
+              grep -nE '\[E\]' "/tmp/test-logs/${name}.log" | head -n 3 | while IFS= read -r line; do
+                echo "::error title=$f::which test -> ${line}"
+              done
+              awk '/EXCEPTION CAUGHT|following assertion was thrown|overflowed by|TestFailure/ {p=1} p' "/tmp/test-logs/${name}.log" \
+                | head -n 26 \
+                | cut -c1-240 \
+                | head -n 10 | while IFS= read -r line; do
+                echo "::error title=$f::${line:-（blank）}"
+              done
+            fi
+          done
+          if [ -n "$failed" ]; then
+            echo "::error title=failing-tests::${failed# }"
+            exit 1
+          fi
+          echo "Every test file passed."
+
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs
+          path: /tmp/test-logs
+          if-no-files-found: ignore
+
+      - name: Build Linux release (shader bundle + compile check)
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          flutter build linux --release > /tmp/build.log 2>&1
+          status=$?
+          set -e
+          tail -n 60 /tmp/build.log
+          if [ "$status" -ne 0 ]; then
+            grep -nB2 -A4 -E 'CMake Error|error:|Error:|FAILURE|Exception' /tmp/build.log \
+              | head -n 10 | cut -c1-240 | while IFS= read -r line; do
+              echo "::error title=build::${line:-（blank）}"
+            done
+            exit 1
+          fi
+          ls -la build/linux/x64/release/bundle/lib | head
