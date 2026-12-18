@@ -2538,7 +2538,6 @@ class _EmptyThread extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = EditorialTokens.of(context);
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     return ListView(
       // Scrollable even with one line, so the pull-to-refresh above still
