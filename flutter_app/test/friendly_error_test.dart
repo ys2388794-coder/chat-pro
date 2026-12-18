@@ -7,12 +7,17 @@ void main() {
   group('friendlyErrorMessage', () {
     test('backend-unavailable shows its exact reason, never a catch-all', () {
       final withReason = friendlyErrorMessage(
-        const BackendUnavailableException('Auth network error: SocketException: failed host lookup'),
+        const BackendUnavailableException(
+          'Auth network error: SocketException: failed host lookup',
+        ),
         isArabic: false,
       );
       // Network failures map to the friendly offline message (EN/AR).
       expect(withReason, contains('offline'));
-      expect(withReason, isNot(contains('Cloud service is currently unavailable')));
+      expect(
+        withReason,
+        isNot(contains('Cloud service is currently unavailable')),
+      );
 
       final bare = friendlyErrorMessage(
         const BackendUnavailableException(),
@@ -70,7 +75,10 @@ void main() {
         friendlyErrorMessage(TimeoutException('slow'), isArabic: false),
         contains('timed out'),
       );
-      final generic = friendlyErrorMessage(StateError('weird internals'), isArabic: false);
+      final generic = friendlyErrorMessage(
+        StateError('weird internals'),
+        isArabic: false,
+      );
       expect(generic, contains('weird internals'));
       expect(generic, isNot(contains('Something went wrong')));
     });
@@ -80,5 +88,30 @@ void main() {
       expect(friendlyErrorMessage(e, isArabic: false), 'Hello');
       expect(friendlyErrorMessage(e, isArabic: true), 'مرحباً');
     });
+  });
+
+  test('a release build never shows a technical reason or an env-var name', () {
+    final previous = showTechnicalErrors;
+    showTechnicalErrors = false;
+    addTearDown(() => showTechnicalErrors = previous);
+
+    final backend = friendlyErrorMessage(
+      const BackendUnavailableException(
+        'Supabase fetchMessages failed: SocketException',
+      ),
+      isArabic: false,
+    );
+    expect(backend, isNot(contains('SocketException')));
+    expect(backend, isNot(contains('SUPABASE_URL')));
+
+    final unknown = friendlyErrorMessage(
+      StateError('type Null is not a subtype'),
+      isArabic: false,
+    );
+    expect(unknown, isNot(contains('StateError')));
+    expect(unknown, isNot(contains('subtype')));
+
+    final arabic = friendlyErrorMessage(StateError('boom'), isArabic: true);
+    expect(arabic, 'حصلت مشكلة غير متوقعة. حاول مرة أخرى.');
   });
 }

@@ -1,5 +1,15 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
+
+/// Whether a technical reason may reach the screen.
+///
+/// True in a debug build, where the person looking at the screen is the
+/// developer who needs the exact cause, and false in a release build, where a
+/// raw exception or an env-var name is noise. A variable rather than a constant
+/// so the tests can check both faces of the same function.
+bool showTechnicalErrors = kDebugMode;
+
 /// Raised when the backend (Supabase / storage) cannot be reached
 /// or is not configured yet. [reason] carries the exact underlying cause
 /// (network exception, missing config, HTTP failure) and is shown to the
@@ -10,8 +20,7 @@ class BackendUnavailableException implements Exception {
   final String reason;
 
   @override
-  String toString() =>
-      reason.isEmpty ? 'BackendUnavailableException' : reason;
+  String toString() => reason.isEmpty ? 'BackendUnavailableException' : reason;
 }
 
 /// Raised when the built-in assistant cannot answer: the call failed, came
@@ -58,8 +67,13 @@ class UserFacingException implements Exception {
 /// server, [serverMessage] holds the exact server `message` and [httpStatus] the HTTP status — both are displayed to
 /// the user verbatim so failures are crystal clear.
 class AuthFailure implements Exception {
-  const AuthFailure(this.code,
-      [this.detail = '', this.serverMessage, this.httpStatus, this.paramName]);
+  const AuthFailure(
+    this.code, [
+    this.detail = '',
+    this.serverMessage,
+    this.httpStatus,
+    this.paramName,
+  ]);
 
   final String code;
   final String detail;
@@ -106,9 +120,16 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
           ? 'انتهت مهلة الاتصال بالخادم. حاول مرة أخرى.'
           : 'The connection to the server timed out. Please try again.';
     }
-    return reason.isNotEmpty
-        ? reason
-        : 'Backend is not configured for this build (missing SUPABASE_URL / SUPABASE_ANON_KEY).';
+    // A release build never prints the technical reason on a screen: the
+    // developer detail stays in debug builds and in the Sentry report.
+    if (showTechnicalErrors) {
+      return reason.isNotEmpty
+          ? reason
+          : 'Backend is not configured for this build (missing SUPABASE_URL / SUPABASE_ANON_KEY).';
+    }
+    return isArabic
+        ? 'تعذّر إتمام الطلب الآن. حاول مرة أخرى.'
+        : 'We could not complete that request just now. Please try again.';
   }
   if (error is TimeoutException) {
     return isArabic
@@ -117,10 +138,11 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
   }
 
   final code = error is AuthFailure ? error.code.toLowerCase() : '';
-  final text = ('${error.toString()} '
-          '${error is AuthFailure ? error.detail : ''} '
-          '${error is AuthFailure ? (error.serverMessage ?? '') : ''}')
-      .toLowerCase();
+  final text =
+      ('${error.toString()} '
+              '${error is AuthFailure ? error.detail : ''} '
+              '${error is AuthFailure ? (error.serverMessage ?? '') : ''}')
+          .toLowerCase();
 
   bool has(String needle) => code.contains(needle) || text.contains(needle);
 
@@ -133,7 +155,8 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
   }
 
   // Google sign-in is still being set up on the server.
-  if (has('oauth') && (has('not_configured') || has('not enabled') || has('disabled'))) {
+  if (has('oauth') &&
+      (has('not_configured') || has('not enabled') || has('disabled'))) {
     return isArabic
         ? 'تسجيل الدخول عبر جوجل غير مفعّل حالياً، يمكنك الدخول بالبريد الإلكتروني وكلمة المرور.'
         : 'Google Sign-In is currently being configured. Please sign in with Email and password.';
@@ -141,7 +164,8 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
 
   // Errors about the username field are never email errors: decide them
   // from the error code / param_name before any loose text matching.
-  final isUsernameField = error is AuthFailure &&
+  final isUsernameField =
+      error is AuthFailure &&
       (error.paramName == 'username' || code.startsWith('form_username'));
   if (isUsernameField) {
     if (code == 'form_identifier_exists' || code == 'username_taken') {
@@ -153,8 +177,8 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
     return detail.isNotEmpty
         ? '$detail (username)'
         : (isArabic
-            ? 'اسم المستخدم غير مقبول.'
-            : 'That username was not accepted.');
+              ? 'اسم المستخدم غير مقبول.'
+              : 'That username was not accepted.');
   }
 
   // A stale active session is not "email already registered".
@@ -206,14 +230,22 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
   }
 
   // verification code expired.
-  if (has('form_code_expired') || has('otp_expired') || has('code') && has('expired') || has('verification') && has('expired')) {
+  if (has('form_code_expired') ||
+      has('otp_expired') ||
+      has('code') && has('expired') ||
+      has('verification') && has('expired')) {
     return isArabic
         ? 'انتهت صلاحية رمز التحقق. اطلب رمزاً جديداً وحاول مرة أخرى.'
         : 'That verification code has expired. Request a new code and try again.';
   }
 
   // rate limited (HTTP 429 / too many attempts).
-  if (has('too_many') || has('rate_limit') || has('over_request_rate_limit') || has('over_email_send_rate_limit') || has('rate limit') || has('429')) {
+  if (has('too_many') ||
+      has('rate_limit') ||
+      has('over_request_rate_limit') ||
+      has('over_email_send_rate_limit') ||
+      has('rate limit') ||
+      has('429')) {
     return isArabic
         ? 'محاولات كثيرة جداً. انتظر قليلاً ثم حاول مرة أخرى.'
         : 'Too many attempts. Please wait a moment and try again.';
@@ -240,7 +272,9 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'That username is not valid. Use letters and numbers only (3–24 characters).';
   }
 
-  if (has('form_code_incorrect') || has('otp_incorrect') || has('verification') && has('incorrect')) {
+  if (has('form_code_incorrect') ||
+      has('otp_incorrect') ||
+      has('verification') && has('incorrect')) {
     return isArabic
         ? 'رمز التحقق غير صحيح. تحقق من بريدك وحاول مجدداً.'
         : 'That verification code is incorrect. Check your email and try again.';
@@ -277,6 +311,10 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : '${error.serverMessage} (HTTP $status)';
   }
 
-  // Anything else: surface the exact exception so the failure is clear.
-  return error.toString();
+  // Anything else: a plain sentence for people. The exact exception is in the
+  // debug build and in the Sentry report, never on a release screen.
+  if (showTechnicalErrors) return error.toString();
+  return isArabic
+      ? 'حصلت مشكلة غير متوقعة. حاول مرة أخرى.'
+      : 'Something unexpected went wrong. Please try again.';
 }
