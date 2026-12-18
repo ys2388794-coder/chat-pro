@@ -72,7 +72,7 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
     lightDirection: Offset(-0.6, -0.8),
     // ~92% opaque lavender-tinted white: keeps onSurface text at 4.5:1+ on the
     // light #F0F2F5 canvas while the rim still refracts.
-    tint: Color(0xE8101418),
+    tint: Color(0xE812161D),
     rim: Color(0x99E6EAF2),
     flatSurface: DarkTrust.surface,
     flatOutline: DarkTrust.hairline,
@@ -88,7 +88,7 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
     lightDirection: Offset(-0.6, -0.8),
     // ~91% opaque slate: matches the #0B141A canvas family and keeps white /
     // onSurface text crisp over the glass.
-    tint: Color(0xE8101418),
+    tint: Color(0xE812161D),
     rim: Color(0x99E6EAF2),
     flatSurface: DarkTrust.surface,
     flatOutline: DarkTrust.hairline,

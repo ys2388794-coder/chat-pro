@@ -727,7 +727,7 @@ class DarkTrustMessageBubble extends StatelessWidget {
                 ? const RadialGradient(
                     center: Alignment.bottomRight,
                     radius: 1.1,
-                    colors: [DarkTrust.accentGlow, Color(0x00101418)],
+                    colors: [DarkTrust.accentGlow, Color(0x0012161D)],
                   )
                 : null,
           ),

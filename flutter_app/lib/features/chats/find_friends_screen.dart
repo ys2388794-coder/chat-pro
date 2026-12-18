@@ -358,7 +358,9 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
         children: [
           if (username.isNotEmpty)
             Text(
-              '@$username',
+              // LRM keeps the @ on the left of the handle in an RTL paragraph,
+              // where a neutral mark would otherwise jump to the end.
+              '\u200E@$username',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: editorialPreviewStyle(t),

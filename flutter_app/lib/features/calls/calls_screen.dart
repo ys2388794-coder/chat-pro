@@ -562,9 +562,11 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                         avatar: p.avatar,
                         title: p.name,
                         subtitle: Text(
+                          // LRM keeps the @ on the left of the handle in an RTL
+                          // paragraph, where a neutral mark jumps to the end.
                           p.username.isEmpty
                               ? (ar ? 'جهة اتصال' : 'Contact')
-                              : '@${p.username}',
+                              : '\u200E@${p.username}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: editorialPreviewStyle(t),

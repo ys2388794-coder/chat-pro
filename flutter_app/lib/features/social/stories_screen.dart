@@ -86,7 +86,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
     String audience = 'contacts'; // contacts | except | only
     final audienceUids = <String>{};
     String fontStyleKey = 'default';
-    String bgHex = '#0B1220';
+    String bgHex = '#080A0E';
     final contacts = await ref.read(appDatabaseProvider).contactsDao.watchContacts(me.uid).first;
     if (!mounted) return;
 
@@ -149,7 +149,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
               const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
-                children: ['#0B1220', '#101418', '#00D1A9'].map((hex) {
+                children: ['#080A0E', '#12161D', '#00D1A9'].map((hex) {
                   return ChoiceChip(
                     label: Text(hex),
                     selected: bgHex == hex,

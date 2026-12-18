@@ -6,8 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   group('brand palette consistency', () {
     test('the five Dark Trust values are the only hues', () {
-      expect(DarkTrust.canvas, const Color(0xFF0B1220));
-      expect(DarkTrust.surface, const Color(0xFF101418));
+      expect(DarkTrust.canvas, const Color(0xFF080A0E));
+      expect(DarkTrust.surface, const Color(0xFF12161D));
       expect(DarkTrust.accent, const Color(0xFF00D1A9));
       expect(DarkTrust.text, const Color(0xFFE6EAF2));
       expect(DarkTrust.danger, const Color(0xFFFF5C5C));
