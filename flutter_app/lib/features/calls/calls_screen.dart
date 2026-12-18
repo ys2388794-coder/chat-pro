@@ -456,7 +456,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
             slivers: [
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(14, 8, 14, 4),
+                  padding: const EdgeInsetsDirectional.fromSTEB(14, 2, 14, 2),
                   child: Row(
                     children: [
                       Expanded(
@@ -560,6 +560,7 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
                       final p = _peers[i];
                       return EditorialRow(
                         avatar: p.avatar,
+                        seed: p.peerUid,
                         title: p.name,
                         subtitle: Text(
                           // LRM keeps the @ on the left of the handle in an RTL
@@ -614,50 +615,92 @@ class _CallsScreenState extends ConsumerState<CallsScreen> {
       'cancelled' || 'canceled' => ar ? 'أُلغيت' : 'Cancelled',
       _ => null,
     };
-    final detail = [
-      if (created != null) _whenLabel(created),
-      if (statusWord != null)
-        statusWord
-      else if (!missed && sec > 0)
-        _durationLabel(sec),
-    ].join(' · ');
+    final detail =
+        statusWord ?? ((!missed && sec > 0) ? _durationLabel(sec) : null);
     final name = _nameFor(other);
     final avatar = _profiles[other]?['avatar'] as String? ?? '';
+    final typeLabel = kind == 'video'
+        ? (ar ? 'فيديو' : 'Video')
+        : (ar ? 'صوت' : 'Voice');
 
     return EditorialRow(
       avatar: avatar,
+      seed: other,
       title: name,
       // An unanswered incoming call is the one row that earns the danger colour.
       titleColor: missed && !outgoing ? DarkTrust.danger : null,
       showDivider: !last,
-      subtitle: Row(
-        children: [
-          Icon(
-            outgoing ? Icons.call_made_rounded : Icons.call_received_rounded,
-            size: 15,
-            color: missed ? DarkTrust.danger : t.accent,
-          ),
-          const SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              detail,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: editorialPreviewStyle(t),
+      subtitle: detail == null
+          ? null
+          : Row(
+              children: [
+                Icon(
+                  outgoing
+                      ? Icons.call_made_rounded
+                      : Icons.call_received_rounded,
+                  size: 14,
+                  color: missed ? DarkTrust.danger : t.accent,
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    detail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: editorialPreviewStyle(t),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
-      trailing: IconButton(
-        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-        tooltip: kind == 'video'
+      // Time and call type share one fixed column, so the eye reads name, then
+      // time, then type. The column is the control: tapping it starts that call,
+      // which is what the lone far-edge icon used to do.
+      trailing: Semantics(
+        button: true,
+        label: kind == 'video'
             ? (ar ? 'مكالمة فيديو' : 'Video call')
             : (ar ? 'اتصال' : 'Call'),
-        icon: Icon(
-          kind == 'video' ? Icons.videocam_rounded : Icons.call_rounded,
-          color: t.ink,
+        child: InkWell(
+          onTap: () => _startCall(other, kind),
+          borderRadius: BorderRadius.circular(8),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 68, minHeight: 48),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  created == null ? '' : _whenLabel(created),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: editorialMetaStyle(t),
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      kind == 'video'
+                          ? Icons.videocam_rounded
+                          : Icons.call_rounded,
+                      size: 14,
+                      color: t.inkFaint,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      typeLabel,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.1,
+                        color: t.inkFaint,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
         ),
-        onPressed: () => _startCall(other, kind),
       ),
     );
   }
