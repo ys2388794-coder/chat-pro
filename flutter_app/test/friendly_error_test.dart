@@ -10,7 +10,8 @@ void main() {
         const BackendUnavailableException('Clerk network error: SocketException: failed host lookup'),
         isArabic: false,
       );
-      expect(withReason, contains('SocketException'));
+      // Network failures map to the friendly offline message (EN/AR).
+      expect(withReason, contains('offline'));
       expect(withReason, isNot(contains('Cloud service is currently unavailable')));
 
       final bare = friendlyErrorMessage(
@@ -21,7 +22,20 @@ void main() {
       expect(bare, isNot(contains('Cloud service is currently unavailable')));
     });
 
-    test('exact Clerk API error is shown verbatim with HTTP status', () {
+    test('unmapped Clerk API error is shown verbatim with HTTP status', () {
+      final msg = friendlyErrorMessage(
+        const AuthFailure(
+          'some_unmapped_error',
+          'Something odd.',
+          'Clerk said something unusual.',
+          422,
+        ),
+        isArabic: false,
+      );
+      expect(msg, 'Clerk said something unusual. (HTTP 422)');
+    });
+
+    test('known Clerk codes map to friendly messages even with API text', () {
       final msg = friendlyErrorMessage(
         const AuthFailure(
           'form_password_incorrect',
@@ -31,7 +45,7 @@ void main() {
         ),
         isArabic: false,
       );
-      expect(msg, 'Your password was incorrect. Please try again. (HTTP 422)');
+      expect(msg, contains('Incorrect email or password'));
     });
 
     test('maps Clerk wrong-password code when no API message is attached', () {
@@ -54,7 +68,7 @@ void main() {
     test('unknown errors surface the exact exception text', () {
       expect(
         friendlyErrorMessage(TimeoutException('slow'), isArabic: false),
-        contains('TimeoutException'),
+        contains('timed out'),
       );
       final generic = friendlyErrorMessage(StateError('weird internals'), isArabic: false);
       expect(generic, contains('weird internals'));
