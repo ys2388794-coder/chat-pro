@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/theme/editorial_tokens.dart';
+import '../../core/widgets/editorial_rows.dart';
 
 /// Editorial presentation of the chat list.
 ///
@@ -64,34 +64,42 @@ class EditorialChatList extends StatelessWidget {
       child: Stack(
         children: [
           CustomScrollView(
-        controller: scrollController,
-        // Always scrollable: the list is what the chat screen's pull-to-refresh
-        // attaches to, and an empty or short list must still accept the pull.
-        physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [
-          if (leading != null)
-            SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(bottom: 4), child: leading)),
-          const SliverToBoxAdapter(child: SizedBox(height: 4)),
-          if (rows.isEmpty)
-            SliverFillRemaining(hasScrollBody: false, child: empty ?? const SizedBox.shrink())
-          else
-            SliverList.builder(
-              itemCount: rows.length,
-              itemBuilder: (context, i) => EditorialChatTile(
-                key: ValueKey('editorial-chat-${rows[i].id}'),
-                row: rows[i],
-                showDivider: i < rows.length - 1,
-                tokens: t,
-                onTap: () => onTap(i),
-                onLongPress: () => onLongPress(i),
+            controller: scrollController,
+            // Always scrollable: the list is what the chat screen's pull-to-refresh
+            // attaches to, and an empty or short list must still accept the pull.
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              if (leading != null)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: leading,
+                  ),
+                ),
+              const SliverToBoxAdapter(child: SizedBox(height: 4)),
+              if (rows.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: empty ?? const SizedBox.shrink(),
+                )
+              else
+                SliverList.builder(
+                  itemCount: rows.length,
+                  itemBuilder: (context, i) => EditorialChatTile(
+                    key: ValueKey('editorial-chat-${rows[i].id}'),
+                    row: rows[i],
+                    showDivider: i < rows.length - 1,
+                    tokens: t,
+                    onTap: () => onTap(i),
+                    onLongPress: () => onLongPress(i),
+                  ),
+                ),
+              // Rows scroll under the floating glass dock.
+              const SliverToBoxAdapter(
+                child: SizedBox(height: EditorialTokens.listBottomPadding),
               ),
-            ),
-          // Rows scroll under the floating glass dock.
-          const SliverToBoxAdapter(
-            child: SizedBox(height: EditorialTokens.listBottomPadding),
+            ],
           ),
-        ],
-      ),
           // Rows fade under the composer instead of being cut in half by it.
           Positioned(
             left: 0,
@@ -104,11 +112,7 @@ class EditorialChatList extends StatelessWidget {
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
-                    colors: [
-                      t.paper.withValues(alpha: 0),
-                      t.paper,
-                      t.paper,
-                    ],
+                    colors: [t.paper.withValues(alpha: 0), t.paper, t.paper],
                     stops: const [0, 0.32, 1],
                   ),
                 ),
@@ -181,7 +185,7 @@ class EditorialChatTile extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  _TileAvatar(photoUrl: row.photoUrl, tokens: tokens),
+                  EditorialAvatarTile(value: row.photoUrl),
                   const SizedBox(width: 14),
                   Expanded(
                     child: Column(
@@ -227,13 +231,24 @@ class EditorialChatTile extends StatelessWidget {
                       if (row.unread) ...[
                         const SizedBox(height: 6),
                         Container(
-                          constraints: const BoxConstraints(minWidth: 22, minHeight: 22),
+                          constraints: const BoxConstraints(
+                            minWidth: 22,
+                            minHeight: 22,
+                          ),
                           padding: const EdgeInsets.symmetric(horizontal: 6),
                           alignment: Alignment.center,
-                          decoration: BoxDecoration(color: tokens.accent, shape: BoxShape.rectangle, borderRadius: BorderRadius.circular(11)),
+                          decoration: BoxDecoration(
+                            color: tokens.accent,
+                            shape: BoxShape.rectangle,
+                            borderRadius: BorderRadius.circular(11),
+                          ),
                           child: Text(
                             '${row.unreadCount}',
-                            style: TextStyle(color: tokens.paper, fontSize: 12.5, fontWeight: FontWeight.w700),
+                            style: TextStyle(
+                              color: tokens.paper,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                       ],
@@ -242,7 +257,11 @@ class EditorialChatTile extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 10),
-              if (showDivider) Container(height: 0.5, color: tokens.ruleInk.withValues(alpha: 0.12)),
+              if (showDivider)
+                Container(
+                  height: 0.5,
+                  color: tokens.ruleInk.withValues(alpha: 0.12),
+                ),
             ],
           ),
         ),
@@ -337,9 +356,7 @@ class StarterPromptRow extends StatelessWidget {
           15,
         ),
         decoration: BoxDecoration(
-          border: Border(
-            top: BorderSide(color: tokens.ruleInk, width: 0.5),
-          ),
+          border: Border(top: BorderSide(color: tokens.ruleInk, width: 0.5)),
         ),
         child: Row(
           children: [
@@ -359,40 +376,6 @@ class StarterPromptRow extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-
-/// Rounded-square contact tile, as in the design: a photo fills it, anything
-/// else shows a person glyph on the raised surface.
-class _TileAvatar extends StatelessWidget {
-  const _TileAvatar({required this.photoUrl, required this.tokens});
-
-  final String? photoUrl;
-  final EditorialTokens tokens;
-
-  @override
-  Widget build(BuildContext context) {
-    final v = photoUrl?.trim() ?? '';
-    final isPhoto = v.startsWith('http://') || v.startsWith('https://');
-    Widget glyph() => Icon(Icons.person_outline_rounded, size: 30, color: tokens.inkFaint);
-    return Container(
-      width: 52,
-      height: 52,
-      decoration: BoxDecoration(color: tokens.surface, borderRadius: BorderRadius.circular(16)),
-      clipBehavior: Clip.antiAlias,
-      alignment: Alignment.center,
-      child: isPhoto
-          ? CachedNetworkImage(
-              imageUrl: v,
-              width: 52,
-              height: 52,
-              fit: BoxFit.cover,
-              placeholder: (_, __) => const SizedBox.shrink(),
-              errorWidget: (_, __, ___) => glyph(),
-            )
-          : (v.isNotEmpty ? Text(v, style: const TextStyle(fontSize: 26)) : glyph()),
     );
   }
 }

@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/auth/user_friendly_error.dart';
 import '../../core/db/app_database.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../settings/settings_ui.dart';
@@ -21,10 +22,12 @@ class MigrationAndImportScreen extends ConsumerStatefulWidget {
   const MigrationAndImportScreen({super.key});
 
   @override
-  ConsumerState<MigrationAndImportScreen> createState() => _MigrationAndImportScreenState();
+  ConsumerState<MigrationAndImportScreen> createState() =>
+      _MigrationAndImportScreenState();
 }
 
-class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScreen> {
+class _MigrationAndImportScreenState
+    extends ConsumerState<MigrationAndImportScreen> {
   String _status = '';
   ServerSocket? _tcpServer;
   String? _qrPayload;
@@ -45,11 +48,20 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
     );
     if (picked.isEmpty || picked.single.path == null) return;
 
-    setState(() => _status = tr(context, ar: 'جارٍ قراءة ملف واتساب...', en: 'Parsing WhatsApp export...'));
+    setState(
+      () => _status = tr(
+        context,
+        ar: 'جارٍ قراءة ملف واتساب...',
+        en: 'Parsing WhatsApp export...',
+      ),
+    );
     final file = File(picked.single.path!);
     final lines = await file.readAsLines();
-    final chatTitle = p.basenameWithoutExtension(file.path).replaceFirst('WhatsApp Chat with ', '');
-    final convId = 'wa_${chatTitle.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
+    final chatTitle = p
+        .basenameWithoutExtension(file.path)
+        .replaceFirst('WhatsApp Chat with ', '');
+    final convId =
+        'wa_${chatTitle.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '_')}';
 
     // Matches standard WhatsApp formats:
     // [12/05/2025, 14:30:10] Sender: Message OR 12/05/2025, 2:30 PM - Sender: Message
@@ -67,7 +79,9 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       if (match != null) {
         final sender = match.group(3)!.trim();
         final body = match.group(4)!.trim();
-        final isMe = sender.toLowerCase() == me.displayName.toLowerCase() || sender.toLowerCase() == 'you';
+        final isMe =
+            sender.toLowerCase() == me.displayName.toLowerCase() ||
+            sender.toLowerCase() == 'you';
 
         batch.add(
           MessagesCompanion(
@@ -79,7 +93,9 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
             type: const Value('text'),
             body: Value(body),
             deliveryStatus: const Value('delivered'),
-            createdAt: Value(DateTime.now().subtract(Duration(seconds: lines.length - count))),
+            createdAt: Value(
+              DateTime.now().subtract(Duration(seconds: lines.length - count)),
+            ),
           ),
         );
         count++;
@@ -101,14 +117,22 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       );
     }
 
-    setState(() => _status = tr(context, ar: 'تم استيراد $count رسالة من "$chatTitle" إلى القاعدة المحلية.', en: 'Imported $count messages from "$chatTitle" into local SQLite.'));
+    setState(
+      () => _status = tr(
+        context,
+        ar: 'تم استيراد $count رسالة من "$chatTitle" إلى القاعدة المحلية.',
+        en: 'Imported $count messages from "$chatTitle" into local SQLite.',
+      ),
+    );
   }
 
   // ─────────────────────────── LOCAL WI-FI / QR DEVICE MIGRATION ───────────────────────────
 
   Future<void> _startSenderServer() async {
     await _tcpServer?.close();
-    final interfaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+    final interfaces = await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+    );
     final lanIp = interfaces
         .expand((i) => i.addresses)
         .where((a) => !a.isLoopback)
@@ -116,14 +140,26 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
         .firstOrNull;
 
     if (lanIp == null) {
-      setState(() => _status = tr(context, ar: 'اتصل بشبكة Wi-Fi محلية أولًا.', en: 'Connect to a local Wi-Fi network first.'));
+      setState(
+        () => _status = tr(
+          context,
+          ar: 'اتصل بشبكة Wi-Fi محلية أولًا.',
+          en: 'Connect to a local Wi-Fi network first.',
+        ),
+      );
       return;
     }
 
     final docs = await getApplicationDocumentsDirectory();
     final dbFile = File(p.join(docs.path, 'chat_pro_v41.sqlite'));
     if (!await dbFile.exists()) {
-      setState(() => _status = tr(context, ar: 'قاعدة البيانات المحلية غير موجودة.', en: 'Local database not found.'));
+      setState(
+        () => _status = tr(
+          context,
+          ar: 'قاعدة البيانات المحلية غير موجودة.',
+          en: 'Local database not found.',
+        ),
+      );
       return;
     }
 
@@ -136,13 +172,23 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       await client.flush();
       await client.close();
       if (mounted) {
-        setState(() => _status = tr(context, ar: 'تم نقل القاعدة (${(bytes.length / 1024).toStringAsFixed(1)} KB) إلى الجهاز الجديد.', en: 'Database (${(bytes.length / 1024).toStringAsFixed(1)} KB) transferred to the new device.'));
+        setState(
+          () => _status = tr(
+            context,
+            ar: 'تم نقل القاعدة (${(bytes.length / 1024).toStringAsFixed(1)} KB) إلى الجهاز الجديد.',
+            en: 'Database (${(bytes.length / 1024).toStringAsFixed(1)} KB) transferred to the new device.',
+          ),
+        );
       }
     });
 
     setState(() {
       _qrPayload = jsonEncode({'ip': lanIp, 'port': server.port});
-      _status = tr(context, ar: 'في الانتظار على $lanIp:${server.port}. امسح هذا الرمز على جهازك الجديد.', en: 'Listening on $lanIp:${server.port}. Scan this code on your new device.');
+      _status = tr(
+        context,
+        ar: 'في الانتظار على $lanIp:${server.port}. امسح هذا الرمز على جهازك الجديد.',
+        en: 'Listening on $lanIp:${server.port}. Scan this code on your new device.',
+      );
     });
   }
 
@@ -156,8 +202,17 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
             elevation: 0,
             scrolledUnderElevation: 0,
             title: Text(
-              tr(ctx, ar: 'امسح رمز الجهاز القديم', en: 'Scan the old device code'),
-              style: TextStyle(fontSize: EditorialTokens.nameSize, fontWeight: FontWeight.w500, letterSpacing: EditorialTokens.nameTracking, color: EditorialTokens.of(ctx).ink),
+              tr(
+                ctx,
+                ar: 'امسح رمز الجهاز القديم',
+                en: 'Scan the old device code',
+              ),
+              style: TextStyle(
+                fontSize: EditorialTokens.nameSize,
+                fontWeight: FontWeight.w500,
+                letterSpacing: EditorialTokens.nameTracking,
+                color: EditorialTokens.of(ctx).ink,
+              ),
             ),
           ),
           body: MobileScanner(
@@ -176,8 +231,18 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       final ip = info['ip'] as String;
       final port = info['port'] as int;
 
-      setState(() => _status = tr(context, ar: 'جارٍ الاتصال بـ $ip:$port...', en: 'Connecting to $ip:$port...'));
-      final socket = await Socket.connect(ip, port, timeout: const Duration(seconds: 10));
+      setState(
+        () => _status = tr(
+          context,
+          ar: 'جارٍ الاتصال بـ $ip:$port...',
+          en: 'Connecting to $ip:$port...',
+        ),
+      );
+      final socket = await Socket.connect(
+        ip,
+        port,
+        timeout: const Duration(seconds: 10),
+      );
       final chunks = <int>[];
       await for (final data in socket) {
         chunks.addAll(data);
@@ -185,12 +250,25 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       await socket.close();
 
       final docs = await getApplicationDocumentsDirectory();
-      final backupFile = File(p.join(docs.path, 'migrated_chat_pro_v41.sqlite'));
+      final backupFile = File(
+        p.join(docs.path, 'migrated_chat_pro_v41.sqlite'),
+      );
       await backupFile.writeAsBytes(chunks, flush: true);
 
-      setState(() => _status = tr(context, ar: 'تم استلام نسخة (${(chunks.length / 1024).toStringAsFixed(1)} KB). أعد تشغيل التطبيق لتفعيلها.', en: 'Received ${(chunks.length / 1024).toStringAsFixed(1)} KB backup. Restart the app to mount it.'));
+      setState(
+        () => _status = tr(
+          context,
+          ar: 'تم استلام نسخة (${(chunks.length / 1024).toStringAsFixed(1)} KB). أعد تشغيل التطبيق لتفعيلها.',
+          en: 'Received ${(chunks.length / 1024).toStringAsFixed(1)} KB backup. Restart the app to mount it.',
+        ),
+      );
     } catch (e) {
-      setState(() => _status = tr(context, ar: 'فشل النقل: $e', en: 'Migration failed: $e'));
+      setState(
+        () => _status = friendlyErrorMessage(
+          e,
+          isArabic: Localizations.localeOf(context).languageCode == 'ar',
+        ),
+      );
     }
   }
 
@@ -204,14 +282,24 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
       builder: (context, snap) {
         final me = snap.data;
         return SettingsPage(
-          title: tr(context, ar: 'الاستيراد والنقل', en: 'Import and migration'),
+          title: tr(
+            context,
+            ar: 'الاستيراد والنقل',
+            en: 'Import and migration',
+          ),
           eyebrow: tr(context, ar: 'التخزين والبيانات', en: 'STORAGE AND DATA'),
           children: me == null
               ? const []
               : [
-                  SettingsLabel(tr(context, ar: 'استيراد واتساب', en: 'WhatsApp importer')),
+                  SettingsLabel(
+                    tr(context, ar: 'استيراد واتساب', en: 'WhatsApp importer'),
+                  ),
                   SettingsRow(
-                    title: tr(context, ar: 'اختر ملف واتساب ‎.txt‎', en: 'Select a WhatsApp .txt file'),
+                    title: tr(
+                      context,
+                      ar: 'اختر ملف واتساب ‎.txt‎',
+                      en: 'Select a WhatsApp .txt file',
+                    ),
                     subtitle: tr(
                       context,
                       ar: 'استورد سجل واتساب المُصدَّر مباشرة إلى قاعدة بياناتك المحلية.',
@@ -219,9 +307,19 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
                     ),
                     onTap: () => _importWhatsAppTxt(me),
                   ),
-                  SettingsLabel(tr(context, ar: 'النقل عبر Wi-Fi أو QR', en: 'Wi-Fi or QR migration')),
+                  SettingsLabel(
+                    tr(
+                      context,
+                      ar: 'النقل عبر Wi-Fi أو QR',
+                      en: 'Wi-Fi or QR migration',
+                    ),
+                  ),
                   SettingsRow(
-                    title: tr(context, ar: 'أرسل من هذا الجهاز', en: 'Send from this device'),
+                    title: tr(
+                      context,
+                      ar: 'أرسل من هذا الجهاز',
+                      en: 'Send from this device',
+                    ),
                     subtitle: tr(
                       context,
                       ar: 'انقل كل سجل المحادثات المحلي عبر Wi-Fi بدون تخزين سحابي.',
@@ -230,12 +328,18 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
                     onTap: _startSenderServer,
                   ),
                   SettingsRow(
-                    title: tr(context, ar: 'استقبل على الجهاز الجديد', en: 'Receive on the new device'),
+                    title: tr(
+                      context,
+                      ar: 'استقبل على الجهاز الجديد',
+                      en: 'Receive on the new device',
+                    ),
                     onTap: _scanAndReceiveFromOldDevice,
                   ),
                   if (_qrPayload != null)
                     Padding(
-                      padding: const EdgeInsets.all(EditorialTokens.rowPaddingH),
+                      padding: const EdgeInsets.all(
+                        EditorialTokens.rowPaddingH,
+                      ),
                       child: Center(
                         // A QR code needs a light ground to scan, so it stays
                         // white in both brightnesses.
@@ -248,10 +352,20 @@ class _MigrationAndImportScreenState extends ConsumerState<MigrationAndImportScr
                     ),
                   if (_status.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 16, EditorialTokens.rowPaddingH, 0),
+                      padding: const EdgeInsetsDirectional.fromSTEB(
+                        EditorialTokens.rowPaddingH,
+                        16,
+                        EditorialTokens.rowPaddingH,
+                        0,
+                      ),
                       child: Text(
                         _status,
-                        style: TextStyle(fontSize: EditorialTokens.previewSize, height: 1.4, fontWeight: FontWeight.w500, color: t.ink),
+                        style: TextStyle(
+                          fontSize: EditorialTokens.previewSize,
+                          height: 1.4,
+                          fontWeight: FontWeight.w500,
+                          color: t.ink,
+                        ),
                       ),
                     ),
                 ],

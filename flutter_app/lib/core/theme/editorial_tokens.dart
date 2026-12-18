@@ -53,7 +53,6 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
   static const double timeTracking = 1.1;
   static const double datelineSize = 12;
   static const double datelineTracking = 2.2;
-  static const double unreadDotSize = 8;
 
   /// Bottom padding that lets rows scroll under the floating glass dock.
   static const double listBottomPadding = 200;
@@ -88,13 +87,12 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
     Color? ink,
     Color? accent,
     Color? ruleInk,
-  }) =>
-      EditorialTokens(
-        paper: paper ?? this.paper,
-        ink: ink ?? this.ink,
-        accent: accent ?? this.accent,
-        ruleInk: ruleInk ?? this.ruleInk,
-      );
+  }) => EditorialTokens(
+    paper: paper ?? this.paper,
+    ink: ink ?? this.ink,
+    accent: accent ?? this.accent,
+    ruleInk: ruleInk ?? this.ruleInk,
+  );
 
   @override
   EditorialTokens lerp(ThemeExtension<EditorialTokens>? other, double t) {
