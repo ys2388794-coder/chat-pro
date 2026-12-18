@@ -103,10 +103,13 @@ void main() {
       throwsA(isA<AuthFailure>()),
     );
 
-    // 5. Account switching restores this account from the stored token.
+    // 5. A signed-out account cannot be restored from the device: signOut
+    //    deleted its refresh token in step 2, so switching back to it needs the
+    //    password again. The switcher still works for accounts that were never
+    //    signed out, because their tokens are still stored.
     await auth.signOut();
-    expect(await auth.activateAccount(uid), true);
-    expect(auth.currentUser?.id, uid);
+    expect(await auth.activateAccount(uid), false);
+    expect(auth.currentUser?.id, isNot(uid));
 
     await auth.signOut(uid: uid);
     expect(await store.read(uid), isNull);
