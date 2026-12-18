@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/auth/user_friendly_error.dart';
@@ -64,8 +65,7 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
 
   bool get _isArabic =>
       mounted && Localizations.localeOf(context).languageCode == 'ar';
-  bool get _isGroup =>
-      widget.kind == 'group' || widget.kind == 'community';
+  bool get _isGroup => widget.kind == 'group' || widget.kind == 'community';
   String _t(String en, String ar) => _isArabic ? ar : en;
   String get _name =>
       widget.title.trim().isEmpty ? widget.conversationId : widget.title;
@@ -80,10 +80,13 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     final db = ref.read(appDatabaseProvider);
     final me = await db.accountsDao.getActiveAccount();
     if (me == null) return;
-    final conversation =
-        await db.chatsDao.getConversation(me.uid, widget.conversationId);
-    final muteUntil =
-        await db.settingsDao.getString('mute_until_${widget.conversationId}');
+    final conversation = await db.chatsDao.getConversation(
+      me.uid,
+      widget.conversationId,
+    );
+    final muteUntil = await db.settingsDao.getString(
+      'mute_until_${widget.conversationId}',
+    );
     final peerUid = widget.peerUid;
     var blocked = false;
     Map<String, dynamic>? profile;
@@ -107,7 +110,8 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
       _muted = until != null && until.isAfter(DateTime.now());
       _isBlocked = blocked;
       _profile = profile;
-      _details = (profile?['details'] as Map?)?.cast<String, dynamic>() ??
+      _details =
+          (profile?['details'] as Map?)?.cast<String, dynamic>() ??
           const <String, dynamic>{};
     });
   }
@@ -165,8 +169,9 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
         if (url.isNotEmpty) links.add(url);
       }
     }
-    for (final match
-        in RegExp(r'https?://[^\s]+').allMatches(_profile?['bio'] as String? ?? '')) {
+    for (final match in RegExp(
+      r'https?://[^\s]+',
+    ).allMatches(_profile?['bio'] as String? ?? '')) {
       links.add(match.group(0)!);
     }
     return links.toSet().toList();
@@ -182,9 +187,8 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
         .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
         .join()
         .toUpperCase();
-    return [
-      for (var i = 0; i < hex.length; i += 4) hex.substring(i, i + 4),
-    ].join(' ');
+    return [for (var i = 0; i < hex.length; i += 4) hex.substring(i, i + 4)]
+        .join(' ');
   }
 
   // ── Actions ────────────────────────────────────────────────────────────────
@@ -199,15 +203,16 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
   void _shareContact() {
     SharePlus.instance.share(
       ShareParams(
-        text: _isArabic
-            ? '$_name على Chat Pro'
-            : '$_name on Chat Pro',
+        text: _isArabic ? '$_name على Chat Pro' : '$_name on Chat Pro',
       ),
     );
   }
 
   Future<void> _toggleLock(bool locked) async {
-    final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+    final me = await ref
+        .read(appDatabaseProvider)
+        .accountsDao
+        .getActiveAccount();
     if (me == null) return;
     await ref
         .read(appDatabaseProvider)
@@ -215,11 +220,15 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
         .toggleLockChat(me.uid, widget.conversationId, locked);
     if (!mounted) return;
     setState(() => _isLocked = locked);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(locked
-          ? _t('Chat locked', 'تم قفل المحادثة')
-          : _t('Chat unlocked', 'تم إلغاء القفل')),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          locked
+              ? _t('Chat locked', 'تم قفل المحادثة')
+              : _t('Chat unlocked', 'تم إلغاء القفل'),
+        ),
+      ),
+    );
   }
 
   Future<bool> _confirm({
@@ -264,10 +273,14 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
           ? _t('Unblock $_name?', 'إلغاء حظر $_name؟')
           : _t('Block $_name?', 'حظر $_name؟'),
       message: blocked
-          ? _t('They will be able to message and call you again.',
-              'سيتمكن من مراسلتك والاتصال بك مرة أخرى.')
-          : _t('Blocked contacts cannot message or call you.',
-              'جهات الاتصال المحظورة لا تستطيع مراسلتك أو الاتصال بك.'),
+          ? _t(
+              'They will be able to message and call you again.',
+              'سيتمكن من مراسلتك والاتصال بك مرة أخرى.',
+            )
+          : _t(
+              'Blocked contacts cannot message or call you.',
+              'جهات الاتصال المحظورة لا تستطيع مراسلتك أو الاتصال بك.',
+            ),
       confirmLabel: blocked ? _t('Unblock', 'إلغاء الحظر') : _t('Block', 'حظر'),
       destructive: !blocked,
     );
@@ -282,23 +295,33 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     }
     if (!mounted) return;
     setState(() => _isBlocked = !blocked);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(blocked
-          ? _t('$_name unblocked', 'تم إلغاء حظر $_name')
-          : _t('$_name blocked', 'تم حظر $_name')),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          blocked
+              ? _t('$_name unblocked', 'تم إلغاء حظر $_name')
+              : _t('$_name blocked', 'تم حظر $_name'),
+        ),
+      ),
+    );
   }
 
   Future<void> _reportPeer() async {
     final peerUid = widget.peerUid;
     if (peerUid == null) return;
-    final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+    final me = await ref
+        .read(appDatabaseProvider)
+        .accountsDao
+        .getActiveAccount();
     if (me == null) return;
     if (!supabaseService.isReady) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_t('Reporting needs a connection.',
-            'الإبلاغ يحتاج إلى اتصال.')),
-      ));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _t('Reporting needs a connection.', 'الإبلاغ يحتاج إلى اتصال.'),
+          ),
+        ),
+      );
       return;
     }
     final reason = await showModalBottomSheet<String>(
@@ -308,8 +331,10 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
-              child: Text(_t('Report reason', 'سبب الإبلاغ'),
-                  style: Theme.of(context).textTheme.titleMedium),
+              child: Text(
+                _t('Report reason', 'سبب الإبلاغ'),
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
             ),
             for (final option in ContactActions.reportReasons)
               ListTile(
@@ -328,25 +353,38 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
         reason: reason,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(_t('Report submitted. Thanks for keeping Chat Pro safe.',
-            'تم إرسال البلاغ. شكراً لمساعدتنا في الحفاظ على أمان Chat Pro.')),
-      ));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _t(
+              'Report submitted. Thanks for keeping Chat Pro safe.',
+              'تم إرسال البلاغ. شكراً لمساعدتنا في الحفاظ على أمان Chat Pro.',
+            ),
+          ),
+        ),
+      );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(friendlyErrorMessage(error, isArabic: _isArabic)),
-      ));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(friendlyErrorMessage(error, isArabic: _isArabic)),
+        ),
+      );
     }
   }
 
   Future<void> _clearChat() async {
-    final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+    final me = await ref
+        .read(appDatabaseProvider)
+        .accountsDao
+        .getActiveAccount();
     if (me == null) return;
     final confirmed = await _confirm(
       title: _t('Clear chat?', 'مسح المحادثة؟'),
-      message: _t('All messages in this chat will be deleted from this device.',
-          'سيتم حذف كل رسائل هذه المحادثة من هذا الجهاز.'),
+      message: _t(
+        'All messages in this chat will be deleted from this device.',
+        'سيتم حذف كل رسائل هذه المحادثة من هذا الجهاز.',
+      ),
       confirmLabel: _t('Clear', 'مسح'),
       destructive: true,
     );
@@ -356,27 +394,79 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
         .messagesDao
         .clearChatHistory(me.uid, widget.conversationId);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(_t('Chat cleared', 'تم مسح المحادثة')),
-    ));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(_t('Chat cleared', 'تم مسح المحادثة'))),
+    );
   }
 
-  Future<void> _deleteChat() async {
+  /// Leaves the conversation on the server.
+  ///
+  /// The database no longer lets one person wipe a conversation others are
+  /// still in: it deletes the row only when the last member leaves, and
+  /// answers true for that case and false when others remain. Both answers end
+  /// the same way here — this device drops its copy and goes back to the list.
+  Future<void> _leaveConversation() async {
     final db = ref.read(appDatabaseProvider);
     final me = await db.accountsDao.getActiveAccount();
     if (me == null) return;
+    final isGroup = _isGroup;
     final confirmed = await _confirm(
-      title: _t('Delete chat?', 'حذف المحادثة؟'),
-      message: _t('The chat and its messages will be removed from this device.',
-          'ستُحذف المحادثة ورسائلها من هذا الجهاز.'),
-      confirmLabel: _t('Delete', 'حذف'),
+      title: isGroup
+          ? _t('Leave group?', 'خروج من المجموعة؟')
+          : _t('Leave chat?', 'خروج من المحادثة؟'),
+      message: isGroup
+          ? _t(
+              'You will stop receiving this group\'s messages, and it will be '
+                  'removed from this device.',
+              'مش هتستقبل رسائل المجموعة دي تاني، وهتتشال من الجهاز.',
+            )
+          : _t(
+              'You will stop receiving messages in this chat, and it will be '
+                  'removed from this device.',
+              'مش هتستقبل رسائل المحادثة دي تاني، وهتتشال من الجهاز.',
+            ),
+      confirmLabel: isGroup
+          ? _t('Leave group', 'خروج من المجموعة')
+          : _t('Leave chat', 'خروج من المحادثة'),
       destructive: true,
     );
     if (!confirmed) return;
+
+    final supabase = ref.read(supabaseServiceProvider);
+    try {
+      await supabase.ensureInitialized();
+      await supabase.client.rpc(
+        'leave_conversation',
+        params: {'p_conversation_id': widget.conversationId},
+      );
+    } catch (e) {
+      // Another device may have left first. The database then answers "not a
+      // member", which is the outcome this device wanted anyway.
+      if (!_isNotMember(e)) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
+        );
+        return;
+      }
+    }
+
     await db.messagesDao.clearChatHistory(me.uid, widget.conversationId);
     await db.chatsDao.deleteConversation(me.uid, widget.conversationId);
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
+  }
+
+  /// True when the refusal is "this account is not in the conversation any
+  /// more", which means the leave already happened somewhere else.
+  static bool _isNotMember(Object error) {
+    final text = error is PostgrestException
+        ? '${error.code} ${error.message} ${error.details ?? ''} ${error.hint ?? ''}'
+        : error.toString();
+    final lower = text.toLowerCase().replaceAll('_', ' ');
+    return lower.contains('not a member') ||
+        lower.contains('not member') ||
+        lower.contains('not in conversation');
   }
 
   Future<void> _showSecurityCode() async {
@@ -389,21 +479,19 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(_t(
-              'Compare this code with $_name in person or on another '
-                  'channel to verify the connection.',
-              'قارن هذا الرمز مع $_name شخصياً أو عبر قناة أخرى للتحقق.',
-            )),
+            Text(
+              _t(
+                'Compare this code with $_name in person or on another '
+                    'channel to verify the connection.',
+                'قارن هذا الرمز مع $_name شخصياً أو عبر قناة أخرى للتحقق.',
+              ),
+            ),
             const SizedBox(height: 16),
             SelectableText(
-              code.isEmpty
-                  ? _t('Not published yet.', 'لم يُنشر بعد.')
-                  : code,
+              code.isEmpty ? _t('Not published yet.', 'لم يُنشر بعد.') : code,
               textDirection: TextDirection.ltr,
-              style: Theme.of(ctx).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.4,
-                  ),
+              style: Theme.of(ctx).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: 1.4),
             ),
           ],
         ),
@@ -425,14 +513,12 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     final db = ref.watch(appDatabaseProvider);
 
     return Scaffold(
-      appBar: AppBar(
-        actions: [_overflowMenu()],
-      ),
+      appBar: AppBar(actions: [_overflowMenu()]),
       body: StreamBuilder<LocalAccount?>(
         stream: db.accountsDao.watchAllAccounts().map(
-              (list) =>
-                  list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull,
-            ),
+          (list) =>
+              list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull,
+        ),
         builder: (context, accountSnap) {
           final me = accountSnap.data;
           if (me == null) {
@@ -449,7 +535,8 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
                   ..._identityRows(theme),
                   _mediaSection(theme, messages),
                   ..._settingsSection(theme, messages),
-                  if (!_isGroup && widget.peerUid != null) ..._dangerRows(theme),
+                  if (!_isGroup && widget.peerUid != null)
+                    ..._dangerRows(theme),
                 ],
               );
             },
@@ -474,16 +561,19 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
           Text(
             _name,
             textAlign: TextAlign.center,
-            style: theme.textTheme.titleLarge
-                ?.copyWith(fontWeight: FontWeight.w600, color: DarkTrust.text),
+            style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w600,
+              color: DarkTrust.text,
+            ),
           ),
           if (_about.isNotEmpty) ...[
             const SizedBox(height: 6),
             Text(
               _about,
               textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: scheme.onSurfaceVariant),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
             ),
           ],
           const SizedBox(height: 22),
@@ -518,10 +608,10 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
   Widget _avatarChild(ThemeData theme, double size) {
     final avatar = widget.avatar.trim();
     Widget silhouette() => Icon(
-          Icons.person_rounded,
-          size: size * 0.8,
-          color: DarkTrust.textMuted,
-        );
+      Icons.person_rounded,
+      size: size * 0.8,
+      color: DarkTrust.textMuted,
+    );
     if (avatar.startsWith('http')) {
       return ClipOval(
         child: Image.network(
@@ -575,24 +665,23 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     final rows = <Widget>[];
     final phone = _phone;
     if (phone.isNotEmpty) {
-      rows.add(_infoRow(
-          theme, icon: Icons.call_outlined, value: _ltr(phone)));
+      rows.add(_infoRow(theme, icon: Icons.call_outlined, value: _ltr(phone)));
     }
     final facts = _otherFacts;
     if (facts.isNotEmpty) {
       rows.add(_otherRow(theme, facts));
     }
     for (final link in _links) {
-      rows.add(_infoRow(
-        theme,
-        icon: Icons.public_rounded,
-        value: _ltr(link),
-        link: true,
-        onTap: () => launchUrl(
-          Uri.parse(link),
-          mode: LaunchMode.externalApplication,
+      rows.add(
+        _infoRow(
+          theme,
+          icon: Icons.public_rounded,
+          value: _ltr(link),
+          link: true,
+          onTap: () =>
+              launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication),
         ),
-      ));
+      );
     }
     return rows;
   }
@@ -608,12 +697,17 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
             padding: const EdgeInsetsDirectional.fromSTEB(24, 12, 24, 12),
             child: Row(
               children: [
-                Icon(Icons.interests_outlined,
-                    size: 22, color: scheme.onSurfaceVariant),
+                Icon(
+                  Icons.interests_outlined,
+                  size: 22,
+                  color: scheme.onSurfaceVariant,
+                ),
                 const SizedBox(width: 22),
                 Expanded(
-                  child: Text(_t('Other', 'أخرى'),
-                      style: theme.textTheme.titleMedium),
+                  child: Text(
+                    _t('Other', 'أخرى'),
+                    style: theme.textTheme.titleMedium,
+                  ),
                 ),
                 Icon(
                   _otherExpanded
@@ -633,9 +727,12 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(fact.key,
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: scheme.onSurfaceVariant)),
+                  Text(
+                    fact.key,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
                   const SizedBox(height: 2),
                   Text(_ltr(fact.value), style: theme.textTheme.bodyLarge),
                 ],
@@ -680,12 +777,17 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     final media = messages.where(_isMedia).toList();
     final links = <String>{};
     for (final message in messages) {
-      if (message.maxViews > 0 || message.type == 'image' || message.type == 'file') continue;
+      if (message.maxViews > 0 ||
+          message.type == 'image' ||
+          message.type == 'file')
+        continue;
       for (final match in RegExp(r'https?://[^\s]+').allMatches(message.body)) {
         links.add(match.group(0)!);
       }
     }
-    final documents = messages.where((m) => m.type == 'file' && m.maxViews == 0).length;
+    final documents = messages
+        .where((m) => m.type == 'file' && m.maxViews == 0)
+        .length;
     final count = media.length + links.length + documents;
 
     return Column(
@@ -707,13 +809,17 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
                 Expanded(
                   child: Text(
                     _t('Media, links and docs', 'الوسائط والروابط والمستندات'),
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-                Text(_ltr('$count'),
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(color: scheme.onSurfaceVariant)),
+                Text(
+                  _ltr('$count'),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
                 const SizedBox(width: 4),
                 Icon(
                   _isArabic
@@ -746,8 +852,11 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     final scheme = theme.colorScheme;
     final placeholder = Container(
       color: scheme.surfaceContainerLow,
-      child: Icon(Icons.image_rounded,
-          size: 26, color: scheme.onSurfaceVariant),
+      child: Icon(
+        Icons.image_rounded,
+        size: 26,
+        color: scheme.onSurfaceVariant,
+      ),
     );
     final path = message.localFilePath;
     Widget child;
@@ -794,9 +903,7 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
         theme,
         icon: Icons.notifications_none_rounded,
         title: _t('Notifications', 'الإشعارات'),
-        subtitle: _muted
-            ? _t('Muted', 'مكتومة')
-            : _t('On', 'مفعّلة'),
+        subtitle: _muted ? _t('Muted', 'مكتومة') : _t('On', 'مفعّلة'),
         onTap: () => Navigator.of(context).push(
           MaterialPageRoute<void>(
             builder: (_) => _ChatNotificationsScreen(
@@ -818,21 +925,29 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
         padding: const EdgeInsetsDirectional.fromSTEB(24, 6, 16, 6),
         child: Row(
           children: [
-            Icon(Icons.lock_outline_rounded,
-                size: 22, color: theme.colorScheme.onSurfaceVariant),
+            Icon(
+              Icons.lock_outline_rounded,
+              size: 22,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
             const SizedBox(width: 22),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(_t('Chat lock', 'قفل المحادثة'),
-                      style: theme.textTheme.titleMedium),
+                  Text(
+                    _t('Chat lock', 'قفل المحادثة'),
+                    style: theme.textTheme.titleMedium,
+                  ),
                   const SizedBox(height: 2),
                   Text(
-                    _t('Lock and hide this chat on this device.',
-                        'اقفل هذه المحادثة وأخفها على هذا الجهاز.'),
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                    _t(
+                      'Lock and hide this chat on this device.',
+                      'اقفل هذه المحادثة وأخفها على هذا الجهاز.',
+                    ),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ],
               ),
@@ -886,16 +1001,21 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: foreground,
-                      fontWeight: color == null ? null : FontWeight.w600,
-                    )),
+                Text(
+                  title,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: foreground,
+                    fontWeight: color == null ? null : FontWeight.w600,
+                  ),
+                ),
                 if (subtitle != null) ...[
                   const SizedBox(height: 2),
-                  Text(subtitle,
-                      style: theme.textTheme.bodyMedium
-                          ?.copyWith(color: scheme.onSurfaceVariant)),
+                  Text(
+                    subtitle,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
                 ],
               ],
             ),
@@ -919,8 +1039,8 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
             _shareContact();
           case _InfoMenuAction.clearChat:
             _clearChat();
-          case _InfoMenuAction.deleteChat:
-            _deleteChat();
+          case _InfoMenuAction.leaveChat:
+            _leaveConversation();
         }
       },
       itemBuilder: (context) => [
@@ -933,15 +1053,19 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
           child: Text(_t('Clear chat', 'مسح المحادثة')),
         ),
         PopupMenuItem(
-          value: _InfoMenuAction.deleteChat,
-          child: Text(_t('Delete chat', 'حذف المحادثة')),
+          value: _InfoMenuAction.leaveChat,
+          child: Text(
+            _isGroup
+                ? _t('Leave group', 'خروج من المجموعة')
+                : _t('Leave chat', 'خروج من المحادثة'),
+          ),
         ),
       ],
     );
   }
 }
 
-enum _InfoMenuAction { shareContact, clearChat, deleteChat }
+enum _InfoMenuAction { shareContact, clearChat, leaveChat }
 
 /// Per-chat notifications: the mute switch the chat list reads, and the
 /// per-contact call mute the incoming-call route reads.
@@ -978,8 +1102,7 @@ class _ChatNotificationsScreenState
 
   Future<void> _load() async {
     final settings = ref.read(appDatabaseProvider).settingsDao;
-    final raw =
-        await settings.getString('mute_until_${widget.conversationId}');
+    final raw = await settings.getString('mute_until_${widget.conversationId}');
     final until = DateTime.tryParse(raw ?? '');
     final peerUid = widget.peerUid;
     final calls = peerUid == null
@@ -1027,8 +1150,8 @@ class _ChatNotificationsScreenState
             Text(
               widget.title,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ],
         ),
@@ -1039,10 +1162,12 @@ class _ChatNotificationsScreenState
           SwitchListTile(
             secondary: const Icon(Icons.notifications_off_outlined),
             title: Text(_t('Mute notifications', 'كتم الإشعارات')),
-            subtitle: Text(_t(
-              'Silences this chat. The chat list shows it as muted.',
-              'يكتم هذه المحادثة، وتظهر مكتومة في قائمة المحادثات.',
-            )),
+            subtitle: Text(
+              _t(
+                'Silences this chat. The chat list shows it as muted.',
+                'يكتم هذه المحادثة، وتظهر مكتومة في قائمة المحادثات.',
+              ),
+            ),
             value: _muted,
             onChanged: _setMuted,
           ),
@@ -1050,10 +1175,12 @@ class _ChatNotificationsScreenState
             SwitchListTile(
               secondary: const Icon(Icons.phone_disabled_outlined),
               title: Text(_t('Mute calls', 'كتم المكالمات')),
-              subtitle: Text(_t(
-                'Incoming calls from this contact will not ring.',
-                'لن ترن مكالمات هذا الشخص.',
-              )),
+              subtitle: Text(
+                _t(
+                  'Incoming calls from this contact will not ring.',
+                  'لن ترن مكالمات هذا الشخص.',
+                ),
+              ),
               value: _muteCalls,
               onChanged: _setMuteCalls,
             ),
@@ -1090,12 +1217,14 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
     final db = ref.watch(appDatabaseProvider);
 
     return Scaffold(
-      appBar: AppBar(title: Text(_t('Media, links and docs', 'الوسائط والروابط والمستندات'))),
+      appBar: AppBar(
+        title: Text(_t('Media, links and docs', 'الوسائط والروابط والمستندات')),
+      ),
       body: StreamBuilder<LocalAccount?>(
         stream: db.accountsDao.watchAllAccounts().map(
-              (list) =>
-                  list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull,
-            ),
+          (list) =>
+              list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull,
+        ),
         builder: (context, accountSnap) {
           final me = accountSnap.data;
           if (me == null) return const SizedBox.shrink();
@@ -1111,9 +1240,13 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
                   .toList();
               final links = <String>[];
               for (final message in messages.reversed) {
-                if (message.maxViews > 0 || message.type == 'image' || message.type == 'file') continue;
-                for (final match
-                    in RegExp(r'https?://[^\s]+').allMatches(message.body)) {
+                if (message.maxViews > 0 ||
+                    message.type == 'image' ||
+                    message.type == 'file')
+                  continue;
+                for (final match in RegExp(
+                  r'https?://[^\s]+',
+                ).allMatches(message.body)) {
                   final url = match.group(0)!;
                   if (!links.contains(url)) links.add(url);
                 }
@@ -1123,11 +1256,14 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
                   child: Padding(
                     padding: const EdgeInsets.all(32),
                     child: Text(
-                      _t('Nothing shared in this chat yet.',
-                          'لم تتم مشاركة أي شيء في هذه المحادثة بعد.'),
+                      _t(
+                        'Nothing shared in this chat yet.',
+                        'لم تتم مشاركة أي شيء في هذه المحادثة بعد.',
+                      ),
                       textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyLarge
-                          ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 );
@@ -1136,17 +1272,20 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
                 padding: const EdgeInsets.only(bottom: 32),
                 children: [
                   if (media.isNotEmpty) ...[
-                    _sectionTitle(theme, _t('Photos and videos', 'الصور ومقاطع الفيديو')),
+                    _sectionTitle(
+                      theme,
+                      _t('Photos and videos', 'الصور ومقاطع الفيديو'),
+                    ),
                     GridView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       gridDelegate:
                           const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
-                        crossAxisSpacing: 6,
-                        mainAxisSpacing: 6,
-                      ),
+                            crossAxisCount: 3,
+                            crossAxisSpacing: 6,
+                            mainAxisSpacing: 6,
+                          ),
                       itemCount: media.length,
                       itemBuilder: (_, index) =>
                           _galleryTile(theme, media[index]),
@@ -1157,13 +1296,20 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
                     for (final document in documents)
                       ListTile(
                         leading: const Icon(Icons.insert_drive_file_outlined),
-                        title: Text(document.fileName ?? _t('Document', 'مستند'),
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(cachedAttachmentPath(document.metadataJson) == null
-                            ? attachmentUnavailable(_isArabic)
-                            : _ltr(_sizeLabel(document.fileSizeBytes ?? 0))),
-                        onTap: cachedAttachmentPath(document.metadataJson) == null
-                            ? null : () => _openDocument(document),
+                        title: Text(
+                          document.fileName ?? _t('Document', 'مستند'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          cachedAttachmentPath(document.metadataJson) == null
+                              ? attachmentUnavailable(_isArabic)
+                              : _ltr(_sizeLabel(document.fileSizeBytes ?? 0)),
+                        ),
+                        onTap:
+                            cachedAttachmentPath(document.metadataJson) == null
+                            ? null
+                            : () => _openDocument(document),
                       ),
                   ],
                   if (links.isNotEmpty) ...[
@@ -1171,11 +1317,12 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
                     for (final link in links)
                       ListTile(
                         leading: const Icon(Icons.public_rounded),
-                        title: Text(link,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                color: theme.colorScheme.primary)),
+                        title: Text(
+                          link,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: theme.colorScheme.primary),
+                        ),
                         onTap: () => launchUrl(
                           Uri.parse(link),
                           mode: LaunchMode.externalApplication,
@@ -1192,12 +1339,20 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
   }
 
   Future<void> _openDocument(Message message) async {
-    final reader = ChatAttachmentReader(ref.read(supabaseServiceProvider), message.ownerUid);
-    final opened = await reader.openDocument(cachedAttachmentPath(message.metadataJson),
-        maxViews: message.maxViews,
-        open: (uri) async => mounted && await launchUrl(uri, mode: LaunchMode.externalApplication));
+    final reader = ChatAttachmentReader(
+      ref.read(supabaseServiceProvider),
+      message.ownerUid,
+    );
+    final opened = await reader.openDocument(
+      cachedAttachmentPath(message.metadataJson),
+      maxViews: message.maxViews,
+      open: (uri) async =>
+          mounted && await launchUrl(uri, mode: LaunchMode.externalApplication),
+    );
     if (!opened && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(attachmentUnavailable(_isArabic))));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(attachmentUnavailable(_isArabic))));
     }
   }
 
@@ -1222,29 +1377,33 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
     final scheme = theme.colorScheme;
     final placeholder = Container(
       color: scheme.surfaceContainerLow,
-      child: Icon(Icons.image_rounded,
-          size: 28, color: scheme.onSurfaceVariant),
+      child: Icon(
+        Icons.image_rounded,
+        size: 28,
+        color: scheme.onSurfaceVariant,
+      ),
     );
     final path = message.localFilePath;
     Widget child;
     if (path != null && File(path).existsSync()) {
-      child = Image.file(File(path),
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => placeholder);
+      child = Image.file(
+        File(path),
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => placeholder,
+      );
     } else {
       final url = _mediaUrl(message);
       child = url == null
           ? placeholder
-          : Image.network(url,
+          : Image.network(
+              url,
               fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => placeholder);
+              errorBuilder: (_, __, ___) => placeholder,
+            );
     }
     return GestureDetector(
       onTap: () => _openFullScreen(child),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: child,
-      ),
+      child: ClipRRect(borderRadius: BorderRadius.circular(10), child: child),
     );
   }
 
@@ -1278,28 +1437,54 @@ class _MediaGalleryScreenState extends ConsumerState<MediaGalleryScreen> {
 
 // Only keep photo bytes while a tile is visible. Rebuilding the contact
 // screen must not issue a new signing request for every thumbnail.
-final _galleryPhoto = FutureProvider.autoDispose.family<Uint8List?, (String, String)>((ref, key) {
-  return ChatAttachmentReader(ref.watch(supabaseServiceProvider), key.$1).photo(key.$2);
-});
+final _galleryPhoto = FutureProvider.autoDispose
+    .family<Uint8List?, (String, String)>((ref, key) {
+      return ChatAttachmentReader(
+        ref.watch(supabaseServiceProvider),
+        key.$1,
+      ).photo(key.$2);
+    });
 
 // Limited photos are only available through the counted thread viewer.
-Widget _privatePhoto(Message message, bool arabic, {ValueChanged<Widget>? open}) {
+Widget _privatePhoto(
+  Message message,
+  bool arabic, {
+  ValueChanged<Widget>? open,
+}) {
   final path = cachedAttachmentPath(message.metadataJson);
-  final unavailable = Center(child: Text(attachmentUnavailable(arabic),
-      textAlign: TextAlign.center, style: const TextStyle(fontSize: 11)));
+  final unavailable = Center(
+    child: Text(
+      attachmentUnavailable(arabic),
+      textAlign: TextAlign.center,
+      style: const TextStyle(fontSize: 11),
+    ),
+  );
   if (message.maxViews > 0 || path == null) return unavailable;
-  return Consumer(builder: (_, ref, _) {
-    final result = ref.watch(_galleryPhoto((message.ownerUid, path)));
-    if (result.isLoading) return const SizedBox.shrink();
-    final bytes = result.valueOrNull;
-    if (bytes == null) return unavailable;
-    return GestureDetector(
-      onTap: open == null ? null : () => open(Image.memory(bytes,
-          fit: BoxFit.contain, errorBuilder: (_, _, _) => unavailable)),
-      child: Image.memory(bytes, cacheWidth: 320, fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => unavailable),
-    );
-  });
+  return Consumer(
+    builder: (_, ref, _) {
+      final result = ref.watch(_galleryPhoto((message.ownerUid, path)));
+      if (result.isLoading) return const SizedBox.shrink();
+      final bytes = result.valueOrNull;
+      if (bytes == null) return unavailable;
+      return GestureDetector(
+        onTap: open == null
+            ? null
+            : () => open(
+                Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => unavailable,
+                ),
+              ),
+        child: Image.memory(
+          bytes,
+          cacheWidth: 320,
+          fit: BoxFit.cover,
+          errorBuilder: (_, _, _) => unavailable,
+        ),
+      );
+    },
+  );
 }
 
 bool _isMedia(Message message) {
@@ -1343,8 +1528,9 @@ Future<void> exportChatTranscript({
   required String title,
   required bool isArabic,
 }) async {
-  final messages =
-      await db.messagesDao.watchMessages(myUid, conversationId).first;
+  final messages = await db.messagesDao
+      .watchMessages(myUid, conversationId)
+      .first;
   final buffer = StringBuffer()
     ..writeln(title)
     ..writeln(isArabic ? 'تصدير محادثة Chat Pro' : 'Chat Pro chat export')
@@ -1352,7 +1538,8 @@ Future<void> exportChatTranscript({
   String two(int value) => value.toString().padLeft(2, '0');
   for (final message in messages) {
     final at = message.createdAt;
-    final stamp = '${at.year}-${two(at.month)}-${two(at.day)} '
+    final stamp =
+        '${at.year}-${two(at.month)}-${two(at.day)} '
         '${two(at.hour)}:${two(at.minute)}';
     final body = message.type == 'text'
         ? message.body
