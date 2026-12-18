@@ -2,6 +2,7 @@ from pathlib import Path
 import os
 import re
 import shutil
+import sys
 
 ANDROID = Path("android")
 
@@ -309,7 +310,7 @@ def ensure_release_signing(text: str, kotlin: bool) -> str:
     return text[: android_block[0] + 1] + block + text[android_block[0] + 1 :]
 
 
-def configure_release_build():
+def configure_release_build(sign_release: bool = True):
     app = next(
         (path for path in (ANDROID / "app/build.gradle.kts", ANDROID / "app/build.gradle") if path.exists()),
         None,
@@ -319,7 +320,8 @@ def configure_release_build():
     kotlin = app.suffix == ".kts"
     text = enable_desugaring(app.read_text(), kotlin)
     text = configure_sdk_versions(text, kotlin)
-    text = ensure_release_signing(text, kotlin)
+    if sign_release:
+        text = ensure_release_signing(text, kotlin)
 
     build_types = find_block(text, "buildTypes")
     if build_types is None:
@@ -348,16 +350,27 @@ def configure_release_build():
     # Minification/shrinking stay OFF: R8/ProGuard stripping broke native and
     # reflection-based classes (Firebase, Drift/SQLite, WebRTC) and crashed the
     # release APK on launch. --split-per-abi alone keeps the arm64 APK ~45-50 MB.
+    # A job that only runs debug builds (the emulator integration tests) has no
+    # keystore and must not point the release buildType at a signing config that
+    # does not exist: Gradle fails at configuration time with "SigningConfig
+    # chatProRelease is missing".
+    signing = ""
+    if sign_release:
+        signing = (
+            "            signingConfig = signingConfigs.getByName(\"chatProRelease\")\n"
+            if kotlin
+            else "            signingConfig signingConfigs.chatProRelease\n"
+        )
     if kotlin:
         config = (
-            "\n            signingConfig = signingConfigs.getByName(\"chatProRelease\")\n"
+            "\n" + signing +
             "            isMinifyEnabled = false\n"
             "            isShrinkResources = false\n"
             "            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")\n"
         )
     else:
         config = (
-            "\n            signingConfig signingConfigs.chatProRelease\n"
+            "\n" + signing +
             "            minifyEnabled false\n"
             "            shrinkResources false\n"
             "            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'\n"
@@ -367,8 +380,9 @@ def configure_release_build():
 
     shutil.copy2(Path("tool/proguard-rules.pro"), ANDROID / "app/proguard-rules.pro")
     print(
-        f"Configured release signing, SDK compile 36/target 35/min 23, "
-        f"minify/shrink disabled, ProGuard rules and desugaring in {app}"
+        f"Configured {'release signing, ' if sign_release else 'no release signing (debug-only job), '}"
+        f"SDK compile 36/target 35/min 23, minify/shrink disabled, "
+        f"ProGuard rules and desugaring in {app}"
     )
 
 
@@ -402,11 +416,15 @@ def configure_deep_link():
     print("Configured chatpro://oauth-callback deep link")
 
 
-def main():
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    # The emulator integration-test job builds a debug app: it has no keystore
+    # and asking for one would fail a job that never signs anything.
+    sign_release = "--no-release-signing" not in args
     configure_deep_link()
     remove_google_services()
     configure_gradle_memory()
-    configure_release_build()
+    configure_release_build(sign_release=sign_release)
     disable_broken_release_lint()
     force_plugin_compile_sdk()
 

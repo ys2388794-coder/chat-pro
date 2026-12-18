@@ -13,6 +13,11 @@ on:
     branches:
       - 'release/**'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the built APKs as a GitHub Release'
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -36,6 +41,17 @@ jobs:
         uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Caches the Flutter SDK and the pub cache across runs. Safe: the
+          # cache is keyed on the channel and pubspec, and a miss simply
+          # downloads again.
+          cache: true
+
+      - name: Setup Gradle cache
+        # Caches ~/.gradle (wrapper distribution, dependencies, build cache).
+        # Gradle already fails over to a network fetch on any cache problem, so
+        # this cannot make the build less reliable; it removes the repeated
+        # dependency download and the Gradle distribution download.
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare Flutter asset directories
         working-directory: ./flutter_app
@@ -200,9 +216,42 @@ jobs:
             echo "::error title=release signing::KEYSTORE_BASE64 secret is missing. The release APK must be signed with the app's real keystore chat-pro-release.p12, otherwise it cannot be installed over an existing install."
             exit 1
           fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/chat-pro-release.p12"
-          ls -l "$GITHUB_WORKSPACE/chat-pro-release.p12"
-          echo "KEYSTORE_FILE=$GITHUB_WORKSPACE/chat-pro-release.p12" >> "$GITHUB_ENV"
+          # Written to the runner's temp dir, not the workspace: the workspace
+          # is the repository tree and the keystore must never sit in it.
+          KS="$RUNNER_TEMP/chat-pro-release.p12"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KS"
+          ls -l "$KS"
+          echo "KEYSTORE_FILE=$KS" >> "$GITHUB_ENV"
+
+      - name: Verify the release keystore opens with the stored secrets
+        shell: bash
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          KS="${KEYSTORE_FILE:-$RUNNER_TEMP/chat-pro-release.p12}"
+          if [ ! -f "$KS" ]; then
+            echo "::error title=release signing::the keystore was not decoded to $KS"
+            exit 1
+          fi
+          # Only the alias name is printed, never the password or the key.
+          if ! keytool -list -keystore "$KS" -storetype PKCS12 \
+              -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /tmp/keystore-check.txt 2>&1; then
+            echo "::error title=release signing::the decoded keystore does not open with KEYSTORE_PASSWORD/KEY_ALIAS"
+            grep -v -i 'password' /tmp/keystore-check.txt | tail -5 || true
+            exit 1
+          fi
+          # keytool's exit status above is the gate: it fails when the password
+          # or the alias is wrong. Its listing format varies by JDK, so the
+          # output is printed for the log but never parsed for a pass/fail.
+          echo "keystore ok: opens with the stored password and alias"
+          grep -v -i 'password' /tmp/keystore-check.txt | head -6 || true
+          # The keystore must live outside the repository tree.
+          case "$KS" in
+            "$GITHUB_WORKSPACE"/*) echo "::error title=release signing::keystore is inside the workspace"; exit 1 ;;
+          esac
+          echo "keystore path is outside the repository tree"
 
       - name: Configure Android SDK versions, release signing, and memory
         working-directory: ./flutter_app
@@ -284,7 +333,27 @@ jobs:
 
       - name: Run unit tests
         working-directory: ./flutter_app
-        run: flutter test
+        shell: bash
+        run: |
+          set +e
+          flutter test > /tmp/test.log 2>&1
+          first=$?
+          set -e
+          cat /tmp/test.log
+          if [ "$first" -eq 0 ]; then
+            echo "unit tests ok"
+            exit 0
+          fi
+          # The sqlite3 package's build hook downloads a prebuilt libsqlite3 from
+          # GitHub releases. A refused connection there fails the run before a
+          # single test executes, which is not a broken PR. Retry exactly that
+          # case once; every real test failure still fails the job.
+          if grep -q "Building native assets failed" /tmp/test.log; then
+            echo "::warning::native asset download failed (runner network); retrying the suite once"
+            flutter test
+            exit $?
+          fi
+          exit "$first"
 
       - name: Free runner disk space for Android build
         run: |
@@ -437,6 +506,13 @@ jobs:
           echo "APK SHA-1 fingerprint: $SHA1"
           echo "APK SHA-256 fingerprint: $SHA256"
 
+      - name: Remove the decoded keystore
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${KEYSTORE_FILE:-$RUNNER_TEMP/chat-pro-release.p12}"
+          echo "keystore removed from the runner"
+
       - name: Upload arm APKs as Actions artifact
         uses: actions/upload-artifact@v4
         with:
@@ -447,11 +523,20 @@ jobs:
             flutter_app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
 
       - name: Publish Android APKs as GitHub Release
+        # The release page used to show "target: main" because target_commitish
+        # was unset and GitHub then names the repository's default branch, even
+        # when the APK came from a release branch. Naming the commit makes the
+        # release say what it was actually built from.
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: chat-pro-build-${{ github.run_number }}
           prerelease: true
-          name: Chat Pro Android build ${{ github.run_number }}
+          name: Chat Pro Android build ${{ github.run_number }} (${{ github.ref_name }})
+          body: |
+            Built from branch `${{ github.ref_name }}` at commit `${{ github.sha }}`.
+            Workflow run: [${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+          target_commitish: ${{ github.sha }}
           make_latest: true
           overwrite_files: true
           fail_on_unmatched_files: true

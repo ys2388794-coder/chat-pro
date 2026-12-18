@@ -1,0 +1,103 @@
+name: PR checks (analyze + tests)
+
+# Analyze and unit tests used to run only inside the APK build, so a pull
+# request could sit broken until someone dispatched a full build. This runs
+# them on every pull request into the build branch (and into a release branch)
+# so a broken PR is caught in minutes, not after a build.
+#
+# It never builds, never signs and never publishes anything: read-only.
+
+on:
+  pull_request:
+    branches:
+      - 'feature/upload-ux'
+      - 'release/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to the same PR cancels the older run: only the latest commit
+  # matters, and the runner time is better spent on it.
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Java
+        # Gradle and the Flutter tool want a JDK even for analyze/test.
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          # Caches the SDK and the pub cache between runs; the same key the
+          # APK build uses, so the first build after a PR is already warm.
+          cache: true
+
+      - name: Prepare Flutter asset directories
+        working-directory: ./flutter_app
+        run: mkdir -p assets/images assets/stickers assets/avatars
+
+      - name: Install dependencies
+        working-directory: ./flutter_app
+        run: flutter pub get
+
+      - name: Generate code (drift database, l10n)
+        working-directory: ./flutter_app
+        run: |
+          flutter gen-l10n
+          dart run build_runner build --delete-conflicting-outputs
+
+      - name: Analyze
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          flutter analyze --no-pub --no-fatal-infos > /tmp/analyze.log 2>&1
+          status=$?
+          set -e
+          cat /tmp/analyze.log
+          # Same rule as the release build: compile errors fail, lint notes do
+          # not. The analyzer's own exit code is not used for that reason.
+          if grep -E '^[[:space:]]*error[[:space:]]*•' /tmp/analyze.log > /tmp/analyze-errors.log; then
+            while IFS= read -r line; do echo "::error::$line"; done < /tmp/analyze-errors.log
+            echo "::error::Flutter analysis reported compile errors."
+            exit 1
+          fi
+          echo "analyze ok (exit $status, no errors)"
+
+      - name: Unit tests
+        working-directory: ./flutter_app
+        shell: bash
+        run: |
+          set +e
+          flutter test > /tmp/test.log 2>&1
+          first=$?
+          set -e
+          cat /tmp/test.log
+          if [ "$first" -eq 0 ]; then
+            echo "unit tests ok"
+            exit 0
+          fi
+          # The sqlite3 package's build hook downloads a prebuilt libsqlite3 from
+          # GitHub releases. A refused connection there fails the run before a
+          # single test executes, which is not a broken PR. Retry exactly that
+          # case once; every real test failure still fails the job.
+          if grep -q "Building native assets failed" /tmp/test.log; then
+            echo "::warning::native asset download failed (runner network); retrying the suite once"
+            flutter test
+            exit $?
+          fi
+          exit "$first"

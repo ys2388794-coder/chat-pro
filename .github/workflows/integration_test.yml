@@ -51,7 +51,9 @@ jobs:
           if [ ! -d android ]; then
             flutter create --platforms=android --org com.example --no-pub .
           fi
-          python3 tool/configure_android_release.py
+          # This job builds a debug app: it has no keystore, and asking for one
+          # failed the job at this step on every run.
+          python3 tool/configure_android_release.py --no-release-signing
 
       # Flutter GPU is opt-in on Android through the manifest. Without this key
       # liquid_glass_renderer falls back to FakeGlass, which reads as plain blur
@@ -96,12 +98,56 @@ jobs:
           flutter gen-l10n
           dart run build_runner build --delete-conflicting-outputs
 
+      # The auth e2e signs up real accounts, so it never runs against the
+      # hosted project: the job starts a throwaway stack here, seeds it with the
+      # same schema + migrations the real database has, and points the app at it.
+      # Inside the emulator the runner is 10.0.2.2, not 127.0.0.1.
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Start the local Supabase stack
+        run: |
+          set -euo pipefail
+          supabase --version
+          # The stack's ports fall inside Linux's ephemeral range, so outbound
+          # connections can hold one before `supabase start` binds it.
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54329
+          mkdir -p /tmp/migrations-held
+          mv supabase/migrations/*.sql /tmp/migrations-held/
+          supabase start
+          mv /tmp/migrations-held/*.sql supabase/migrations/
+
+      - name: Bootstrap the database, schema first
+        run: |
+          set -euo pipefail
+          for f in supabase/schema.sql supabase/migrations/*.sql; do
+            echo "== $f"
+            psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -v ON_ERROR_STOP=1 -q -f "$f"
+          done
+
+      - name: Point the app at this job's stack
+        run: |
+          set -euo pipefail
+          supabase status -o env > /tmp/supabase.env || true
+          ANON=$(grep -E '^(ANON_KEY|SUPABASE_ANON_KEY)=' /tmp/supabase.env | head -1 | cut -d= -f2- | tr -d '"' || true)
+          if [ -z "${ANON:-}" ]; then
+            echo "::error::no anon key reported by the local stack; refusing to run"
+            exit 1
+          fi
+          echo "SUPABASE_URL=http://10.0.2.2:54321" >> "$GITHUB_ENV"
+          echo "SUPABASE_ANON_KEY=$ANON" >> "$GITHUB_ENV"
+          echo "E2E_RUN=1" >> "$GITHUB_ENV"
+
       - name: Run integration tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
+        # SUPABASE_URL / SUPABASE_ANON_KEY / E2E_RUN come from $GITHUB_ENV and
+        # name the disposable stack started above. They are deliberately NOT set
+        # here: a step env would win over $GITHUB_ENV and point the test at the
+        # hosted project, which the guard in the script below refuses.
         env:
           CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
         with:
@@ -123,6 +169,10 @@ jobs:
             # Clerk migration; auth_e2e_test.dart above replaces them and covers
             # the Supabase Auth path (sign-up, username sign-in, session restore).
             if [ "$(cat "$GITHUB_WORKSPACE/.ec1" 2>/dev/null)" != "0" ]; then echo "integration tests failed (ec1=$(cat "$GITHUB_WORKSPACE/.ec1" 2>/dev/null))"; exit 1; fi
+
+      - name: Stop the local Supabase stack
+        if: always()
+        run: supabase stop --no-backup || true
 
       - name: Probe workspace (diagnostics)
         if: always()
