@@ -65,6 +65,9 @@ dependencies:
   # Networking (AI Hub & GIPHY BYO Keys)
   http: ^1.2.2
 
+  # The note's song plays inside the app: YouTube's embed in a WebView.
+  webview_flutter: ^4.10.0
+
   # UI, System & Widgets
   google_fonts: ^6.2.1
   flutter_local_notifications: ^17.2.2

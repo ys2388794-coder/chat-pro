@@ -14,6 +14,7 @@ import 'note_bubble.dart';
 import 'note_pickers.dart';
 import 'note_reactions.dart';
 import 'note_services.dart';
+import 'note_song_player.dart';
 import 'note_spotify.dart';
 import 'note_style.dart';
 
@@ -44,6 +45,7 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
   String _audience = 'mutual';
   int _closeCount = 0;
   NoteSong? _song;
+  int _songStart = 0;
   NoteGif? _gif;
   String _emoji = '';
   String? _place;
@@ -90,11 +92,11 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
   /// It reads Spotify's public preview for the link, so it needs no account.
   Future<void> _takeSpotifyLink() async {
     if (_linkBusy || _saving) return;
-    final ref = SpotifyLink.parse(_text.text);
-    if (ref == null) return;
+    final link = SpotifyLink.parse(_text.text);
+    if (link == null) return;
     _linkBusy = true;
     try {
-      final song = await _spotify.resolve(ref);
+      final song = await _spotify.resolve(link);
       if (!mounted) return;
       if (song == null) {
         _toast(tr(context,
@@ -102,8 +104,17 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
             en: "Couldn't read that Spotify link. Try another song link."));
         return;
       }
-      final rest = _text.text.replaceFirst(ref.match, '').trim();
-      setState(() => _song = song);
+      final rest = _text.text.replaceFirst(link.match, '').trim();
+      // The pasted link carries the title and cover but no video, and a note
+      // plays a video. One search for the same title fills it; if that fails
+      // the song keeps its link and opens outside the app.
+      final matched = await NoteMusicService(ref.read(supabaseServiceProvider))
+          .findVideo(song.title, song.artist);
+      if (!mounted) return;
+      setState(() {
+        _song = matched ?? song;
+        _songStart = 0;
+      });
       _text.value = TextEditingValue(
         text: rest,
         selection: TextSelection.collapsed(offset: rest.length),
@@ -118,10 +129,31 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  /// Picking a song is two steps: the song, then the second it starts at. The
+  /// second sheet plays the video, so the choice is made by ear.
   Future<void> _pickSong() async {
     FocusScope.of(context).unfocus();
     final s = await NoteMusicSheet.show(context);
-    if (s != null && mounted) setState(() => _song = s);
+    if (s == null || !mounted) return;
+    final start = await showNoteSongSheet(context, song: s, pickStart: true);
+    if (!mounted) return;
+    setState(() {
+      _song = s;
+      _songStart = start ?? 0;
+    });
+  }
+
+  Future<void> _editStart() async {
+    final s = _song;
+    if (s == null) return;
+    FocusScope.of(context).unfocus();
+    final start = await showNoteSongSheet(
+      context,
+      song: s,
+      initialStart: _songStart,
+      pickStart: true,
+    );
+    if (start != null && mounted) setState(() => _songStart = start);
   }
 
   Future<void> _pickGif() async {
@@ -209,7 +241,9 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
         'close_friend_uids': close,
         'song_title': _song?.title ?? '',
         'song_artist': _song?.artist ?? '',
-        'music_url': _song?.linkUrl ?? '',
+        'music_url': _song == null
+            ? ''
+            : (_song!.playsInApp ? noteSongWatchUrl(_song!.videoId) : _song!.linkUrl),
         'liked_by': <String>[],
         'viewed_by': <String>[],
         'created_at': now.toIso8601String(),
@@ -225,6 +259,8 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
         'song_artwork_url': _song?.artworkUrl,
         'song_preview_url': _song?.previewUrl,
         'song_duration_s': _song?.durationS,
+        'song_video_id': _song?.videoId ?? '',
+        'song_start_s': _songStart,
       };
       await supabaseService.ensureInitialized();
       var degraded = false;
@@ -385,6 +421,24 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
             padding: const EdgeInsets.fromLTRB(18, 14, 18, 26),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               if (_song != null) _songRow(style),
+              if (_song != null && _song!.playsInApp) ...[
+                const SizedBox(height: 6),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _editStart,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.play_circle_outline_rounded,
+                        size: 14, color: style.fg.withValues(alpha: 0.85)),
+                    const SizedBox(width: 4),
+                    Text(
+                      tr(context,
+                          ar: 'من ${noteSongStartLabel(_songStart)}',
+                          en: 'From ${noteSongStartLabel(_songStart)}'),
+                      style: _t(11.5, color: style.fg.withValues(alpha: 0.85)),
+                    ),
+                  ]),
+                ),
+              ],
               if (_song != null) const SizedBox(height: 8),
               TextField(
                 controller: _text,
@@ -472,7 +526,10 @@ class _NoteComposeScreenState extends ConsumerState<NoteComposeScreen> {
       ),
       GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: () => setState(() => _song = null),
+        onTap: () => setState(() {
+          _song = null;
+          _songStart = 0;
+        }),
         child: Padding(
           padding: const EdgeInsets.only(left: 6),
           child: Icon(Icons.close_rounded, size: 16, color: style.fg.withValues(alpha: 0.7)),

@@ -202,6 +202,8 @@ create table if not exists public.notes (
   song_title text not null default '',
   song_artist text not null default '',
   music_url  text not null default '',
+  song_video_id text not null default '',
+  song_start_s  integer not null default 0,
   bg_hex     text not null default '#FFFFFF',
   text_hex   text not null default '#111827',
   audience   text not null default 'mutual',

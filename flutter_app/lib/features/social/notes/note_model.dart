@@ -28,6 +28,8 @@ class SocialNoteModel {
     this.songArtworkUrl = '',
     this.songPreviewUrl = '',
     this.songDurationS,
+    this.songVideoId = '',
+    this.songStartS = 0,
     this.gifUrl = '',
     this.gifId = '',
     this.emoji = '',
@@ -54,6 +56,11 @@ class SocialNoteModel {
   final String songArtworkUrl;
   final String songPreviewUrl;
   final int? songDurationS;
+
+  /// The YouTube video the note's song is, and the second it starts at. Empty
+  /// video means the song only has a link, and it opens outside the app.
+  final String songVideoId;
+  final int songStartS;
   final String gifUrl;
   final String gifId;
   final String emoji;
@@ -96,6 +103,8 @@ class SocialNoteModel {
       songArtworkUrl: row['song_artwork_url'] as String? ?? '',
       songPreviewUrl: row['song_preview_url'] as String? ?? '',
       songDurationS: (row['song_duration_s'] as num?)?.toInt(),
+      songVideoId: row['song_video_id'] as String? ?? '',
+      songStartS: (row['song_start_s'] as num?)?.toInt() ?? 0,
       gifUrl: row['gif_url'] as String? ?? '',
       gifId: row['gif_id'] as String? ?? '',
       emoji: row['emoji'] as String? ?? '',
