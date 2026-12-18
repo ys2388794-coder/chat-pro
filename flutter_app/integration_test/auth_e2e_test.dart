@@ -48,7 +48,13 @@ void main() {
           'That is a preflight failure, not a skipped test.');
     }
     final stamp = DateTime.now().millisecondsSinceEpoch;
-    final username = 'e2e$stamp'.substring(0, 20).toLowerCase();
+    // A username is capped at 20 characters. The timestamp is 13 digits, so
+    // 'e2e$stamp' is 16: substring(0, 20) threw RangeError and failed the whole
+    // test before it reached the app. Pad to the cap instead of slicing.
+    final raw = 'e2e$stamp';
+    final username =
+        (raw.length >= 20 ? raw.substring(0, 20) : raw.padRight(20, '0'))
+            .toLowerCase();
     final email = 'e2e+$stamp@example.com';
     const password = 'e2e-pass-123456';
 
