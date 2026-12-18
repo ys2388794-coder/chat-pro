@@ -35,10 +35,10 @@ THE FIVE TABS
 The bottom bar has Chats, Groups, Calls, Search and Profile, and swiping left or right moves between them.
 
 STARTING A CHAT
-- Tap New chat on the Chats screen. It opens Find friends, where you search by @username, phone number or your contacts, then send a friend request.
+- Tap New chat on the Chats screen, or open the Search tab; both go to the same directory. You search it by name, @username or email address, then send a friend request.
 - Chats are friends only: the other person has to accept before a chat exists. There is no message-request inbox; requests live in Find friends, and you can cancel a request you sent there.
 - You can also open someone's profile and tap Message, which only appears for friends.
-- The field at the top of Chats ("Search or ask anything") filters your chats as you type. Pressing enter on a plain word opens this assistant with that word, and starting with @ searches the global @username directory.
+- The field at the top of Chats ("Search or ask anything") filters your chats and searches people by @username as you type. Pressing enter on a word that does not start with @ opens this assistant with that word.
 
 INSIDE A CHAT
 - Text, replies, voice messages (hold to record, lock to keep recording), a round video note, photos from the gallery or the camera, "Photo, view once" and "Photo, view twice", a sticker or GIF, a document or file, and your current location.
