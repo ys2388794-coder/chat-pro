@@ -203,12 +203,6 @@ abstract class AppLocalizations {
   /// **'Locked Chats'**
   String get lockedChats;
 
-  /// No description provided for @typeMessage.
-  ///
-  /// In en, this message translates to:
-  /// **'Encrypted message...'**
-  String get typeMessage;
-
   /// No description provided for @continueWithGoogle.
   ///
   /// In en, this message translates to:

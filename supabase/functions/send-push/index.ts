@@ -62,10 +62,13 @@ serve(async (req: Request) => {
       if (!recipient || recipient === record.sender_id) {
         return new Response("no recipient", { status: 200 });
       }
+      // Never the message text. A push that carried it would put readable
+      // content on OneSignal's servers and on the lock screen; the body of a
+      // direct message is sealed on the device and has no plaintext here.
       const body =
         record.type && record.type !== "text"
           ? `Sent a ${record.type}`
-          : (record.body ?? "New message");
+          : "New message";
       return await sendPush(
         [String(recipient)],
         record.sender_name ?? "Chat Pro",

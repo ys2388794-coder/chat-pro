@@ -85,7 +85,6 @@ class SupabaseService {
     String? senderId,
     String? senderName,
     String? messageType,
-    String? body,
     String? conversationId,
     String? callType,
   }) async {
@@ -111,7 +110,8 @@ class SupabaseService {
           'sender_id': senderId,
           'sender_name': senderName ?? 'Chat Pro',
           'type': messageType ?? 'text',
-          'body': body ?? '',
+          // Never the text itself: a push that carries the message would put
+          // readable content on OneSignal and on the phone's lock screen.
           'conversation_id': conversationId,
         },
       };
