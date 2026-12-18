@@ -105,7 +105,10 @@ jobs:
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned, not "latest": the action resolves "latest" through the
+          # GitHub API, and a rate-limited lookup failed this job before the
+          # stack ever started. 3.7.0 is the version the stack last ran on.
+          version: 3.7.0
 
       - name: Start the local Supabase stack
         run: |
@@ -139,6 +142,29 @@ jobs:
           echo "SUPABASE_URL=http://10.0.2.2:54321" >> "$GITHUB_ENV"
           echo "SUPABASE_ANON_KEY=$ANON" >> "$GITHUB_ENV"
           echo "E2E_RUN=1" >> "$GITHUB_ENV"
+
+      - name: Assert the stack does not ask for email confirmation
+        run: |
+          set -euo pipefail
+          # The app ships with email confirmation off (no SMTP), and the e2e
+          # sign-up expects a session straight away. If the local stack
+          # disagrees, say so here instead of failing inside the test.
+          # This step runs on the runner, where 10.0.2.2 (the emulator's alias
+          # for the host) does not exist: ask the stack on loopback instead.
+          HOST_URL="${SUPABASE_URL/10.0.2.2/127.0.0.1}"
+          curl -sS --max-time 15 "$HOST_URL/auth/v1/settings" -H "apikey: $SUPABASE_ANON_KEY" -o /tmp/auth-settings.json
+          cat /tmp/auth-settings.json
+          python3 - <<'PY2'
+          import json
+          settings = json.load(open('/tmp/auth-settings.json'))
+          autoconfirm = settings.get('mailer_autoconfirm')
+          print('mailer_autoconfirm =', autoconfirm)
+          print('disable_signup =', settings.get('disable_signup'))
+          if autoconfirm is not True:
+              raise SystemExit(
+                  '::error::the local stack requires email confirmation '
+                  '(mailer_autoconfirm is not true), so sign-up returns no session')
+          PY2
 
       - name: Run integration tests on Android emulator
         uses: reactivecircus/android-emulator-runner@v2

@@ -29,7 +29,10 @@ jobs:
         # the next step so a run can be reproduced exactly.
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          # Pinned, not "latest": the action resolves "latest" through the
+          # GitHub API, and a rate-limited lookup failed this job before the
+          # stack ever started. 3.7.0 is the version the stack last ran on.
+          version: 3.7.0
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2

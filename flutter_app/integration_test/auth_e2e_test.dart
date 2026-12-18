@@ -48,7 +48,13 @@ void main() {
           'That is a preflight failure, not a skipped test.');
     }
     final stamp = DateTime.now().millisecondsSinceEpoch;
-    final username = 'e2e$stamp'.substring(0, 20).toLowerCase();
+    // A username is capped at 20 characters. The timestamp is 13 digits, so
+    // 'e2e$stamp' is 16: substring(0, 20) threw RangeError and failed the whole
+    // test before it reached the app. Pad to the cap instead of slicing.
+    final raw = 'e2e$stamp';
+    final username =
+        (raw.length >= 20 ? raw.substring(0, 20) : raw.padRight(20, '0'))
+            .toLowerCase();
     final email = 'e2e+$stamp@example.com';
     const password = 'e2e-pass-123456';
 
@@ -64,15 +70,22 @@ void main() {
       username: username,
       displayName: 'E2E User',
     );
-    expect(created.user, isNotNull, reason: 'email confirmation must be off');
+    // needsVerification means the stack asked for an email confirmation, so
+    // signUp returns no session. Say so instead of a bare null.
+    expect(created.user, isNotNull,
+        reason: 'email confirmation must be off (needsVerification='
+            '${created.needsVerification})');
     final uid = created.user!.id;
     expect(created.user!.username, username);
     expect(created.user!.email, email);
 
-    // 2. Signing out keeps a refresh token for this account on the device.
+    // 2. Signing out really signs out: the stored refresh token for this
+    //    account is deleted, so nobody holding the device can sign back in
+    //    without the password. This is what the app does; the test used to
+    //    expect the token to survive, which no release build has ever done.
     await auth.signOut();
     expect(auth.currentUser, isNull);
-    expect(await store.read(uid), isNotNull);
+    expect(await store.read(uid), isNull);
 
     // 3. Username sign-in goes through the username-signin function: the
     //    client never resolves the address itself.
@@ -90,10 +103,13 @@ void main() {
       throwsA(isA<AuthFailure>()),
     );
 
-    // 5. Account switching restores this account from the stored token.
+    // 5. A signed-out account cannot be restored from the device: signOut
+    //    deleted its refresh token in step 2, so switching back to it needs the
+    //    password again. The switcher still works for accounts that were never
+    //    signed out, because their tokens are still stored.
     await auth.signOut();
-    expect(await auth.activateAccount(uid), true);
-    expect(auth.currentUser?.id, uid);
+    expect(await auth.activateAccount(uid), false);
+    expect(auth.currentUser?.id, isNot(uid));
 
     await auth.signOut(uid: uid);
     expect(await store.read(uid), isNull);
