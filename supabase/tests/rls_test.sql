@@ -107,7 +107,7 @@ select t.eq(public.username_available('no'), false, '1.10 username_available rej
 
 -- 2. anon
 set role anon;
-select t.eq((select count(*)::int from public.profiles), 0, '2.1 anon reads no profiles');
+select t.err($q$select count(id) from public.profiles$q$, '2.1 anon has no read on profiles at all');
 select t.eq((select count(*)::int from public.messages), 0, '2.2 anon reads no messages');
 select t.eq((select count(*)::int from public.contacts), 0, '2.3 anon reads no contacts');
 select t.eq(public.username_available('brand_new'), true, '2.4 anon may ask username_available');
@@ -119,8 +119,9 @@ reset role;
 -- 3. friendship
 set role authenticated;
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
-select t.eq((select count(*)::int from public.profiles where id = 'user_2abcDEF'), 0, '3.1 Clerk-era profile is invisible');
-select t.eq((select count(*)::int from public.profiles), 5, '3.2 signed-in user sees the uuid directory');
+select t.eq((select count(id)::int from public.profiles where id = 'user_2abcDEF'), 0, '3.1 Clerk-era profile is invisible');
+select t.eq((select count(id)::int from public.profiles), 5, '3.2 signed-in user sees the uuid directory');
+select t.err($q$select email from public.profiles limit 1$q$, '3.2b the email column is not readable by a signed-in user');
 select t.affect($q$update public.profiles set bio = 'x' where id = '22222222-2222-2222-2222-222222222222'$q$, 0, '3.3 cannot update another profile');
 select t.affect($q$update public.profiles set bio = 'mine' where id = '11111111-1111-1111-1111-111111111111'$q$, 1, '3.4 can update own profile');
 select t.err($q$insert into public.profiles (id, username, display_name) values ('99999999-9999-9999-9999-999999999999','ghost','G')$q$, '3.5 cannot insert a profile row');
@@ -202,8 +203,19 @@ set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
 select t.eq((select count(*)::int from public.notes where author_id = '22222222-2222-2222-2222-222222222222'), 1, '6.16 a listed close friend sees the close note');
 
 -- 7. RPCs
+-- Instants are friends-only, so the like below comes from bob, who is alice's
+-- mutual friend; erin is not and cannot like it (7.2b).
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
 select t.affect($q$select public.like_instant('cccccccc-0000-0000-0000-000000000001')$q$, 1, '7.1 like_instant runs for a signed-in user');
 select t.eq((select like_count from public.instants_posts where id = 'cccccccc-0000-0000-0000-000000000001'), 1, '7.2 like_count incremented');
+select t.affect($q$select public.like_instant('cccccccc-0000-0000-0000-000000000001')$q$, 1, '7.2a a second like by the same person is accepted as a no-op');
+select t.eq((select like_count from public.instants_posts where id = 'cccccccc-0000-0000-0000-000000000001'), 1, '7.2b the count did not move for the same person twice');
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
+select t.affect($q$select public.like_instant('cccccccc-0000-0000-0000-000000000001')$q$, 1, '7.2c a non-friend cannot like a stranger''s instant');
+-- read the count back as bob: erin cannot see the instant at all any more.
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+select t.eq((select like_count from public.instants_posts where id = 'cccccccc-0000-0000-0000-000000000001'), 1, '7.2d the non-friend''s like changed nothing');
+set request.jwt.claim.sub = '55555555-5555-5555-5555-555555555555';
 select t.affect($q$select public.join_community('dddddddd-0000-0000-0000-000000000001')$q$, 1, '7.3 join_community runs');
 select t.eq((select member_count from public.communities where id = 'dddddddd-0000-0000-0000-000000000001'), 2, '7.4 member_count recomputed');
 select t.affect($q$update public.communities set member_count = 999 where id = 'dddddddd-0000-0000-0000-000000000001'$q$, 0, '7.5 non-owner cannot edit the community');
@@ -232,7 +244,10 @@ select t.eq((select id from public.find_user_by_email('BOB@Example.com')), '2222
 select t.eq((select count(*)::int from public.find_user_by_email('bob@example.co')), 0, '9.2 partial email does not match');
 select t.eq((select count(*)::int from public.find_user_by_email('11111111-1111-1111-1111-111111111111')), 0, '9.3 a non-email argument returns nothing');
 select t.eq((select count(*)::int from public.find_user_by_email('alice@example.com')), 0, '9.4 the caller is not returned to themself');
-select t.eq((select count(*)::int from public.profiles where email <> ''), 0, '9.5 no profile row carries an email');
+reset role;
+select t.eq((select count(*)::int from public.profiles where is_uuid_text(id) and coalesce(email, '') <> ''), 0, '9.5 no signed-up profile row carries an email (checked as the server)');
+set role authenticated;
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 set request.jwt.claim.sub = '44444444-4444-4444-4444-444444444444';
 select t.eq((select count(*)::int from public.find_user_by_email('carol@example.com')), 1, '9.6 lookup works for a second user');
 do $$
@@ -683,9 +698,11 @@ insert into public.communities (id, name, owner_id)
 values ('cccccccc-0000-0000-0000-000000000001','c','11111111-1111-1111-1111-111111111111');
 insert into public.community_members (community_id, user_id)
 values ('cccccccc-0000-0000-0000-000000000001','11111111-1111-1111-1111-111111111111');
-set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 insert into public.community_members (community_id, user_id)
 values ('cccccccc-0000-0000-0000-000000000001','22222222-2222-2222-2222-222222222222');
+set request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+select t.err($q$insert into public.community_members (community_id, user_id) values ('cccccccc-0000-0000-0000-000000000001','33333333-3333-3333-3333-333333333333')$q$, '17.19b a non-owner cannot add a membership row directly');
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
 update public.communities set avatar_url =
   'https://x.supabase.co/storage/v1/object/public/chat-pro-media/communities/cccccccc-0000-0000-0000-000000000001/c.jpg'
