@@ -16,6 +16,7 @@ import '../../core/widgets/home_widget_service.dart';
 import '../ai/gemini_chat_screen.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
+import 'backup_page.dart';
 import 'settings_ui.dart';
 import '../../core/config/giphy_key.dart';
 
@@ -567,6 +568,11 @@ class _SettingsStoragePageState extends ConsumerState<SettingsStoragePage> {
         SettingsRow(
           title: tr(context, ar: 'مسح ذاكرة الوسائط المؤقتة', en: 'Clear temporary media cache'),
           onTap: _clearCache,
+        ),
+        SettingsRow(
+          title: tr(context, ar: 'النسخة الاحتياطية المشفرة على درايف', en: 'Encrypted backup to Drive'),
+          subtitle: tr(context, ar: 'بتتشفّر على التليفون قبل ما تطلع، وفي درايف بتاعك إنت', en: 'Encrypted on the phone, stored in your own Drive'),
+          onTap: () => _push(context, const BackupPage()),
         ),
         SettingsRow(
           title: tr(context, ar: 'تصدير نسخة SQLite احتياطية (غير مشفّرة)', en: 'Export local SQLite backup (not encrypted)'),

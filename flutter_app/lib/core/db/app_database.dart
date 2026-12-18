@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../backup/backup_service.dart';
+
 part 'app_database.g.dart';
 
 // ─────────────────────────── TABLES ───────────────────────────
@@ -213,6 +215,9 @@ class AppDatabase extends _$AppDatabase {
 LazyDatabase _openConnection() {
   return LazyDatabase(() async {
     final dir = await getApplicationDocumentsDirectory();
+    // A restored backup is staged next to the live file and swapped in here,
+    // before the database is opened. Nothing else may open it first.
+    await BackupService.applyPendingRestore();
     final file = File(p.join(dir.path, 'chat_pro_v41.sqlite'));
     return NativeDatabase.createInBackground(file);
   });
