@@ -14,6 +14,7 @@ import '../../core/network/webrtc_p2p_service.dart';
 import '../../core/security/security_service.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
+import 'password_reset_screen.dart';
 import 'supabase_auth_service.dart';
 import '../../core/theme/dark_trust.dart';
 
@@ -355,6 +356,16 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     );
   }
 
+  void _openForgotPassword() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ForgotPasswordScreen(
+          initialEmail: _emailCtrl.text.trim(),
+        ),
+      ),
+    );
+  }
+
   Future<void> _submitEmailAuth() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     setState(() {
@@ -679,6 +690,22 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                             ? (_isArabic ? '8 أحرف على الأقل' : 'Minimum 8 characters')
                             : null,
                       ),
+                      if (!_isRegister)
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: TextButton(
+                            onPressed: _busy ? null : _openForgotPassword,
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(0, DarkTrust.minTapTarget),
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            child: Text(
+                              _isArabic ? 'نسيت كلمة السر؟' : 'Forgot your password?',
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                        ),
                       if (_isRegister) ...[
                         const SizedBox(height: 8),
                         Row(

@@ -229,6 +229,21 @@ String friendlyErrorMessage(Object error, {required bool isArabic}) {
         : 'Password is too short — it must be at least 8 characters.';
   }
 
+  // a reset link that no longer carries a live session: used, expired, or
+  // opened on another device.
+  if (has('reset_link_expired') || has('link_expired')) {
+    return isArabic
+        ? 'اللينك ده انتهت صلاحيته أو اتستخدم قبل كده. اطلب لينك جديد من الشاشة اللي فاتت.'
+        : 'That link has expired or was already used. Request a new one from the previous screen.';
+  }
+
+  // the new password matches the old one.
+  if (has('same_password') || has('same password')) {
+    return isArabic
+        ? 'كلمة السر الجديدة لازم تكون مختلفة عن القديمة.'
+        : 'The new password must be different from the old one.';
+  }
+
   // verification code expired.
   if (has('form_code_expired') ||
       has('otp_expired') ||

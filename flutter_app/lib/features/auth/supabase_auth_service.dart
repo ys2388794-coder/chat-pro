@@ -58,6 +58,24 @@ class SupabaseAuthService {
   /// drive the UI; a session restored from storage never does.
   bool _oauthPending = false;
 
+  /// True once a reset link has landed back in the app with a session.
+  /// Sticky on purpose: the deep link can arrive before any screen is
+  /// listening, and the new-password screen must still open.
+  bool _recoveryPending = false;
+
+  final StreamController<void> _recoveries = StreamController<void>.broadcast();
+
+  /// Emits each time a password-reset link comes back into the app. The
+  /// sign-in screen opens the new-password step when it hears this, and also
+  /// checks [recoveryPending] on first build for a link that arrived earlier.
+  Stream<void> get recoverySessions => _recoveries.stream;
+
+  bool get recoveryPending => _recoveryPending;
+
+  /// The shortest password the server accepts. The form checks it first so
+  /// the answer comes without a round trip.
+  static const int minPasswordLength = 8;
+
   final StreamController<AuthUser> _oauthUsers =
       StreamController<AuthUser>.broadcast();
 
@@ -107,6 +125,11 @@ class SupabaseAuthService {
       // The deep link came back: supabase_flutter has already exchanged the
       // PKCE code and stored the session by the time this fires, so all that
       // is left is to tell the screen that opened the browser.
+      if (state.event == sb.AuthChangeEvent.passwordRecovery) {
+        _recoveryPending = true;
+        if (!_recoveries.isClosed) _recoveries.add(null);
+        return;
+      }
       if (_oauthPending && state.event == sb.AuthChangeEvent.signedIn) {
         _oauthPending = false;
         unawaited(_finish(session.user).then((user) {
@@ -298,6 +321,68 @@ class SupabaseAuthService {
     } on sb.AuthException catch (e) {
       throw _failure(e);
     }
+  }
+
+  // ── Password reset ──────────────────────────────────────────────────────
+
+  /// Asks the auth server to email a reset link.
+  ///
+  /// Completes normally whether or not the address belongs to an account: the
+  /// server answers the same way for both on purpose, so this screen can never
+  /// be used to find out who has an account here. The screen's copy says the
+  /// same thing for the same reason.
+  Future<void> sendPasswordReset(String email) async {
+    await _supabase.ensureInitialized();
+    final address = email.trim();
+    if (!address.contains('@') || !address.contains('.')) {
+      throw const AuthFailure('form_email_invalid');
+    }
+    try {
+      await _auth.resetPasswordForEmail(
+        address,
+        redirectTo: AppConfig.oauthRedirectUrl,
+      );
+    } on sb.AuthException catch (e) {
+      throw _failure(e);
+    } on BackendUnavailableException {
+      rethrow;
+    } catch (_) {
+      throw const BackendUnavailableException();
+    }
+  }
+
+  /// Sets the new password on the session the reset link established.
+  ///
+  /// Throws `reset_link_expired` when there is no recovery session: the link
+  /// was used already, expired, or opened on another device.
+  Future<void> updatePassword(String password) async {
+    await _supabase.ensureInitialized();
+    if (!_recoveryPending && _auth.currentSession == null) {
+      throw const AuthFailure('reset_link_expired');
+    }
+    if (password.length < minPasswordLength) {
+      throw const AuthFailure('weak_password');
+    }
+    try {
+      await _auth.updateUser(sb.UserAttributes(password: password));
+      _recoveryPending = false;
+    } on sb.AuthException catch (e) {
+      throw _failure(e);
+    }
+  }
+
+  /// Turns the recovery session into a normal signed-in session, so the app
+  /// opens on the user's own data once the new password is saved.
+  Future<AuthUser?> completeRecovery() async {
+    final user = _auth.currentUser;
+    _recoveryPending = false;
+    if (user == null) return null;
+    return _finish(user);
+  }
+
+  /// Drops a pending reset the user backed out of, so it does not reopen.
+  void discardRecovery() {
+    _recoveryPending = false;
   }
 
   // ── Google (browser OAuth: the sign-in path the app uses) ───────────────
