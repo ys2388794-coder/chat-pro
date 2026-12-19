@@ -277,6 +277,6 @@ final appearanceProvider = ChangeNotifierProvider<AppearanceController>((ref) {
   final db = ref.watch(appDatabaseProvider);
   final controller = AppearanceController(db: db);
   unawaited(controller.restore());
-  ref.onDispose(controller.dispose);
+  // ChangeNotifierProvider disposes the controller itself.
   return controller;
 });

@@ -78,6 +78,12 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 150));
+    // Drift closes a query stream through a zero-duration timer; unmounting the
+    // screen and letting one frame pass keeps it out of the pending-timer check.
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
+    });
   }
 
   Widget screen() => const ConversationMediaScreen(
@@ -132,7 +138,6 @@ void main() {
     await pump(tester, screen());
     await tester.tap(find.text('ملفات · 1'));
     await tester.pump(const Duration(milliseconds: 50));
-
     expect(find.text('report.pdf'), findsOneWidget);
     expect(find.text('https://example.com/a'), findsNothing);
     expect(find.text('الصور والفيديو'), findsNothing);
@@ -167,22 +172,58 @@ void main() {
       '${Directory.systemTemp.path}/chat_pro_appearance_renders',
     )..createSync(recursive: true);
 
-    await seedAccount();
-    await seed(id: 'm1', type: 'image', body: '', minutesAgo: 40);
-    await seed(id: 'm2', type: 'image', body: '', minutesAgo: 35);
-    await seed(
-      id: 'm3',
-      type: 'file',
-      body: '',
-      fileName: 'تقرير-الاجتماع.pdf',
-      fileSizeBytes: 240000,
-      minutesAgo: 30,
+    Message row({
+      required String id,
+      required String type,
+      String body = '',
+      String? fileName,
+      String? localPath,
+      int? size,
+      int minutesAgo = 0,
+    }) => Message(
+      id: id,
+      ownerUid: 'u1',
+      conversationId: 'chat-a',
+      senderUid: 'peer',
+      senderName: 'سارة',
+      type: type,
+      body: body,
+      localFilePath: localPath,
+      fileName: fileName,
+      fileSizeBytes: size,
+      durationMs: null,
+      metadataJson: '{}',
+      replyToId: null,
+      mentionsJson: '[]',
+      isStarred: false,
+      isPinned: false,
+      maxViews: 0,
+      viewCount: 0,
+      deliveryStatus: 'read',
+      createdAt: DateTime(2026, 12, 19, 20, 0).subtract(Duration(minutes: minutesAgo)),
     );
-    await seed(
-      id: 'm4',
-      type: 'text',
-      body: 'شوف اللينك ده https://chatpro.app/download',
-      minutesAgo: 20,
+
+    final page = ConversationMediaScreen.preview(
+      title: 'سارة',
+      messages: [
+        // The render harness has no storage-backed media, so the tiles show the
+        // placeholder the app draws when a photo's bytes are not on the device.
+        row(id: 'm1', type: 'image', minutesAgo: 40),
+        row(id: 'm2', type: 'image', minutesAgo: 35),
+        row(
+          id: 'm3',
+          type: 'file',
+          fileName: 'تقرير-الاجتماع.pdf',
+          size: 240000,
+          minutesAgo: 30,
+        ),
+        row(
+          id: 'm4',
+          type: 'text',
+          body: 'شوف اللينك ده https://chatpro.app/download',
+          minutesAgo: 20,
+        ),
+      ],
     );
 
     tester.view.physicalSize = const Size(1080, 2400);
@@ -200,13 +241,12 @@ void main() {
             locale: const Locale('ar'),
             supportedLocales: const [Locale('en'), Locale('ar')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: screen(),
+            home: page,
           ),
         ),
       ),
     );
-    await tester.pump(const Duration(milliseconds: 50));
-    await tester.pump(const Duration(milliseconds: 150));
+    await tester.pump(const Duration(milliseconds: 120));
 
     final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await tester.runAsync(() => boundary.toImage(pixelRatio: 2.75));

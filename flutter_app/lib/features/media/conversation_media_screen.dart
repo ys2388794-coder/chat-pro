@@ -27,10 +27,20 @@ class ConversationMediaScreen extends ConsumerStatefulWidget {
     super.key,
     required this.conversationId,
     required this.title,
-  });
+  }) : previewMessages = null;
+
+  /// A fixed page for renders: the same widgets over a given list, with no
+  /// streams behind them.
+  const ConversationMediaScreen.preview({
+    super.key,
+    required List<Message> messages,
+    this.title = '',
+  })  : conversationId = '',
+        previewMessages = messages;
 
   final String conversationId;
   final String title;
+  final List<Message>? previewMessages;
 
   @override
   ConsumerState<ConversationMediaScreen> createState() =>
@@ -52,10 +62,37 @@ class _SharedLink {
   }
 }
 
+/// The account and its messages, read together so a rebuild of the screen can
+/// never restart the streams underneath it.
+class _MediaSnapshot {
+  const _MediaSnapshot({required this.me, required this.messages});
+
+  final LocalAccount me;
+  final List<Message> messages;
+}
+
 class _ConversationMediaScreenState
     extends ConsumerState<ConversationMediaScreen> {
   MediaFilter _filter = MediaFilter.all;
-  int _reload = 0;
+  late Stream<_MediaSnapshot?> _stream = _watch();
+
+  /// One stream for the whole page: the active account, then its messages in
+  /// this conversation. Held in a field, not rebuilt in `build`, so changing the
+  /// filter repaints the list instead of dropping back to loading.
+  Stream<_MediaSnapshot?> _watch() async* {
+    final db = ref.read(appDatabaseProvider);
+    await for (final accounts in db.accountsDao.watchAllAccounts()) {
+      final me =
+          accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
+      if (me == null) {
+        yield null;
+        continue;
+      }
+      yield* db.messagesDao
+          .watchMessages(me.uid, widget.conversationId)
+          .map((messages) => _MediaSnapshot(me: me, messages: messages));
+    }
+  }
 
   bool get _isArabic =>
       mounted && Localizations.localeOf(context).languageCode == 'ar';
@@ -65,7 +102,8 @@ class _ConversationMediaScreenState
   @override
   Widget build(BuildContext context) {
     final tokens = EditorialTokens.of(context);
-    final db = ref.watch(appDatabaseProvider);
+    // Watch the database so a swapped instance rebuilds the stream above.
+    ref.watch(appDatabaseProvider);
 
     return Scaffold(
       backgroundColor: DarkTrust.canvas,
@@ -85,21 +123,16 @@ class _ConversationMediaScreenState
           ],
         ),
       ),
-      body: StreamBuilder<LocalAccount?>(
-        stream: db.accountsDao.watchAllAccounts().map(
-          (list) => list.where((a) => a.isActive).firstOrNull ?? list.firstOrNull,
-        ),
-        builder: (context, accountSnap) {
-          final me = accountSnap.data;
-          if (accountSnap.connectionState == ConnectionState.waiting) {
-            return const EditorialStateView(
-              phase: EditorialPhase.loading,
-              populated: SizedBox.shrink(),
-            );
-          }
-          if (me == null) {
+      body: widget.previewMessages != null
+          ? _page(widget.previewMessages!, loading: false)
+          : StreamBuilder<_MediaSnapshot?>(
+        stream: _stream,
+        builder: (context, snap) {
+          final data = snap.data;
+          final waiting = snap.connectionState == ConnectionState.waiting;
+          if (data == null) {
             return EditorialStateView(
-              phase: EditorialPhase.empty,
+              phase: waiting ? EditorialPhase.loading : EditorialPhase.empty,
               headline: _t('مفيش حساب مفتوح', 'No account open'),
               body: _t(
                 'سجّل الدخول تاني عشان تشوف وسائط المحادثة.',
@@ -108,35 +141,32 @@ class _ConversationMediaScreenState
               populated: const SizedBox.shrink(),
             );
           }
-          return StreamBuilder<List<Message>>(
-            key: ValueKey('media-$_reload-${me.uid}'),
-            stream: db.messagesDao.watchMessages(me.uid, widget.conversationId),
-            builder: (context, snap) {
-              final messages = snap.data ?? const <Message>[];
-              final loading = snap.connectionState == ConnectionState.waiting;
-              final groups = _group(messages);
-              return Column(
-                children: [
-                  _filterRow(groups),
-                  Expanded(
-                    child: RefreshIndicator(
-                      onRefresh: _refresh,
-                      color: tokens.accent,
-                      backgroundColor: DarkTrust.surface,
-                      child: _body(groups, loading, messages.isEmpty),
-                    ),
-                  ),
-                ],
-              );
-            },
-          );
+          return _page(data.messages, loading: waiting);
         },
       ),
     );
   }
 
+  Widget _page(List<Message> messages, {required bool loading}) {
+    final tokens = EditorialTokens.of(context);
+    final groups = _group(messages);
+    return Column(
+      children: [
+        _filterRow(groups),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _refresh,
+            color: tokens.accent,
+            backgroundColor: DarkTrust.surface,
+            child: _body(groups, loading && messages.isEmpty, messages.isEmpty),
+          ),
+        ),
+      ],
+    );
+  }
+
   Future<void> _refresh() async {
-    setState(() => _reload++);
+    setState(() => _stream = _watch());
     await Future<void>.delayed(const Duration(milliseconds: 350));
   }
 
