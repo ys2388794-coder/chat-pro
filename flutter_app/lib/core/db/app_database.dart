@@ -439,6 +439,22 @@ class MessagesDao extends DatabaseAccessor<AppDatabase> with _$MessagesDaoMixin 
       (update(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId)))
           .write(MessagesCompanion(localFilePath: Value(path)));
 
+  /// Turns a message into its tombstone: the content, the file and the sealed
+  /// attachment all go, the row stays so the thread keeps its shape.
+  Future<void> markDeleted(String ownerUid, String messageId) =>
+      (update(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId)))
+          .write(const MessagesCompanion(
+            type: Value('deleted'),
+            body: Value(''),
+            localFilePath: Value(null),
+            fileName: Value(null),
+            fileSizeBytes: Value(null),
+            durationMs: Value(null),
+            metadataJson: Value('{}'),
+            maxViews: Value(0),
+            viewCount: Value(0),
+          ));
+
   Future<void> deleteMessage(String ownerUid, String messageId) =>
       (delete(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId))).go();
 

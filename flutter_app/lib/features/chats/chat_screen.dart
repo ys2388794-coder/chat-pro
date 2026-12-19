@@ -406,6 +406,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final scope = _attachments;
     final senderUid = row['sender_id'] as String? ?? '';
     final isMe = senderUid == me.uid;
+
+    // A row the sender deleted for everyone wins over anything this device
+    // still holds: the content goes, the bubble becomes "deleted". This is the
+    // rule that makes an offline receiver end up with the tombstone, never the
+    // old content, the next time it syncs.
+    if (row['deleted_at'] != null) {
+      await db.messagesDao.markDeleted(me.uid, row['id'] as String);
+      return;
+    }
     // A blocked contact's messages are dropped, not stored.
     if (!isMe && await _peerBlocked(me)) return;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
@@ -527,6 +536,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final scope = _attachments;
     final senderUid = row['sender_id'] as String? ?? '';
     final isMe = senderUid == me.uid;
+
+    // A row the sender deleted for everyone wins over anything this device
+    // still holds: the content goes, the bubble becomes "deleted". This is the
+    // rule that makes an offline receiver end up with the tombstone, never the
+    // old content, the next time it syncs.
+    if (row['deleted_at'] != null) {
+      await db.messagesDao.markDeleted(me.uid, row['id'] as String);
+      return;
+    }
     if (!isMe && await _peerBlocked(me)) return;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
     final existing = await db.chatsDao.getConversation(me.uid, _targetUid);
@@ -584,6 +602,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ? '⏸ ${_isArabic ? 'رسالة صوتية' : 'Voice message'}'
           : '▶ ${_isArabic ? 'رسالة صوتية' : 'Voice message'}',
       'location' => '📍 ${_isArabic ? 'الموقع' : 'Location'}',
+      'deleted' => _isArabic ? 'اتحذفت' : 'This message was deleted',
       _ => msg.body,
     };
   }
@@ -696,6 +715,49 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
     } catch (_) {
       // A missing receipt is not worth an error on the thread.
+    }
+  }
+
+  /// WhatsApp's window: a message can be taken back for everyone for two hours.
+  bool _withinDeleteWindow(Message msg) =>
+      DateTime.now().difference(msg.createdAt) < const Duration(hours: 2);
+
+  /// Deletes a message for both sides: the server empties the row, and this
+  /// device drops its own copy of the content and the sealed attachment.
+  Future<void> _deleteForEveryone(Message msg) async {
+    final me = await _me();
+    if (me == null) return;
+    final db = ref.read(appDatabaseProvider);
+    final localPath = msg.localFilePath;
+    try {
+      final remoteId = _remoteConvId;
+      if (remoteId == null) {
+        _showNotice(_isArabic
+            ? 'الحذف للجميع محتاج المحادثة تكون متزامنة'
+            : 'Delete for everyone needs a synced conversation');
+        return;
+      }
+      await ref.read(supabaseServiceProvider).client.rpc(
+        'delete_message_for_everyone',
+        params: {'p_message_id': msg.id},
+      );
+      await db.messagesDao.markDeleted(me.uid, msg.id);
+      // The encrypted copy on this device goes with the content.
+      if (localPath != null && localPath.isNotEmpty) {
+        try {
+          final file = File(localPath);
+          if (file.existsSync()) file.deleteSync();
+        } catch (_) {
+          // A leftover cache file is not worth an error.
+        }
+      }
+      _showNotice(_isArabic ? 'اتحذفت للجميع' : 'Deleted for everyone');
+    } catch (error) {
+      if (!mounted) return;
+      _showNotice(_isArabic
+          ? 'مقدرناش نحذفها للجميع. عدّت ساعتين أو مفيش اتصال.'
+          : 'Could not delete it for everyone. The two hours may have passed, or there is no connection.');
+      debugPrint('delete for everyone failed: $error');
     }
   }
 
@@ -2004,13 +2066,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             if (isMe)
               ListTile(
                 leading: const Icon(Icons.delete_outline_rounded),
-                title: Text(_isArabic ? 'حذف' : 'Delete'),
+                title: Text(_isArabic ? 'حذف من عندي' : 'Delete for me'),
                 onTap: () async {
                   final me = await _me();
                   if (me != null) {
                     await ref.read(appDatabaseProvider).messagesDao.deleteMessage(me.uid, msg.id);
                   }
                   if (ctx.mounted) Navigator.of(ctx).pop();
+                },
+              ),
+            if (isMe && _withinDeleteWindow(msg))
+              ListTile(
+                leading: const Icon(Icons.delete_sweep_outlined),
+                title: Text(
+                  _isArabic ? 'حذف للجميع' : 'Delete for everyone',
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await _deleteForEveryone(msg);
                 },
               ),
           ],
