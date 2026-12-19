@@ -54,7 +54,8 @@ void main() {
     ));
 
     final drive = _FakeDrive();
-    final seeds = _MemorySeeds('c2VlZC1lMmUtMTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMg==');
+    // A real X25519 seed is 32 bytes; the identity key in a backup is one.
+    final seeds = _MemorySeeds('Y2hhdHByby1lMmUtc2VlZC0wMTIzNDU2Nzg5YWJjZGU=');
     final service = BackupService(
       db: db,
       httpClient: drive,
