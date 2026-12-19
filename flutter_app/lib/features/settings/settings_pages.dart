@@ -10,6 +10,7 @@ import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/router/app_router.dart';
 import '../../core/security/security_service.dart';
+import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../ai/gemini_chat_screen.dart';
@@ -102,15 +103,137 @@ Future<void> _editKeyDialog(
 
 // ---------------------------------------------------------------- Privacy
 
-class SettingsPrivacyPage extends ConsumerWidget {
+class SettingsPrivacyPage extends ConsumerStatefulWidget {
   const SettingsPrivacyPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsPrivacyPage> createState() => _SettingsPrivacyPageState();
+}
+
+class _SettingsPrivacyPageState extends ConsumerState<SettingsPrivacyPage> {
+  bool _readReceipts = true;
+  bool _showLastSeen = true;
+  bool _showProfilePhoto = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final dao = ref.read(appDatabaseProvider).settingsDao;
+    final receipts = await dao.getString(readReceiptsKey);
+    final lastSeen = await dao.getString(showLastSeenKey);
+    final photo = await dao.getString(showProfilePhotoKey);
+    if (!mounted) return;
+    setState(() {
+      _readReceipts = readReceiptsEnabled(receipts);
+      _showLastSeen = privacyFlagEnabled(lastSeen);
+      _showProfilePhoto = privacyFlagEnabled(photo);
+    });
+    // The profile row is the truth; the stored values above only cover the
+    // moment before the server answers, and being offline.
+    final remote = await ref.read(supabaseServiceProvider).readProfilePrivacy();
+    if (!mounted || remote == null) return;
+    setState(() {
+      _showLastSeen = remote['show_last_seen'] ?? _showLastSeen;
+      _showProfilePhoto = remote['show_profile_photo'] ?? _showProfilePhoto;
+    });
+    await _rememberSwitches();
+  }
+
+  Future<void> _rememberSwitches() async {
+    final dao = ref.read(appDatabaseProvider).settingsDao;
+    await dao.setString(showLastSeenKey, '$_showLastSeen');
+    await dao.setString(showProfilePhotoKey, '$_showProfilePhoto');
+  }
+
+  Future<void> _setReadReceipts(bool value) async {
+    setState(() => _readReceipts = value);
+    await ref
+        .read(appDatabaseProvider)
+        .settingsDao
+        .setString(readReceiptsKey, '$value');
+  }
+
+  /// Flips one of the two switches, writes the choice to the profile row, and
+  /// puts it back when the server did not take it.
+  ///
+  /// The database is what enforces both (the view masks last seen and the
+  /// photo for everyone but the owner, and the avatar storage policy refuses
+  /// the file), so a switch that only looks off would be a lie on screen.
+  Future<void> _setPrivacy({bool? lastSeen, bool? photo}) async {
+    final beforeLastSeen = _showLastSeen;
+    final beforePhoto = _showProfilePhoto;
+    setState(() {
+      if (lastSeen != null) _showLastSeen = lastSeen;
+      if (photo != null) _showProfilePhoto = photo;
+    });
+    final saved = await ref
+        .read(supabaseServiceProvider)
+        .setProfilePrivacy(showLastSeen: lastSeen, showProfilePhoto: photo);
+    if (!mounted) return;
+    if (!saved) {
+      setState(() {
+        _showLastSeen = beforeLastSeen;
+        _showProfilePhoto = beforePhoto;
+      });
+      showSettingsToast(
+        context,
+        tr(
+          context,
+          ar: 'محتاجين اتصال عشان نحفظ الإعداد ده',
+          en: 'A connection is needed to save this setting',
+        ),
+      );
+      return;
+    }
+    await _rememberSwitches();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final db = ref.read(appDatabaseProvider);
     return SettingsPage(
       title: tr(context, ar: 'الخصوصية', en: 'Privacy'),
       children: [
+        SettingsRow(
+          title: tr(context, ar: 'إشعارات القراءة', en: 'Read receipts'),
+          subtitle: tr(
+            context,
+            ar: 'لما تقفلها، اللي بتراسله مش هيعرف إنك قريت الرسالة',
+            en: 'When off, people you message will not see that you read it',
+          ),
+          trailing: Switch(
+            value: _readReceipts,
+            onChanged: _setReadReceipts,
+          ),
+        ),
+        SettingsRow(
+          title: tr(context, ar: 'آخر ظهور', en: 'Last seen'),
+          subtitle: tr(
+            context,
+            ar: 'لما تقفلها، محدش هيعرف آخر مرة كنت متصل فيها',
+            en: 'When off, nobody sees when you were last online',
+          ),
+          trailing: Switch(
+            value: _showLastSeen,
+            onChanged: (value) => _setPrivacy(lastSeen: value),
+          ),
+        ),
+        SettingsRow(
+          title: tr(context, ar: 'صورة البروفايل', en: 'Profile photo'),
+          subtitle: tr(
+            context,
+            ar: 'لما تقفلها، صورتك مش هتظهر لأي حد تاني',
+            en: 'When off, your photo is not shown to anyone else',
+          ),
+          trailing: Switch(
+            value: _showProfilePhoto,
+            onChanged: (value) => _setPrivacy(photo: value),
+          ),
+        ),
         SettingsRow(
           title: tr(context, ar: 'الأصدقاء المقرّبون', en: 'Close friends'),
           subtitle: tr(context, ar: 'من يرى الملاحظات الخاصة وقصص الـ ٢٤ ساعة', en: 'Who sees private notes and 24 hour stories'),

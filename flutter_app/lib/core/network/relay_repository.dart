@@ -97,7 +97,7 @@ class RelayRepository {
     // must not be searchable by them. `findUserByEmail` handles an exact
     // address, rate limited and without returning the address.
     final rows = await _client
-        .from('profiles')
+        .from('profiles_public')
         .select('id, username, display_name, avatar_url, identity_key, bio')
         .or('username.ilike.%$escaped%,display_name.ilike.%$escaped%')
         .limit(15);
@@ -163,9 +163,11 @@ class RelayRepository {
   Future<List<Map<String, dynamic>>> listDiscoverableUsers(String myUid, {int limit = 30}) async {
     await _supabase.ensureInitialized();
     final rows = await _client
-        .from('profiles')
+        .from('profiles_public')
         .select('id, username, display_name, avatar_url, identity_key, bio')
-        .order('last_seen', ascending: false)
+        // A profile whose owner hid last seen comes back with NULL, and a
+        // NULL sorts last here rather than jumping to the top of the list.
+        .order('last_seen', ascending: false, nullsFirst: false)
         .limit(limit + 1);
     final results = <Map<String, dynamic>>[];
     for (final row in rows as List<dynamic>) {
@@ -224,7 +226,7 @@ class RelayRepository {
 
     await _supabase.ensureInitialized();
     final data = await _client
-        .from('profiles')
+        .from('profiles_public')
         .select(
           'id, username, display_name, avatar_url, identity_key, bio, details, last_seen',
         )
@@ -357,6 +359,19 @@ class RelayRepository {
       final decoded = jsonDecode(clearText) as Map<String, dynamic>;
       final messageId = decoded['id'] as String? ?? recordId;
       final messageType = decoded['msgType'] as String? ?? relayType;
+
+      // A read receipt is a signal about messages that already exist, not a
+      // message: it flips their state and is never stored as a row.
+      if (messageType == 'read_receipt' || relayType == 'read_receipt') {
+        final ids = (decoded['ids'] as List?)?.whereType<String>() ??
+            const <String>[];
+        for (final id in ids) {
+          await _db.messagesDao.setDeliveryStatus(myUid, id, 'read');
+        }
+        await ack();
+        return;
+      }
+
       final body = decoded['body'] as String? ?? '';
       final now = DateTime.now();
 

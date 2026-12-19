@@ -453,6 +453,22 @@ class MessagesDao extends DatabaseAccessor<AppDatabase> with _$MessagesDaoMixin 
       (update(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId)))
           .write(MessagesCompanion(localFilePath: Value(path)));
 
+  /// Turns a message into its tombstone: the content, the file and the sealed
+  /// attachment all go, the row stays so the thread keeps its shape.
+  Future<void> markDeleted(String ownerUid, String messageId) =>
+      (update(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId)))
+          .write(const MessagesCompanion(
+            type: Value('deleted'),
+            body: Value(''),
+            localFilePath: Value(null),
+            fileName: Value(null),
+            fileSizeBytes: Value(null),
+            durationMs: Value(null),
+            metadataJson: Value('{}'),
+            maxViews: Value(0),
+            viewCount: Value(0),
+          ));
+
   Future<void> deleteMessage(String ownerUid, String messageId) =>
       (delete(messages)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(messageId))).go();
 
@@ -547,6 +563,22 @@ class SettingsDao extends DatabaseAccessor<AppDatabase> with _$SettingsDaoMixin 
     return {for (final row in rows) row.key: row.value};
   }
 }
+
+/// Whether this device sends read receipts. On unless the user turned it off.
+const String readReceiptsKey = 'read_receipts';
+
+/// Reads the stored flag. A missing or unreadable value means on: the app
+/// behaves the way it always did until someone chooses otherwise.
+bool readReceiptsEnabled(String? stored) => stored != 'false';
+
+/// Last known answer from the server for the two profile privacy switches.
+/// The switches show this while offline; the profile row is the truth, and
+/// the database is what enforces them.
+const String showLastSeenKey = 'privacy_show_last_seen';
+const String showProfilePhotoKey = 'privacy_show_profile_photo';
+
+/// Same rule as [readReceiptsEnabled]: visible unless the row says otherwise.
+bool privacyFlagEnabled(String? stored) => stored != 'false';
 
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase();

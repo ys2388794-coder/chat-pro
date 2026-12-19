@@ -674,78 +674,152 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     );
   }
 
+  /// Starred messages, in the list's own language, and a tap opens the thread
+  /// standing on that message instead of leaving it in a sheet with no way in.
   void _openStarredMessages(LocalAccount me) {
     final db = ref.read(appDatabaseProvider);
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
+    final t = EditorialTokens.of(context);
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: t.paper,
+      shape: const RoundedRectangleBorder(),
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.7,
-        builder: (_, scrollCtrl) => Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Starred Messages',
-                style: Theme.of(ctx).textTheme.titleLarge
-                    ?.copyWith(fontWeight: FontWeight.w700),
+        builder: (_, scrollCtrl) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(
+                EditorialTokens.rowPaddingH,
+                18,
+                EditorialTokens.rowPaddingH,
+                10,
               ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: StreamBuilder<List<Message>>(
-                  stream: db.messagesDao.watchStarredMessages(me.uid),
-                  builder: (_, snap) {
-                    final starred = snap.data ?? [];
-                    if (starred.isEmpty) {
-                      return const Center(
-                        child: Text('No starred messages yet.'),
-                      );
-                    }
-                    return ListView.separated(
-                      controller: scrollCtrl,
-                      itemCount: starred.length,
-                      separatorBuilder: (_, __) => const SizedBox(height: 8),
-                      itemBuilder: (_, i) {
-                        final m = starred[i];
-                        return FlatSurfaceCard(
-                          padding: const EdgeInsets.all(12),
+              child: Text(
+                ar ? 'الرسائل المميزة' : 'STARRED MESSAGES',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  letterSpacing: 1.8,
+                  fontWeight: FontWeight.w500,
+                  color: t.inkFaint,
+                ),
+              ),
+            ),
+            Expanded(
+              child: StreamBuilder<List<Message>>(
+                stream: db.messagesDao.watchStarredMessages(me.uid),
+                builder: (_, snap) {
+                  final starred = snap.data ?? const <Message>[];
+                  if (starred.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Text(
+                          ar
+                              ? 'لسه مفيش رسائل مميزة. اضغط مطوّل على أي رسالة واختار "تمييز بنجمة" وهتلاقيها هنا.'
+                              : 'No starred messages yet. Long-press a message and choose Star, and it shows up here.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 14,
+                            height: 1.5,
+                            color: t.inkFaint,
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  return ListView.separated(
+                    controller: scrollCtrl,
+                    padding: const EdgeInsets.only(bottom: 28),
+                    itemCount: starred.length,
+                    separatorBuilder: (_, _) => Divider(
+                      height: 1,
+                      color: t.ruleInk.withValues(
+                        alpha: EditorialTokens.dividerOpacity,
+                      ),
+                    ),
+                    itemBuilder: (_, i) {
+                      final m = starred[i];
+                      return InkWell(
+                        onTap: () async {
+                          final conversation = await db.chatsDao
+                              .getConversation(me.uid, m.conversationId);
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop();
+                          if (!mounted) return;
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) => ChatScreen(
+                                conversationId: m.conversationId,
+                                title: conversation?.title,
+                                avatar: conversation?.avatar,
+                                kind: conversation?.kind,
+                                focusMessageId: m.id,
+                              ),
+                            ),
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            EditorialTokens.rowPaddingH,
+                            14,
+                            EditorialTokens.rowPaddingH,
+                            14,
+                          ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
                                 children: [
-                                  Text(
-                                    m.senderName.isEmpty
-                                        ? 'Message'
-                                        : m.senderName,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12,
+                                  Expanded(
+                                    child: Text(
+                                      m.senderName.isEmpty
+                                          ? (ar ? 'رسالة' : 'Message')
+                                          : m.senderName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: t.accent,
+                                      ),
                                     ),
                                   ),
-                                  const Spacer(),
                                   Text(
-                                    DateFormat.yMMMd().add_jm().format(
-                                      m.createdAt,
+                                    DateFormat('d/M · HH:mm').format(m.createdAt),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: t.inkFaint,
                                     ),
-                                    style: const TextStyle(fontSize: 11),
                                   ),
                                 ],
                               ),
                               const SizedBox(height: 4),
-                              Text(m.body),
+                              Text(
+                                m.body.isEmpty
+                                    ? (ar ? 'مرفق' : 'Attachment')
+                                    : m.body,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  height: 1.35,
+                                  color: t.ink,
+                                ),
+                              ),
                             ],
                           ),
-                        );
-                      },
-                    );
-                  },
-                ),
+                        ),
+                      );
+                    },
+                  );
+                },
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

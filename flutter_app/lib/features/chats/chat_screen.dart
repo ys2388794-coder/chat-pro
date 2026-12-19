@@ -64,6 +64,7 @@ class ChatScreen extends ConsumerStatefulWidget {
     this.avatar,
     this.kind,
     this.draft,
+    this.focusMessageId,
   });
 
   final String conversationId;
@@ -74,6 +75,10 @@ class ChatScreen extends ConsumerStatefulWidget {
 
   /// Text the composer starts with (a starter prompt). Never sent on open.
   final String? draft;
+
+  /// Open the thread standing on this message: a starred message opened from
+  /// the starred list.
+  final String? focusMessageId;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -187,6 +192,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// Which hit the reader is standing on, for the accent edge and the counter.
   String? _activeHitId;
   int _hitIndex = 0;
+
+  /// The opening jump to [ChatScreen.focusMessageId] runs once.
+  bool _focusDone = false;
+
+  /// Message ids this thread already sent a read receipt for.
+  final Set<String> _receiptsSent = {};
   String? _presenceLabel;
   DateTime? _lastTypingSent;
 
@@ -395,6 +406,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final scope = _attachments;
     final senderUid = row['sender_id'] as String? ?? '';
     final isMe = senderUid == me.uid;
+
+    // A row the sender deleted for everyone wins over anything this device
+    // still holds: the content goes, the bubble becomes "deleted". This is the
+    // rule that makes an offline receiver end up with the tombstone, never the
+    // old content, the next time it syncs.
+    if (row['deleted_at'] != null) {
+      await db.messagesDao.markDeleted(me.uid, row['id'] as String);
+      return;
+    }
     // A blocked contact's messages are dropped, not stored.
     if (!isMe && await _peerBlocked(me)) return;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
@@ -516,6 +536,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final scope = _attachments;
     final senderUid = row['sender_id'] as String? ?? '';
     final isMe = senderUid == me.uid;
+
+    // A row the sender deleted for everyone wins over anything this device
+    // still holds: the content goes, the bubble becomes "deleted". This is the
+    // rule that makes an offline receiver end up with the tombstone, never the
+    // old content, the next time it syncs.
+    if (row['deleted_at'] != null) {
+      await db.messagesDao.markDeleted(me.uid, row['id'] as String);
+      return;
+    }
     if (!isMe && await _peerBlocked(me)) return;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
     final existing = await db.chatsDao.getConversation(me.uid, _targetUid);
@@ -573,6 +602,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ? '⏸ ${_isArabic ? 'رسالة صوتية' : 'Voice message'}'
           : '▶ ${_isArabic ? 'رسالة صوتية' : 'Voice message'}',
       'location' => '📍 ${_isArabic ? 'الموقع' : 'Location'}',
+      'deleted' => _isArabic ? 'اتحذفت' : 'This message was deleted',
       _ => msg.body,
     };
   }
@@ -644,6 +674,209 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         alignment: 0.35,
       );
     }
+  }
+
+  /// Tells the other side that their messages in this thread were read, once
+  /// per message, and only while the switch in Privacy is on.
+  ///
+  /// The receipt is an encrypted control packet on the same relay the messages
+  /// use: it carries ids, never content.
+  Future<void> _sendReadReceipts(LocalAccount me, List<Message> messages) async {
+    if (_isGroup || messages.isEmpty) return;
+    final db = ref.read(appDatabaseProvider);
+    final enabled = readReceiptsEnabled(
+      await db.settingsDao.getString(readReceiptsKey),
+    );
+    if (!enabled || !mounted) return;
+    final fresh = <String>[];
+    for (final m in messages) {
+      if (m.senderUid == me.uid) continue;
+      if (m.deliveryStatus == 'read') continue;
+      if (_receiptsSent.contains(m.id)) continue;
+      fresh.add(m.id);
+    }
+    if (fresh.isEmpty) return;
+    _receiptsSent.addAll(fresh);
+    // This device has read them either way; the receipt is what tells them.
+    for (final id in fresh) {
+      await db.messagesDao.setDeliveryStatus(me.uid, id, 'read');
+    }
+    try {
+      final relay = ref.read(relayRepositoryProvider);
+      final profile = await relay.fetchAndCachePeerProfile(me.uid, _targetUid);
+      final peerKey = profile?['identityKey'] as String?;
+      if (peerKey == null || peerKey.isEmpty) return;
+      await relay.sendEncryptedRelayMessage(
+        myUid: me.uid,
+        peerUid: _targetUid,
+        peerPublicKey: peerKey,
+        relayType: 'read_receipt',
+        payload: {'msgType': 'read_receipt', 'ids': fresh},
+      );
+    } catch (_) {
+      // A missing receipt is not worth an error on the thread.
+    }
+  }
+
+  /// WhatsApp's window: a message can be taken back for everyone for two hours.
+  bool _withinDeleteWindow(Message msg) =>
+      DateTime.now().difference(msg.createdAt) < const Duration(hours: 2);
+
+  /// Deletes a message for both sides: the server empties the row, and this
+  /// device drops its own copy of the content and the sealed attachment.
+  Future<void> _deleteForEveryone(Message msg) async {
+    final me = await _me();
+    if (me == null) return;
+    final db = ref.read(appDatabaseProvider);
+    final localPath = msg.localFilePath;
+    try {
+      final remoteId = _remoteConvId;
+      if (remoteId == null) {
+        _showNotice(_isArabic
+            ? 'الحذف للجميع محتاج المحادثة تكون متزامنة'
+            : 'Delete for everyone needs a synced conversation');
+        return;
+      }
+      await ref.read(supabaseServiceProvider).client.rpc(
+        'delete_message_for_everyone',
+        params: {'p_message_id': msg.id},
+      );
+      await db.messagesDao.markDeleted(me.uid, msg.id);
+      // The encrypted copy on this device goes with the content.
+      if (localPath != null && localPath.isNotEmpty) {
+        try {
+          final file = File(localPath);
+          if (file.existsSync()) file.deleteSync();
+        } catch (_) {
+          // A leftover cache file is not worth an error.
+        }
+      }
+      _showNotice(_isArabic ? 'اتحذفت للجميع' : 'Deleted for everyone');
+    } catch (error) {
+      if (!mounted) return;
+      _showNotice(_isArabic
+          ? 'مقدرناش نحذفها للجميع. عدّت ساعتين أو مفيش اتصال.'
+          : 'Could not delete it for everyone. The two hours may have passed, or there is no connection.');
+      debugPrint('delete for everyone failed: $error');
+    }
+  }
+
+  /// Forwards a text or a link to another direct chat.
+  ///
+  /// The text goes out through the same sealed send the composer uses: nothing
+  /// is copied between conversations, a fresh row is sealed to the other side's
+  /// key.
+  Future<void> _forwardMessage(Message msg) async {
+    final me = await _me();
+    if (me == null) return;
+    final db = ref.read(appDatabaseProvider);
+    final conversations = await db.chatsDao.watchConversations(me.uid).first;
+    final targets = conversations
+        .where((c) => c.kind == 'direct' && c.id != _targetUid)
+        .toList();
+    if (!mounted) return;
+    if (targets.isEmpty) {
+      _showNotice(_isArabic
+          ? 'مفيش محادثة تانية تحوّل لها الرسالة'
+          : 'No other chat to forward to');
+      return;
+    }
+    final tokens = EditorialTokens.of(context);
+    final picked = await showModalBottomSheet<Conversation>(
+      context: context,
+      backgroundColor: tokens.paper,
+      shape: const RoundedRectangleBorder(),
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(24, 18, 24, 10),
+              child: Text(
+                _isArabic ? 'تحويل إلى' : 'FORWARD TO',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  letterSpacing: 1.8,
+                  fontWeight: FontWeight.w500,
+                  color: tokens.inkFaint,
+                ),
+              ),
+            ),
+            for (final c in targets)
+              ListTile(
+                leading: UserAvatar(avatar: c.avatar, radius: 18),
+                title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                onTap: () => Navigator.of(ctx).pop(c),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    try {
+      await _forwardTextTo(me, picked, msg.body);
+      if (!mounted) return;
+      _showNotice(_isArabic
+          ? 'اتحوّلت إلى ${picked.title}'
+          : 'Forwarded to ${picked.title}');
+    } catch (error) {
+      if (mounted) {
+        _showNotice(friendlyErrorMessage(error, isArabic: _isArabic));
+      }
+    }
+  }
+
+  Future<void> _forwardTextTo(
+    LocalAccount me,
+    Conversation target,
+    String text,
+  ) async {
+    final relay = ref.read(relayRepositoryProvider);
+    final profile = await relay.fetchAndCachePeerProfile(me.uid, target.id);
+    final peerKey = profile?['identityKey'] as String?;
+    if (peerKey == null || peerKey.isEmpty) throw _noEncryptionKey();
+    final service = ref.read(supabaseChatServiceProvider);
+    final convId = await service.ensureDirectConversation(
+      myUid: me.uid,
+      peerUid: target.id,
+    );
+    final row = await service.sendMessage(
+      conversationId: convId,
+      senderId: me.uid,
+      type: 'text',
+      body: text,
+      notifyPeerUid: target.id,
+      senderName: me.displayName,
+      toUid: target.id,
+      peerPublicKey: peerKey,
+    );
+    // Show it in the target thread right away, exactly like a send from there.
+    final db = ref.read(appDatabaseProvider);
+    final now = DateTime.now();
+    await db.messagesDao.insertMessage(
+      MessagesCompanion(
+        id: Value(row['id'] as String),
+        ownerUid: Value(me.uid),
+        conversationId: Value(target.id),
+        senderUid: Value(me.uid),
+        senderName: Value(me.displayName),
+        type: const Value('text'),
+        body: Value(text),
+        deliveryStatus: const Value('sent'),
+        createdAt: Value(now),
+      ),
+    );
+    await db.chatsDao.upsertConversation(
+      ConversationsCompanion(
+        id: Value(target.id),
+        ownerUid: Value(me.uid),
+        kind: const Value('direct'),
+        title: Value(target.title),
+        avatar: Value(target.avatar),
+        lastMessagePreview: Value(text),
+        lastMessageAt: Value(now),
+      ),
+    );
   }
 
   /// Moves to the next or previous search hit.
@@ -983,6 +1216,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _startCall(String kind) async {
     final me = await _me();
     if (me == null || _isGroup) return;
+    // A blocked person is blocked for calls too, not only for messages.
+    if (await _peerBlocked(me)) {
+      if (mounted) _showBlockedNotice();
+      return;
+    }
     // Mute-calls per contact: don't even start outgoing UI sound state;
     // (incoming ringing is gated in the router). Just open the call.
     if (!mounted) return;
@@ -1775,6 +2013,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 Navigator.of(ctx).pop();
               },
             ),
+            if (msg.type == 'text' || msg.type == 'gif')
+              ListTile(
+                leading: const Icon(Icons.forward_rounded),
+                title: Text(_isArabic ? 'إعادة توجيه' : 'Forward'),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _forwardMessage(msg);
+                },
+              ),
             ListTile(
               leading: Icon(msg.isStarred ? Icons.star_rounded : Icons.star_outline_rounded),
               title: Text(msg.isStarred
@@ -1819,13 +2066,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             if (isMe)
               ListTile(
                 leading: const Icon(Icons.delete_outline_rounded),
-                title: Text(_isArabic ? 'حذف' : 'Delete'),
+                title: Text(_isArabic ? 'حذف من عندي' : 'Delete for me'),
                 onTap: () async {
                   final me = await _me();
                   if (me != null) {
                     await ref.read(appDatabaseProvider).messagesDao.deleteMessage(me.uid, msg.id);
                   }
                   if (ctx.mounted) Navigator.of(ctx).pop();
+                },
+              ),
+            if (isMe && _withinDeleteWindow(msg))
+              ListTile(
+                leading: const Icon(Icons.delete_sweep_outlined),
+                title: Text(
+                  _isArabic ? 'حذف للجميع' : 'Delete for everyone',
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await _deleteForEveryone(msg);
                 },
               ),
           ],
@@ -1985,6 +2243,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   .toUpperCase(),
                               onStart: _composerFocus.requestFocus,
                             );
+                          }
+                          _sendReadReceipts(me, allMessages);
+                          if (!_focusDone &&
+                              widget.focusMessageId != null &&
+                              allMessages.isNotEmpty) {
+                            _focusDone = true;
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) _jumpToMessage(widget.focusMessageId!);
+                            });
                           }
                           final byId = {for (final m in allMessages) m.id: m};
                           _shownMessages = messages;

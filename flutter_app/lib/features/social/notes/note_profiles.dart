@@ -29,7 +29,7 @@ Future<Map<String, NoteProfile>> fetchNoteProfiles(Iterable<String> uids) async 
   try {
     await supabaseService.ensureInitialized();
     final rows = await supabaseService.client
-        .from('profiles')
+        .from('profiles_public')
         .select('id, username, display_name, avatar_url')
         .inFilter('id', ids);
     return {
