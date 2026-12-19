@@ -195,6 +195,10 @@ class _MessageRow extends StatelessWidget {
     final ar = Localizations.localeOf(context).languageCode == 'ar';
     final failed = message.state.isFailed;
     final mine = message.mine;
+    final corners = tokens.bubbleCorners(
+      mine: mine,
+      direction: Directionality.of(context),
+    );
     // Flat soft surfaces. The accent shows only at low alpha, never solid.
     final fill = mine
         ? tokens.accent.withValues(alpha: 0.14)
@@ -231,7 +235,7 @@ class _MessageRow extends StatelessWidget {
                 ),
               if (message.preview != null)
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(tokens.bubbleRadius),
                   child: message.preview,
                 )
               else
@@ -240,7 +244,7 @@ class _MessageRow extends StatelessWidget {
                       const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                   decoration: BoxDecoration(
                     color: fill,
-                    borderRadius: BorderRadius.circular(22),
+                    borderRadius: corners,
                   ),
                   child: Text(
                     message.body,

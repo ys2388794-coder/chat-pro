@@ -46,6 +46,10 @@ import 'attachment_rows.dart';
 import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
 import '../../core/widgets/user_avatar.dart';
+import '../appearance/appearance_screen.dart';
+import '../appearance/appearance_settings.dart';
+import '../appearance/chat_wallpaper.dart';
+import '../media/conversation_media_screen.dart';
 
 /// WhatsApp-style 1-to-1 / group chat screen:
 /// presence header, voice/video calls, doodle wallpaper, asymmetric
@@ -1750,7 +1754,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // stay flat.
     return GlassScaffoldHost(
       controller: ref.watch(glassSettingsProvider),
-      wallpaper: ColoredBox(color: et.paper),
+      // The wallpaper this conversation was given, painted behind the thread
+      // and lensed by the glass composer. It is presentation only: nothing
+      // about the message path changes with it.
+      wallpaper: ChatWallpaperView(
+        spec: ref.watch(appearanceProvider).value.wallpaperFor(_targetUid),
+      ),
       content: Scaffold(
         appBar: AppBar(
           titleSpacing: 0,
@@ -1982,6 +1991,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           value: _ChatMenuAction.search,
           child: Text(_isArabic ? 'بحث' : 'Search'),
         ),
+        PopupMenuItem(
+          value: _ChatMenuAction.customise,
+          child: Text(_isArabic ? 'تخصيص المحادثة' : 'Customise chat'),
+        ),
         if (!_isGroup) ...[
           PopupMenuItem(
             value: _ChatMenuAction.report,
@@ -2021,6 +2034,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         _openContactInfo();
       case _ChatMenuAction.search:
         _toggleSearch();
+      case _ChatMenuAction.customise:
+        _openAppearance();
       case _ChatMenuAction.report:
         await _reportPeer();
       case _ChatMenuAction.block:
@@ -2053,12 +2068,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  void _openAppearance() {
+    final title =
+        (widget.title != null && widget.title!.isNotEmpty) ? widget.title! : _targetUid;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AppearanceScreen(
+          conversationId: _targetUid,
+          conversationTitle: title,
+        ),
+      ),
+    );
+  }
+
   void _openMediaGallery() {
     final title =
         (widget.title != null && widget.title!.isNotEmpty) ? widget.title! : _targetUid;
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => MediaGalleryScreen(
+        builder: (_) => ConversationMediaScreen(
           conversationId: _targetUid,
           title: title,
         ),
@@ -2890,6 +2918,7 @@ class _VideoNoteBubbleState extends State<_VideoNoteBubble> {
 enum _ChatMenuAction {
   viewContact,
   search,
+  customise,
   report,
   block,
   mute,
