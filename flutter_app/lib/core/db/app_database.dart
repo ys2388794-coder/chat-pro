@@ -357,6 +357,12 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
       (update(conversations)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(id)))
           .write(const ConversationsCompanion(unreadCount: Value(0)));
 
+  /// Puts the conversation back in the unread state without touching its
+  /// messages: the row shows one unread until it is opened again.
+  Future<void> markUnread(String ownerUid, String id) =>
+      (update(conversations)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(id)))
+          .write(const ConversationsCompanion(unreadCount: Value(1)));
+
   Future<void> deleteConversation(String ownerUid, String id) =>
       (delete(conversations)..where((t) => t.ownerUid.equals(ownerUid) & t.id.equals(id))).go();
 }

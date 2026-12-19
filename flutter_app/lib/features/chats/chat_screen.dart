@@ -170,6 +170,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final AudioPlayer _audioPlayer = AudioPlayer();
   String? _playingMessageId;
   Message? _replyTo;
+
+  /// Stable keys for every row in the thread, so a search hit or a quoted
+  /// message can be scrolled to.
+  final Map<String, GlobalKey> _messageKeys = {};
+
+  /// The messages the thread is showing right now (after a search filter), and
+  /// the full list it was filtered from.
+  List<Message> _shownMessages = const [];
+  List<Message> _allMessages = const [];
+
+  /// Which hit the reader is standing on, for the accent edge and the counter.
+  String? _activeHitId;
+  int _hitIndex = 0;
   String? _presenceLabel;
   DateTime? _lastTypingSent;
 
@@ -558,6 +571,85 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       'location' => '📍 ${_isArabic ? 'الموقع' : 'Location'}',
       _ => msg.body,
     };
+  }
+
+  /// The quoted message a reply carries, ready for the bubble.
+  EditorialQuote? _quoteFor(
+    Message msg,
+    Map<String, Message> byId,
+    String myUid,
+  ) {
+    final id = msg.replyToId;
+    if (id == null || id.isEmpty) return null;
+    final original = byId[id];
+    if (original == null) {
+      return EditorialQuote(
+        messageId: id,
+        sender: _isArabic ? 'الرسالة الأصلية' : 'Original message',
+        text: _isArabic ? 'مش موجودة في التحميل الحالي' : 'Not loaded here',
+      );
+    }
+    final sender = original.senderUid == myUid
+        ? (_isArabic ? 'أنت' : 'You')
+        : (original.senderName.isEmpty
+            ? (_isArabic ? 'رسالة' : 'Message')
+            : original.senderName);
+    return EditorialQuote(
+      messageId: id,
+      sender: sender,
+      text: _editorialBody(original, myUid),
+    );
+  }
+
+  /// Scrolls the thread to one message and marks it, whether it is already
+  /// built or still far up the list.
+  Future<void> _jumpToMessage(String id) async {
+    if (!_shownMessages.any((m) => m.id == id) && _searchQuery.isNotEmpty) {
+      // The original is filtered out by the open search: drop the filter first.
+      setState(() {
+        _searchQuery = '';
+        _searchController.clear();
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      if (!mounted) return;
+    }
+    setState(() => _activeHitId = id);
+    final built = _messageKeys[id]?.currentContext;
+    if (built != null) {
+      await Scrollable.ensureVisible(
+        built,
+        duration: const Duration(milliseconds: 260),
+        alignment: 0.35,
+      );
+      return;
+    }
+    final index = _shownMessages.indexWhere((m) => m.id == id);
+    if (index < 0 || !_scrollController.hasClients) return;
+    final max = _scrollController.position.maxScrollExtent;
+    _scrollController.jumpTo(
+      (_shownMessages.isEmpty ? 0.0 : max * index / _shownMessages.length)
+          .clamp(0.0, max),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (!mounted) return;
+    final now = _messageKeys[id]?.currentContext;
+    if (now != null) {
+      await Scrollable.ensureVisible(
+        now,
+        duration: const Duration(milliseconds: 220),
+        alignment: 0.35,
+      );
+    }
+  }
+
+  /// Moves to the next or previous search hit.
+  Future<void> _stepHit(int delta) async {
+    final hits = _filterBySearch(_allMessages);
+    if (hits.isEmpty) return;
+    final next = (_hitIndex + delta) % hits.length;
+    final index = next < 0 ? hits.length - 1 : next;
+    setState(() => _hitIndex = index);
+    await _jumpToMessage(hits[index].id);
   }
 
   /// Tap on a bubble. View-limited photos stay on their long-press flow so a
@@ -1885,9 +1977,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                               onStart: _composerFocus.requestFocus,
                             );
                           }
+                          final byId = {for (final m in allMessages) m.id: m};
+                          _shownMessages = messages;
+                          _allMessages = allMessages;
                           final thread = EditorialThread(
                             controller: _scrollController,
                             isGroup: _isGroup,
+                            highlightQuery: _searchQuery.trim().isEmpty
+                                ? null
+                                : _searchQuery.trim(),
+                            activeId: _activeHitId,
+                            keyFor: (m) =>
+                                _messageKeys.putIfAbsent(m.id, () => GlobalKey()),
+                            onQuoteTap: (m) {
+                              final id = m.replyTo?.messageId;
+                              if (id != null) _jumpToMessage(id);
+                            },
                             messages: [
                               for (final msg in messages)
                                 EditorialMessage(
@@ -1898,6 +2003,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   createdAt: msg.createdAt,
                                   senderName: _isGroup ? msg.senderName : null,
                                   type: msg.type,
+                                  durationMs: msg.durationMs,
+                                  playing: _playingMessageId == msg.id,
+                                  replyTo: _quoteFor(msg, byId, me.uid),
                                   // A location keeps its map preview; tapping
                                   // it opens the map app.
                                   preview: msg.type == 'location' && msg.maxViews == 0
@@ -2311,7 +2419,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             child: TextField(
               controller: _searchController,
               focusNode: _searchFocus,
-              onChanged: (v) => setState(() => _searchQuery = v),
+              onChanged: (v) {
+                setState(() {
+                  _searchQuery = v;
+                  _hitIndex = 0;
+                  _activeHitId = null;
+                });
+              },
               textInputAction: TextInputAction.search,
               cursorColor: editorial.accent,
               style: TextStyle(fontSize: 17, color: editorial.ink),
@@ -2332,6 +2446,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ),
           ),
+          if (_searchQuery.trim().isNotEmpty) ...[
+            Text(
+              '${(_filterBySearch(_allMessages).isEmpty ? 0 : _hitIndex + 1)}'
+              '/${_filterBySearch(_allMessages).length}',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: editorial.inkFaint,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            IconButton(
+              tooltip: _isArabic ? 'النتيجة السابقة' : 'Previous match',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 18),
+              onPressed: _filterBySearch(_allMessages).isEmpty
+                  ? null
+                  : () => _stepHit(-1),
+            ),
+            IconButton(
+              tooltip: _isArabic ? 'النتيجة التالية' : 'Next match',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+              onPressed: _filterBySearch(_allMessages).isEmpty
+                  ? null
+                  : () => _stepHit(1),
+            ),
+          ],
           InkWell(
             onTap: _toggleSearch,
             child: Padding(
