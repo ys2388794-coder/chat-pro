@@ -9,6 +9,7 @@ import 'package:chat_pro/core/supabase/supabase_service.dart';
 import 'package:chat_pro/features/chats/attachment_queue.dart';
 import 'package:chat_pro/features/chats/attachment_upload.dart';
 import 'package:chat_pro/features/chats/pre_send_editor_screen.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -44,6 +45,14 @@ class _Backend extends SupabaseService {
 class _Loopback extends HttpOverrides {}
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // Sealing a sticker writes the ciphertext to a temporary file first, and
+  // path_provider has no host implementation under `flutter test`.
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+    const MethodChannel('plugins.flutter.io/path_provider'),
+    (call) async => Directory.systemTemp.path,
+  );
   const photoPath = 'chats/sender/edit.png';
   const docPath = 'chats/sender/report.pdf';
   const prefix = '/storage/v1/object/sign/chat-pro-media/';
