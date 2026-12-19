@@ -359,6 +359,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
 
   void _showChatActions(LocalAccount me, Conversation conv) {
     final archived = _archivedIds.contains(conv.id);
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
     showModalBottomSheet<void>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -366,9 +367,45 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           children: [
             ListTile(
               leading: Icon(
+                conv.isPinned
+                    ? Icons.push_pin_rounded
+                    : Icons.push_pin_outlined,
+              ),
+              title: Text(
+                conv.isPinned
+                    ? (ar ? 'إلغاء التثبيت' : 'Unpin chat')
+                    : (ar ? 'تثبيت المحادثة' : 'Pin chat'),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _togglePin(me, conv);
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                conv.unreadCount > 0
+                    ? Icons.mark_chat_read_outlined
+                    : Icons.mark_chat_unread_outlined,
+              ),
+              title: Text(
+                conv.unreadCount > 0
+                    ? (ar ? 'تعليم كمقروءة' : 'Mark as read')
+                    : (ar ? 'تعليم كغير مقروءة' : 'Mark as unread'),
+              ),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _toggleRead(me, conv);
+              },
+            ),
+            ListTile(
+              leading: Icon(
                 archived ? Icons.unarchive_rounded : Icons.archive_rounded,
               ),
-              title: Text(archived ? 'Unarchive chat' : 'Archive chat'),
+              title: Text(
+                archived
+                    ? (ar ? 'إلغاء الأرشفة' : 'Unarchive chat')
+                    : (ar ? 'أرشفة المحادثة' : 'Archive chat'),
+              ),
               onTap: () {
                 Navigator.of(ctx).pop();
                 _setArchived(me, conv, !archived);
@@ -376,7 +413,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
             ),
             ListTile(
               leading: const Icon(Icons.notifications_off_rounded),
-              title: const Text('Mute notifications'),
+              title: Text(ar ? 'كتم الإشعارات' : 'Mute notifications'),
               onTap: () {
                 Navigator.of(ctx).pop();
                 showModalBottomSheet<void>(
@@ -385,7 +422,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                     child: Wrap(
                       children: [
                         ListTile(
-                          title: const Text('Mute for 8 hours'),
+                          title: Text(ar ? 'كتم لمدة 8 ساعات' : 'Mute for 8 hours'),
                           onTap: () {
                             Navigator.of(muteCtx).pop();
                             _setMuted(
@@ -396,7 +433,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           },
                         ),
                         ListTile(
-                          title: const Text('Mute for 1 week'),
+                          title: Text(ar ? 'كتم لمدة أسبوع' : 'Mute for 1 week'),
                           onTap: () {
                             Navigator.of(muteCtx).pop();
                             _setMuted(
@@ -407,7 +444,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           },
                         ),
                         ListTile(
-                          title: const Text('Mute always'),
+                          title: Text(ar ? 'كتم دايم' : 'Mute always'),
                           onTap: () {
                             Navigator.of(muteCtx).pop();
                             _setMuted(me, conv, DateTime(2100));
@@ -415,7 +452,7 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                         ),
                         if (_isMutedNow(conv.id))
                           ListTile(
-                            title: const Text('Unmute'),
+                            title: Text(ar ? 'إلغاء الكتم' : 'Unmute'),
                             onTap: () {
                               Navigator.of(muteCtx).pop();
                               _setMuted(me, conv, null);
@@ -431,6 +468,37 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
         ),
       ),
     );
+  }
+
+  /// Pin or unpin a chat: the list already sorts pinned first.
+  Future<void> _togglePin(LocalAccount me, Conversation conv) async {
+    final db = ref.read(appDatabaseProvider);
+    await db.chatsDao.togglePinChat(me.uid, conv.id, !conv.isPinned);
+    // Best effort on the server, so a second device sees the same order.
+    try {
+      final remoteId = await db.settingsDao.getString('remote_conv_${conv.id}');
+      final supabaseService = ref.read(supabaseServiceProvider);
+      if (remoteId != null && supabaseService.isReady) {
+        await supabaseService.client
+            .from('conversation_members')
+            .update({'is_pinned': !conv.isPinned})
+            .eq('conversation_id', remoteId)
+            .eq('user_id', me.uid);
+      }
+    } catch (_) {
+      // The local pin is what the list shows; the server copy is a mirror.
+    }
+  }
+
+  /// Read or unread, from the same sheet. Unread is a local reminder: nothing
+  /// is re-fetched and no message changes.
+  Future<void> _toggleRead(LocalAccount me, Conversation conv) async {
+    final db = ref.read(appDatabaseProvider);
+    if (conv.unreadCount > 0) {
+      await db.chatsDao.clearUnread(me.uid, conv.id);
+    } else {
+      await db.chatsDao.markUnread(me.uid, conv.id);
+    }
   }
 
   Future<void> _onSearchChanged(String query, String myUid) async {
