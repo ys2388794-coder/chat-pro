@@ -39,9 +39,10 @@ class _RestoreOfferGateState extends ConsumerState<RestoreOfferGate> {
   Future<void> _decide() async {
     try {
       final db = ref.read(appDatabaseProvider);
+      final service = BackupService(db: db);
       // Only a Google session can reach Drive at all. Without one there is
       // nothing to offer, and the app opens straight into the chats.
-      if (BackupService(db: db).googleAccessToken == null) {
+      if (service.googleAccessToken == null) {
         if (mounted) setState(() => _decided = true);
         return;
       }
@@ -55,6 +56,18 @@ class _RestoreOfferGateState extends ConsumerState<RestoreOfferGate> {
         // This phone already has history: a restore would replace it, so the
         // offer belongs in settings, not in front of the app.
         await db.settingsDao.setString(restoreOfferAskedKey, 'true');
+        if (mounted) setState(() => _decided = true);
+        return;
+      }
+      // Only offer when there is something to restore. Someone with no
+      // backup never meets this screen, and a check that cannot answer
+      // (offline, Drive scope gone) is not an offer either: the app just
+      // opens. Nothing is written to the settings in that case, so a backup
+      // made later still gets offered.
+      final latest = await service
+          .latestBackup()
+          .timeout(const Duration(seconds: 8), onTimeout: () => null);
+      if (latest == null) {
         if (mounted) setState(() => _decided = true);
         return;
       }
