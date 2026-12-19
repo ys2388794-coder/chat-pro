@@ -515,6 +515,17 @@ class SettingsDao extends DatabaseAccessor<AppDatabase> with _$SettingsDaoMixin 
 
   Future<void> remove(String key) =>
       (delete(appSettings)..where((t) => t.key.equals(key))).go();
+
+  /// Every entry whose key starts with [prefix], as a map.
+  ///
+  /// The per-user stores namespace their keys (`appearance.<uid>.font`), so one
+  /// read restores all of a user's choices instead of one query per key.
+  Future<Map<String, String>> entriesWithPrefix(String prefix) async {
+    final rows = await (select(appSettings)
+          ..where((t) => t.key.like('$prefix%')))
+        .get();
+    return {for (final row in rows) row.key: row.value};
+  }
 }
 
 final appDatabaseProvider = Provider<AppDatabase>((ref) {

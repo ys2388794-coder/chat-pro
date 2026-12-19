@@ -15,6 +15,7 @@ import 'core/supabase/supabase_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/widgets/home_widget_service.dart';
 import 'core/widgets/startup_screen.dart';
+import 'features/appearance/appearance_settings.dart';
 import 'features/auth/supabase_auth_service.dart';
 import 'features/chats/chat_service.dart';
 import 'l10n/app_localizations.dart';
@@ -137,6 +138,10 @@ class _ChatProBootstrapState extends State<ChatProBootstrap> {
   }
 
   Future<void> _restorePreferences(ProviderContainer container) async {
+    // The customisation choices (wallpaper, text size, bubble shape, accent)
+    // are read before the first frame so the app opens on the user's own look
+    // instead of flashing the defaults.
+    unawaited(container.read(appearanceProvider).restore());
     try {
       final db = container.read(appDatabaseProvider);
       final values = await Future.wait<String?>([
@@ -222,11 +227,17 @@ class ChatProApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final appearance = ref.watch(appearanceProvider).value;
+    final theme = AppTheme.dark(
+      accent: appearance.accent.color,
+      bubbleRadius: appearance.bubbleShape.radius,
+      bubbleTailRadius: appearance.bubbleShape.tailRadius,
+    );
     return MaterialApp(
       title: 'Chat Pro',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
+      theme: theme,
+      darkTheme: theme,
       themeMode: ref.watch(themeModeProvider),
       locale: ref.watch(localeProvider),
       supportedLocales: AppLocalizations.supportedLocales,
@@ -238,8 +249,17 @@ class ChatProApp extends ConsumerWidget {
       // One host for the whole app: every LiquidGlassSurface below it reads the
       // shared controller, so the tier and the reduce-effects switch reach the
       // pixels instead of leaving the surfaces flat with no controller.
-      builder: (context, child) =>
-          GlassHost(child: child ?? const SizedBox.shrink()),
+      //
+      // The text scale is set here, once: every screen follows the size the
+      // user picked, including the screens that size their own text.
+      builder: (context, child) => GlassHost(
+        child: MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(appearance.fontStep.scale)),
+          child: child ?? const SizedBox.shrink(),
+        ),
+      ),
     );
   }
 }

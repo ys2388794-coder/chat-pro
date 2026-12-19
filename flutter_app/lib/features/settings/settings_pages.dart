@@ -14,6 +14,7 @@ import '../../core/security/security_service.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../ai/gemini_chat_screen.dart';
+import '../appearance/appearance_screen.dart';
 import '../auth/account_switcher.dart';
 import '../migration/migration_and_import_screen.dart';
 import 'settings_ui.dart';
@@ -425,6 +426,16 @@ class SettingsAppearancePage extends ConsumerWidget {
       title: tr(context, ar: 'المظهر', en: 'Appearance'),
       eyebrow: tr(context, ar: 'المحادثات', en: 'CHATS'),
       children: [
+        SettingsRow(
+          icon: Icons.palette_outlined,
+          title: tr(context, ar: 'تخصيص المحادثة', en: 'Chat customisation'),
+          subtitle: tr(
+            context,
+            ar: 'الخلفية، حجم الخط، شكل الفقاعة، لون التمييز',
+            en: 'Wallpaper, text size, bubble shape, accent',
+          ),
+          onTap: () => _push(context, const AppearanceScreen()),
+        ),
         SettingsLabel(tr(context, ar: 'السمة', en: 'Theme')),
         // Dark Trust is the whole identity: light() and dark() build the same
         // scheme, so a "Light" row would promise a look the app does not have.

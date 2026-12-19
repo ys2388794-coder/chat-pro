@@ -1,3 +1,5 @@
+import 'dart:ui' show lerpDouble;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +21,8 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
     required this.ink,
     required this.accent,
     required this.ruleInk,
+    this.bubbleRadius = 22,
+    this.bubbleTailRadius = 22,
   });
 
   /// Page background behind the list.
@@ -32,6 +36,25 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
 
   /// Colour of the hairline rules, at the alpha the design asks for.
   final Color ruleInk;
+
+  /// The bubble corner radius the customisation screen picked. Every corner
+  /// but the tapered one.
+  final double bubbleRadius;
+
+  /// The tapered corner, nearest the sender's own edge. Equal to
+  /// [bubbleRadius] on the shapes that do not taper.
+  final double bubbleTailRadius;
+
+  /// Corners for a bubble from [mine], in the reading direction.
+  BorderRadius bubbleCorners({
+    required bool mine,
+    required TextDirection direction,
+  }) => editorialBubbleCorners(
+    radius: bubbleRadius,
+    tailRadius: bubbleTailRadius,
+    mine: mine,
+    direction: direction,
+  );
 
   /// Raised card / tile fill. Dark Trust owns the value.
   Color get surface => DarkTrust.surface;
@@ -87,11 +110,15 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
     Color? ink,
     Color? accent,
     Color? ruleInk,
+    double? bubbleRadius,
+    double? bubbleTailRadius,
   }) => EditorialTokens(
     paper: paper ?? this.paper,
     ink: ink ?? this.ink,
     accent: accent ?? this.accent,
     ruleInk: ruleInk ?? this.ruleInk,
+    bubbleRadius: bubbleRadius ?? this.bubbleRadius,
+    bubbleTailRadius: bubbleTailRadius ?? this.bubbleTailRadius,
   );
 
   @override
@@ -102,6 +129,54 @@ class EditorialTokens extends ThemeExtension<EditorialTokens> {
       ink: Color.lerp(ink, other.ink, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
       ruleInk: Color.lerp(ruleInk, other.ruleInk, t)!,
+      bubbleRadius: lerpDouble(bubbleRadius, other.bubbleRadius, t) ??
+          bubbleRadius,
+      bubbleTailRadius: lerpDouble(bubbleTailRadius, other.bubbleTailRadius, t) ??
+          bubbleTailRadius,
     );
   }
+}
+
+
+/// Corners for one bubble: the tapered corner sits at the bottom of the
+/// sender's own side, so the shape reads as coming from that side in both
+/// directions.
+BorderRadius editorialBubbleCorners({
+  required double radius,
+  required double tailRadius,
+  required bool mine,
+  required TextDirection direction,
+}) {
+  if (tailRadius == radius) return BorderRadius.circular(radius);
+  final body = Radius.circular(radius);
+  final tail = Radius.circular(tailRadius);
+  final rtl = direction == TextDirection.rtl;
+  if (mine) {
+    return rtl
+        ? BorderRadius.only(
+            bottomLeft: tail,
+            bottomRight: body,
+            topLeft: body,
+            topRight: body,
+          )
+        : BorderRadius.only(
+            bottomRight: tail,
+            bottomLeft: body,
+            topLeft: body,
+            topRight: body,
+          );
+  }
+  return rtl
+      ? BorderRadius.only(
+          bottomRight: tail,
+          bottomLeft: body,
+          topLeft: body,
+          topRight: body,
+        )
+      : BorderRadius.only(
+          bottomLeft: tail,
+          bottomRight: body,
+          topLeft: body,
+          topRight: body,
+        );
 }

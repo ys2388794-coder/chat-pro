@@ -34,8 +34,27 @@ class AppTheme {
   static const Color raised = Color(0xFF1D2125);
   static const Color raisedHigh = Color(0xFF25292E);
 
-  static ThemeData light() => _buildTheme(Brightness.dark);
-  static ThemeData dark() => _buildTheme(Brightness.dark);
+  /// The accent and the bubble corners come from the customisation screen.
+  /// The defaults are Dark Trust's own: the brand teal and the capsule bubble.
+  static ThemeData light({
+    Color accent = DarkTrust.accent,
+    double bubbleRadius = 22,
+    double bubbleTailRadius = 22,
+  }) => _buildTheme(
+    accent: accent,
+    bubbleRadius: bubbleRadius,
+    bubbleTailRadius: bubbleTailRadius,
+  );
+
+  static ThemeData dark({
+    Color accent = DarkTrust.accent,
+    double bubbleRadius = 22,
+    double bubbleTailRadius = 22,
+  }) => _buildTheme(
+    accent: accent,
+    bubbleRadius: bubbleRadius,
+    bubbleTailRadius: bubbleTailRadius,
+  );
 
   /// The one Dark Trust colour scheme.
   static const ColorScheme scheme = ColorScheme(
@@ -70,8 +89,22 @@ class AppTheme {
     surfaceTint: Color(0x00000000),
   );
 
-  static ThemeData _buildTheme(Brightness brightness) {
-    const scheme = AppTheme.scheme;
+  static ThemeData _buildTheme({
+    required Color accent,
+    required double bubbleRadius,
+    required double bubbleTailRadius,
+  }) {
+    // One accent drives every themed control: buttons, switches, sliders,
+    // chips, selection and progress. The chosen colour is a step of the brand
+    // teal, so the scheme stays inside Dark Trust.
+    final scheme = AppTheme.scheme.copyWith(
+      primary: accent,
+      secondary: accent,
+      tertiary: accent,
+      primaryContainer: accent.withValues(alpha: 0.18),
+      secondaryContainer: accent.withValues(alpha: 0.18),
+      inversePrimary: DarkTrust.canvas,
+    );
 
     final base = ThemeData(
       useMaterial3: true,
@@ -82,7 +115,7 @@ class AppTheme {
       scaffoldBackgroundColor: DarkTrust.canvas,
       canvasColor: DarkTrust.canvas,
       dividerColor: DarkTrust.hairline,
-      splashColor: DarkTrust.accentGlow,
+      splashColor: accent.withValues(alpha: 0.18),
       highlightColor: DarkTrust.hairlineSoft,
       splashFactory: InkSparkle.splashFactory,
     );
@@ -135,12 +168,12 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(24),
-          borderSide: const BorderSide(color: DarkTrust.accent, width: 1.5),
+          borderSide: BorderSide(color: accent, width: 1.5),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          backgroundColor: DarkTrust.accent,
+          backgroundColor: accent,
           foregroundColor: DarkTrust.canvas,
           elevation: 0,
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -149,7 +182,7 @@ class AppTheme {
         ),
       ),
       textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(foregroundColor: DarkTrust.accent),
+        style: TextButton.styleFrom(foregroundColor: accent),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
@@ -162,8 +195,8 @@ class AppTheme {
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(foregroundColor: DarkTrust.text),
       ),
-      floatingActionButtonTheme: const FloatingActionButtonThemeData(
-        backgroundColor: DarkTrust.accent,
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: accent,
         foregroundColor: DarkTrust.canvas,
         elevation: 0,
         highlightElevation: 0,
@@ -171,14 +204,14 @@ class AppTheme {
       ),
       chipTheme: ChipThemeData(
         backgroundColor: DarkTrust.surface,
-        selectedColor: DarkTrust.accentGlow,
+        selectedColor: accent.withValues(alpha: 0.18),
         labelStyle: const TextStyle(color: DarkTrust.text, fontSize: 13),
         side: BorderSide.none,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: Colors.transparent,
-        indicatorColor: DarkTrust.accentGlow,
+        indicatorColor: accent.withValues(alpha: 0.18),
         elevation: 0,
         height: 62,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
@@ -216,22 +249,24 @@ class AppTheme {
       snackBarTheme: SnackBarThemeData(
         backgroundColor: AppTheme.raisedHigh,
         contentTextStyle: const TextStyle(color: DarkTrust.text),
-        actionTextColor: DarkTrust.accent,
+        actionTextColor: accent,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? DarkTrust.accent : DarkTrust.textTertiary,
+          (s) => s.contains(WidgetState.selected) ? accent : DarkTrust.textTertiary,
         ),
         trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? DarkTrust.accentGlow : DarkTrust.hairline,
+          (s) => s.contains(WidgetState.selected)
+              ? accent.withValues(alpha: 0.30)
+              : DarkTrust.hairline,
         ),
         trackOutlineColor: WidgetStateProperty.all(Colors.transparent),
       ),
       checkboxTheme: CheckboxThemeData(
         fillColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? DarkTrust.accent : Colors.transparent,
+          (s) => s.contains(WidgetState.selected) ? accent : Colors.transparent,
         ),
         checkColor: WidgetStateProperty.all(DarkTrust.canvas),
         side: const BorderSide(color: DarkTrust.textMuted, width: 1.5),
@@ -239,24 +274,24 @@ class AppTheme {
       ),
       radioTheme: RadioThemeData(
         fillColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? DarkTrust.accent : DarkTrust.textMuted,
+          (s) => s.contains(WidgetState.selected) ? accent : DarkTrust.textMuted,
         ),
       ),
-      progressIndicatorTheme: const ProgressIndicatorThemeData(
-        color: DarkTrust.accent,
+      progressIndicatorTheme: ProgressIndicatorThemeData(
+        color: accent,
         linearTrackColor: DarkTrust.hairline,
         circularTrackColor: DarkTrust.hairline,
       ),
-      sliderTheme: const SliderThemeData(
-        activeTrackColor: DarkTrust.accent,
+      sliderTheme: SliderThemeData(
+        activeTrackColor: accent,
         inactiveTrackColor: DarkTrust.hairline,
-        thumbColor: DarkTrust.accent,
-        overlayColor: DarkTrust.accentGlow,
+        thumbColor: accent,
+        overlayColor: accent.withValues(alpha: 0.18),
       ),
-      tabBarTheme: const TabBarThemeData(
-        labelColor: DarkTrust.accent,
+      tabBarTheme: TabBarThemeData(
+        labelColor: accent,
         unselectedLabelColor: DarkTrust.textTertiary,
-        indicatorColor: DarkTrust.accent,
+        indicatorColor: accent,
         dividerColor: DarkTrust.hairline,
       ),
       tooltipTheme: TooltipThemeData(
@@ -266,7 +301,7 @@ class AppTheme {
         ),
         textStyle: const TextStyle(color: DarkTrust.text, fontSize: 12),
       ),
-      extensions: const [
+      extensions: [
         ChatBubbleColors.darkTrust,
         // Drives every liquid-glass surface (bottom nav pill + message input
         // bar): refraction thickness, edge lensing and specular parameters for
@@ -274,7 +309,12 @@ class AppTheme {
         GlassTokens.dark,
         // Editorial chat-list layout: paper, ink, accent and hairlines. Aliases
         // into Dark Trust, so the list and Settings share the same five values.
-        EditorialTokens.dark,
+        // The accent and the bubble corners are the user's own choice.
+        EditorialTokens.dark.copyWith(
+          accent: accent,
+          bubbleRadius: bubbleRadius,
+          bubbleTailRadius: bubbleTailRadius,
+        ),
       ],
     );
   }
