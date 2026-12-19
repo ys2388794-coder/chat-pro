@@ -27,8 +27,10 @@ void main() {
 
       final snapshot = await collectMedia(docs);
 
+      // Roots are walked in the order the app declares them, so a restore
+      // writes the same layout back every time.
       expect(snapshot.files.map((f) => f.path).toList(),
-          <String>['received_media/m2_voice.m4a', 'sent_media/m1_photo.jpg']);
+          <String>['sent_media/m1_photo.jpg', 'received_media/m2_voice.m4a']);
       expect(snapshot.bytes, 7);
       expect(snapshot.skipped, 0);
       expect(snapshot.files.last.bytes, Uint8List.fromList(<int>[1, 2, 3, 4]));
