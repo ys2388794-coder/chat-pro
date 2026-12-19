@@ -35,6 +35,10 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
   bool _loading = true;
   Object? _error;
 
+  /// Arabic first, English for an English device, like the rest of the app.
+  String _t(String en, String ar) =>
+      Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
+
   @override
   void initState() {
     super.initState();
@@ -91,19 +95,29 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Create Mega-Community (Up to 5,000)'),
+        title: Text(
+          _t(
+            'Create Mega-Community (Up to 5,000)',
+            'إنشاء مجتمع كبير (حتى 5,000 عضو)',
+          ),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: nameCtrl,
-              decoration: const InputDecoration(labelText: 'Community Name'),
+              decoration: InputDecoration(
+                labelText: _t('Community Name', 'اسم المجتمع'),
+              ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: descCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Community Topic / Rules',
+              decoration: InputDecoration(
+                labelText: _t(
+                  'Community Topic / Rules',
+                  'موضوع المجتمع / قواعده',
+                ),
               ),
             ),
           ],
@@ -111,7 +125,7 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
+            child: Text(_t('Cancel', 'إلغاء')),
           ),
           FilledButton(
             onPressed: () async {
@@ -161,7 +175,7 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                 }
               }
             },
-            child: const Text('Create'),
+            child: Text(_t('Create', 'إنشاء')),
           ),
         ],
       ),
@@ -241,8 +255,8 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                     title: Text(ch['name'] as String? ?? ''),
                     subtitle: Text(
                       ch['kind'] == 'announcement'
-                          ? 'Admins broadcast only'
-                          : 'Open member chat',
+                          ? _t('Admins broadcast only', 'المشرفون فقط ينشرون')
+                          : _t('Open member chat', 'محادثة مفتوحة للأعضاء'),
                     ),
                     onTap: () {
                       Navigator.of(ctx).pop();
@@ -271,7 +285,9 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
   Widget build(BuildContext context) {
     if (widget._preview != null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Mega-Communities')),
+        appBar: AppBar(
+          title: Text(_t('Mega-Communities', 'المجتمعات الكبيرة')),
+        ),
         body: _body(null),
       );
     }
@@ -286,10 +302,10 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
         }
         return Scaffold(
           appBar: AppBar(
-            title: const Text('Mega-Communities'),
+            title: Text(_t('Mega-Communities', 'المجتمعات الكبيرة')),
             actions: [
               IconButton(
-                tooltip: 'Create Community',
+                tooltip: _t('Create Community', 'إنشاء مجتمع'),
                 icon: const Icon(Icons.add_business_rounded),
                 onPressed: () => _createCommunityDialog(me),
               ),
@@ -320,7 +336,7 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
         failureBody: ar
             ? 'اتأكد من اتصالك بالإنترنت وجرّب تاني.'
             : 'Check your connection and try again.',
-        actionLabel: ar ? 'إعادة المحاولة' : 'Retry',
+        actionLabel: ar ? 'حاول مرة أخرى' : 'Try again',
         onAction: _retry,
         populated: const SizedBox.shrink(),
       );
@@ -353,7 +369,7 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      d['name'] as String? ?? 'Community',
+                      d['name'] as String? ?? _t('Community', 'مجتمع'),
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w700,
                       ),
@@ -386,6 +402,7 @@ class CommunitiesEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final ar = Localizations.localeOf(context).languageCode == 'ar';
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -398,8 +415,10 @@ class CommunitiesEmptyState extends StatelessWidget {
               color: theme.colorScheme.outline,
             ),
             const SizedBox(height: 10),
-            const Text(
-              'No Mega-Communities yet. Create one up to 5,000 members!',
+            Text(
+              ar
+                  ? 'لا مجتمعات كبيرة بعد. أنشئ واحدًا حتى 5,000 عضو!'
+                  : 'No Mega-Communities yet. Create one up to 5,000 members!',
               textAlign: TextAlign.center,
             ),
           ],

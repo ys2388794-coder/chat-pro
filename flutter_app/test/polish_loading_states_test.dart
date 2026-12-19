@@ -101,7 +101,7 @@ void main() {
       'polish_communities_failure',
       const CommunitiesScreen.preview(failed: true),
     );
-    expect(find.text('إعادة المحاولة'), findsOneWidget);
+    expect(find.text('حاول مرة أخرى'), findsOneWidget);
   });
 
   testWidgets('communities_empty', (tester) async {
@@ -111,7 +111,7 @@ void main() {
       const CommunitiesScreen.preview(),
     );
     expect(
-      find.text('No Mega-Communities yet. Create one up to 5,000 members!'),
+      find.text('لا مجتمعات كبيرة بعد. أنشئ واحدًا حتى 5,000 عضو!'),
       findsOneWidget,
     );
   });
