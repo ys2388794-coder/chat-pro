@@ -357,6 +357,19 @@ class RelayRepository {
       final decoded = jsonDecode(clearText) as Map<String, dynamic>;
       final messageId = decoded['id'] as String? ?? recordId;
       final messageType = decoded['msgType'] as String? ?? relayType;
+
+      // A read receipt is a signal about messages that already exist, not a
+      // message: it flips their state and is never stored as a row.
+      if (messageType == 'read_receipt' || relayType == 'read_receipt') {
+        final ids = (decoded['ids'] as List?)?.whereType<String>() ??
+            const <String>[];
+        for (final id in ids) {
+          await _db.messagesDao.setDeliveryStatus(myUid, id, 'read');
+        }
+        await ack();
+        return;
+      }
+
       final body = decoded['body'] as String? ?? '';
       final now = DateTime.now();
 

@@ -102,15 +102,55 @@ Future<void> _editKeyDialog(
 
 // ---------------------------------------------------------------- Privacy
 
-class SettingsPrivacyPage extends ConsumerWidget {
+class SettingsPrivacyPage extends ConsumerStatefulWidget {
   const SettingsPrivacyPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsPrivacyPage> createState() => _SettingsPrivacyPageState();
+}
+
+class _SettingsPrivacyPageState extends ConsumerState<SettingsPrivacyPage> {
+  bool _readReceipts = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final stored =
+        await ref.read(appDatabaseProvider).settingsDao.getString(readReceiptsKey);
+    if (!mounted) return;
+    setState(() => _readReceipts = readReceiptsEnabled(stored));
+  }
+
+  Future<void> _setReadReceipts(bool value) async {
+    setState(() => _readReceipts = value);
+    await ref
+        .read(appDatabaseProvider)
+        .settingsDao
+        .setString(readReceiptsKey, '$value');
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final db = ref.read(appDatabaseProvider);
     return SettingsPage(
       title: tr(context, ar: 'الخصوصية', en: 'Privacy'),
       children: [
+        SettingsRow(
+          title: tr(context, ar: 'إشعارات القراءة', en: 'Read receipts'),
+          subtitle: tr(
+            context,
+            ar: 'لما تقفلها، اللي بتراسله مش هيعرف إنك قريت الرسالة',
+            en: 'When off, people you message will not see that you read it',
+          ),
+          trailing: Switch(
+            value: _readReceipts,
+            onChanged: _setReadReceipts,
+          ),
+        ),
         SettingsRow(
           title: tr(context, ar: 'الأصدقاء المقرّبون', en: 'Close friends'),
           subtitle: tr(context, ar: 'من يرى الملاحظات الخاصة وقصص الـ ٢٤ ساعة', en: 'Who sees private notes and 24 hour stories'),

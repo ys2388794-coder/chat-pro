@@ -534,6 +534,13 @@ class SettingsDao extends DatabaseAccessor<AppDatabase> with _$SettingsDaoMixin 
   }
 }
 
+/// Whether this device sends read receipts. On unless the user turned it off.
+const String readReceiptsKey = 'read_receipts';
+
+/// Reads the stored flag. A missing or unreadable value means on: the app
+/// behaves the way it always did until someone chooses otherwise.
+bool readReceiptsEnabled(String? stored) => stored != 'false';
+
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase();
   ref.onDispose(db.close);
