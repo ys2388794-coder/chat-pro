@@ -13,6 +13,7 @@ import '../../core/security/security_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/avatar_ref.dart';
+import '../../core/widgets/editorial_states.dart';
 import '../../core/widgets/home_widget_service.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../auth/account_switcher.dart';
@@ -58,7 +59,10 @@ class ChatListHeaderTitle extends StatelessWidget {
           Container(
             width: 44,
             height: 44,
-            decoration: BoxDecoration(color: t.surface, borderRadius: BorderRadius.circular(14)),
+            decoration: BoxDecoration(
+              color: t.surface,
+              borderRadius: BorderRadius.circular(14),
+            ),
             clipBehavior: Clip.antiAlias,
             alignment: Alignment.center,
             // UserAvatar is the one widget that knows all three shapes a
@@ -81,11 +85,17 @@ class ChatListHeaderTitle extends StatelessWidget {
                         'Chat Pro',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Icon(Icons.keyboard_arrow_down_rounded, size: 20, color: t.inkFaint),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 20,
+                      color: t.inkFaint,
+                    ),
                   ],
                 ),
                 Text(
@@ -135,13 +145,18 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   Stream<List<Conversation>>? _lockedConversationsStream;
   String? _conversationsUid;
 
-  Stream<List<LocalAccount>> get _accountStream => _accountsStream ??=
-      ref.read(appDatabaseProvider).accountsDao.watchAllAccounts();
+  Stream<List<LocalAccount>> get _accountStream => _accountsStream ??= ref
+      .read(appDatabaseProvider)
+      .accountsDao
+      .watchAllAccounts();
 
   Stream<List<Contact>> _contactStream(String uid) {
     if (_contactsStream == null || _contactsUid != uid) {
       _contactsUid = uid;
-      _contactsStream = ref.read(appDatabaseProvider).contactsDao.watchContacts(uid);
+      _contactsStream = ref
+          .read(appDatabaseProvider)
+          .contactsDao
+          .watchContacts(uid);
     }
     return _contactsStream!;
   }
@@ -154,10 +169,13 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
       _lockedConversationsStream = null;
     }
     if (_showLockedVault) {
-      return _lockedConversationsStream ??= db.chatsDao.watchLockedConversations(uid);
+      return _lockedConversationsStream ??= db.chatsDao
+          .watchLockedConversations(uid);
     }
-    return _openConversationsStream ??=
-        db.chatsDao.watchConversations(uid, includeLocked: false);
+    return _openConversationsStream ??= db.chatsDao.watchConversations(
+      uid,
+      includeLocked: false,
+    );
   }
 
   @override
@@ -203,12 +221,14 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     unawaited(_loadUnseenInstants());
     final query = _searchCtrl.text.trim();
     if (query.isNotEmpty) {
-      final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+      final me = await ref
+          .read(appDatabaseProvider)
+          .accountsDao
+          .getActiveAccount();
       if (me != null) await _onSearchChanged(query, me.uid);
     }
     // Give the fresh streams a beat to emit before the indicator retracts.
     await Future<void>.delayed(const Duration(milliseconds: 400));
-
   }
 
   /// Finishes a profile photo the user had already picked when Android
@@ -228,7 +248,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
         cropTitle: ar ? 'قص الصورة' : 'Crop photo',
       );
       if (file == null) return;
-      final me = await ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+      final me = await ref
+          .read(appDatabaseProvider)
+          .accountsDao
+          .getActiveAccount();
       if (me == null) return;
       final bytes = await service.prepare(file);
       final url = await service.upload(uid: me.uid, bytes: bytes);
@@ -238,15 +261,16 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
           content: Text(
-            ar
-                ? 'تم حفظ صورة الملف الشخصي'
-                : 'Profile photo saved',
+            ar ? 'تم حفظ صورة الملف الشخصي' : 'Profile photo saved',
           ),
         ),
       );
     } catch (error, stackTrace) {
-      debugPrint('avatar: could not finish the interrupted pick: $error\n$stackTrace');
-    }  }
+      debugPrint(
+        'avatar: could not finish the interrupted pick: $error\n$stackTrace',
+      );
+    }
+  }
 
   @override
   void dispose() {
@@ -261,7 +285,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
       final settings = ref.read(appDatabaseProvider).settingsDao;
       final raw = await settings.getString('archived_ids_v1') ?? '';
       if (raw.isNotEmpty && mounted) {
-        setState(() => _archivedIds.addAll(raw.split(',').where((e) => e.isNotEmpty)));
+        setState(
+          () => _archivedIds.addAll(raw.split(',').where((e) => e.isNotEmpty)),
+        );
       }
     } catch (_) {}
   }
@@ -271,7 +297,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     return until != null && until.isAfter(DateTime.now());
   }
 
-  Future<void> _setArchived(LocalAccount me, Conversation conv, bool archived) async {
+  Future<void> _setArchived(
+    LocalAccount me,
+    Conversation conv,
+    bool archived,
+  ) async {
     setState(() {
       if (archived) {
         _archivedIds.add(conv.id);
@@ -294,7 +324,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     } catch (_) {}
   }
 
-  Future<void> _setMuted(LocalAccount me, Conversation conv, DateTime? until) async {
+  Future<void> _setMuted(
+    LocalAccount me,
+    Conversation conv,
+    DateTime? until,
+  ) async {
     setState(() {
       if (until == null) {
         _mutedUntil.remove(conv.id);
@@ -306,7 +340,10 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     if (until == null) {
       await settings.remove('mute_until_${conv.id}');
     } else {
-      await settings.setString('mute_until_${conv.id}', until.toIso8601String());
+      await settings.setString(
+        'mute_until_${conv.id}',
+        until.toIso8601String(),
+      );
     }
     try {
       final remoteId = await settings.getString('remote_conv_${conv.id}');
@@ -328,7 +365,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
         child: Wrap(
           children: [
             ListTile(
-              leading: Icon(archived ? Icons.unarchive_rounded : Icons.archive_rounded),
+              leading: Icon(
+                archived ? Icons.unarchive_rounded : Icons.archive_rounded,
+              ),
               title: Text(archived ? 'Unarchive chat' : 'Archive chat'),
               onTap: () {
                 Navigator.of(ctx).pop();
@@ -349,14 +388,22 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                           title: const Text('Mute for 8 hours'),
                           onTap: () {
                             Navigator.of(muteCtx).pop();
-                            _setMuted(me, conv, DateTime.now().add(const Duration(hours: 8)));
+                            _setMuted(
+                              me,
+                              conv,
+                              DateTime.now().add(const Duration(hours: 8)),
+                            );
                           },
                         ),
                         ListTile(
                           title: const Text('Mute for 1 week'),
                           onTap: () {
                             Navigator.of(muteCtx).pop();
-                            _setMuted(me, conv, DateTime.now().add(const Duration(days: 7)));
+                            _setMuted(
+                              me,
+                              conv,
+                              DateTime.now().add(const Duration(days: 7)),
+                            );
                           },
                         ),
                         ListTile(
@@ -400,7 +447,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
       _loadingRemote = true;
     });
     try {
-      final results = await ref.read(relayRepositoryProvider).searchUsersByHandle(clean, myUid);
+      final results = await ref
+          .read(relayRepositoryProvider)
+          .searchUsersByHandle(clean, myUid);
       if (mounted) {
         setState(() {
           _remoteUsers = results;
@@ -415,17 +464,16 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   /// Starter prompt: open a real thread whose composer already holds the
   /// fuller sentence, focused and unsent. The user edits and sends.
   void _fillComposer(String text) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => ChatScreen(draft: text)),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => ChatScreen(draft: text)));
   }
 
   /// The one real action of the first-run page: the same destination as the
   /// floating button, kept in one place.
   void _startChat(BuildContext context) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()));
   }
 
   Future<void> _openConversation(LocalAccount me, Conversation conv) async {
@@ -460,7 +508,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     final bioAvail = await security.isBiometricAvailable();
     final bioEnabled = await security.isBiometricEnabled();
     if (bioAvail && bioEnabled) {
-      final ok = await security.authenticateBiometric(reason: 'Unlock protected chat');
+      final ok = await security.authenticateBiometric(
+        reason: 'Unlock protected chat',
+      );
       if (ok) {
         ref.read(sessionLockProvider.notifier).markChatUnlocked(conversationId);
         return true;
@@ -486,12 +536,17 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('Cancel')),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Cancel'),
+              ),
               FilledButton(
                 onPressed: () async {
                   final valid = await security.verifyMasterPin(pinCtrl.text);
                   if (valid) {
-                    ref.read(sessionLockProvider.notifier).markChatUnlocked(conversationId);
+                    ref
+                        .read(sessionLockProvider.notifier)
+                        .markChatUnlocked(conversationId);
                     if (ctx.mounted) Navigator.of(ctx).pop(true);
                   } else {
                     setDialogState(() => err = 'Incorrect PIN');
@@ -508,10 +563,14 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
     return result ?? false;
   }
 
-  Future<void> _startDirectChatWithUser(LocalAccount me, Map<String, dynamic> user) async {
+  Future<void> _startDirectChatWithUser(
+    LocalAccount me,
+    Map<String, dynamic> user,
+  ) async {
     final db = ref.read(appDatabaseProvider);
     final peerUid = user['uid'] as String;
-    final title = user['displayName'] as String? ?? user['username'] as String? ?? 'User';
+    final title =
+        user['displayName'] as String? ?? user['username'] as String? ?? 'User';
     final avatar = user['avatar'] as String? ?? '';
 
     final existing = await db.chatsDao.getConversation(me.uid, peerUid);
@@ -560,7 +619,11 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Starred Messages', style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+              Text(
+                'Starred Messages',
+                style: Theme.of(ctx).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 12),
               Expanded(
                 child: StreamBuilder<List<Message>>(
@@ -568,7 +631,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                   builder: (_, snap) {
                     final starred = snap.data ?? [];
                     if (starred.isEmpty) {
-                      return const Center(child: Text('No starred messages yet.'));
+                      return const Center(
+                        child: Text('No starred messages yet.'),
+                      );
                     }
                     return ListView.separated(
                       controller: scrollCtrl,
@@ -584,12 +649,19 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                               Row(
                                 children: [
                                   Text(
-                                    m.senderName.isEmpty ? 'Message' : m.senderName,
-                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                                    m.senderName.isEmpty
+                                        ? 'Message'
+                                        : m.senderName,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12,
+                                    ),
                                   ),
                                   const Spacer(),
                                   Text(
-                                    DateFormat.yMMMd().add_jm().format(m.createdAt),
+                                    DateFormat.yMMMd().add_jm().format(
+                                      m.createdAt,
+                                    ),
                                     style: const TextStyle(fontSize: 11),
                                   ),
                                 ],
@@ -619,9 +691,13 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
       stream: _accountStream,
       builder: (context, accSnap) {
         final accounts = accSnap.data ?? [];
-        final me = accounts.where((a) => a.isActive).firstOrNull ?? accounts.firstOrNull;
+        final me =
+            accounts.where((a) => a.isActive).firstOrNull ??
+            accounts.firstOrNull;
         if (me == null) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+          // Same skeleton the list itself uses while it loads: a screen that is
+          // about to be a list should not open on a spinner.
+          return const Scaffold(body: EditorialRowSkeleton(rows: 6));
         }
 
         final editorial = EditorialTokens.of(context);
@@ -641,7 +717,9 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                 tooltip: 'Communities & Groups',
                 icon: const Icon(Icons.diversity_3_outlined),
                 onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => const CommunitiesHubScreen()),
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CommunitiesHubScreen(),
+                  ),
                 ),
               ),
               // Instants is a popup here now, not a tab: you glance once,
@@ -691,15 +769,31 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                     case 'settings':
                       if (!context.mounted) return;
                       await Navigator.of(context).push(
-                        MaterialPageRoute<void>(builder: (_) => const SettingsScreen()),
+                        MaterialPageRoute<void>(
+                          builder: (_) => const SettingsScreen(),
+                        ),
                       );
                   }
                 },
                 itemBuilder: (_) => [
-                  const PopupMenuItem(value: 'starred', child: Text('Starred messages')),
-                  PopupMenuItem(value: 'archived', child: Text(_showArchived ? 'Back to chats' : 'Archived')),
-                  PopupMenuItem(value: 'vault', child: Text(_showLockedVault ? 'Hide locked chats' : 'Locked chats')),
-                  const PopupMenuItem(value: 'settings', child: Text('Settings')),
+                  const PopupMenuItem(
+                    value: 'starred',
+                    child: Text('Starred messages'),
+                  ),
+                  PopupMenuItem(
+                    value: 'archived',
+                    child: Text(_showArchived ? 'Back to chats' : 'Archived'),
+                  ),
+                  PopupMenuItem(
+                    value: 'vault',
+                    child: Text(
+                      _showLockedVault ? 'Hide locked chats' : 'Locked chats',
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'settings',
+                    child: Text('Settings'),
+                  ),
                 ],
               ),
               const SizedBox(width: 4),
@@ -718,10 +812,15 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               foregroundColor: editorial.paper,
               tooltip: 'New Chat / Find Friends',
               onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
+                MaterialPageRoute<void>(
+                  builder: (_) => const FindFriendsScreen(),
+                ),
               ),
               icon: const Icon(Icons.add_rounded),
-              label: const Text('New chat', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              label: const Text(
+                'New chat',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              ),
             ),
           ),
           body: Column(
@@ -737,7 +836,8 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                     if (query.isNotEmpty && !query.startsWith('@')) {
                       Navigator.of(context).push(
                         MaterialPageRoute<void>(
-                          builder: (_) => GeminiChatScreen(initialPrompt: query),
+                          builder: (_) =>
+                              GeminiChatScreen(initialPrompt: query),
                         ),
                       );
                     }
@@ -746,9 +846,18 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                     hintText: 'Search or ask anything',
                     filled: true,
                     fillColor: editorial.surface,
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
-                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(16), borderSide: BorderSide.none),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      borderSide: BorderSide.none,
+                    ),
                     prefixIcon: const Icon(Icons.search_rounded),
                     suffixIcon: _searchCtrl.text.isNotEmpty
                         ? IconButton(
@@ -772,13 +881,23 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               // Global @username Search Results
               if (_searchingUsers) ...[
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
                   child: Row(
                     children: [
-                      Text('Global @username Directory', style: theme.textTheme.labelMedium),
+                      Text(
+                        'Global @username Directory',
+                        style: theme.textTheme.labelMedium,
+                      ),
                       if (_loadingRemote) ...[
                         const SizedBox(width: 8),
-                        const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
+                        const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
                       ],
                     ],
                   ),
@@ -794,11 +913,17 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                       itemBuilder: (_, i) {
                         final u = _remoteUsers[i];
                         return FlatSurfaceCard(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
                           onTap: () => _startDirectChatWithUser(me, u),
                           child: Row(
                             children: [
-                              UserAvatar(avatar: u['avatar'] as String?, radius: 16),
+                              UserAvatar(
+                                avatar: u['avatar'] as String?,
+                                radius: 16,
+                              ),
                               const SizedBox(width: 10),
                               Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
@@ -806,34 +931,55 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                                 children: [
                                   Text(
                                     u['displayName'] as String? ?? 'User',
-                                    style: const TextStyle(fontWeight: FontWeight.w700),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
                                   ),
                                   Text(
                                     '@${u['username']}',
-                                    style: TextStyle(fontSize: 12, color: theme.colorScheme.primary),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: theme.colorScheme.primary,
+                                    ),
                                   ),
                                 ],
                               ),
                               IconButton(
                                 tooltip: 'Add Friend',
-                                icon: Icon(Icons.person_add_alt_1_rounded,
-                                    size: 20, color: DarkTrust.accent),
+                                icon: Icon(
+                                  Icons.person_add_alt_1_rounded,
+                                  size: 20,
+                                  color: DarkTrust.accent,
+                                ),
                                 onPressed: () async {
                                   try {
-                                    await ref.read(friendServiceProvider).sendRequest(
+                                    await ref
+                                        .read(friendServiceProvider)
+                                        .sendRequest(
                                           myUid: me.uid,
                                           peerProfile: u,
                                         );
                                     if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(content: Text('Friend request sent to @${u['username']}')),
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Friend request sent to @${u['username']}',
+                                          ),
+                                        ),
                                       );
                                     }
                                   } catch (_) {
                                     if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Could not send the request. Check your connection.')),
-                                      );
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                'Could not send the request. Check your connection.',
+                                              ),
+                                            ),
+                                          );
                                     }
                                   }
                                 },
@@ -904,119 +1050,137 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
                   backgroundColor: editorial.paper,
                   onRefresh: _refresh,
                   child: StreamBuilder<List<Contact>>(
-                  stream: _contactStream(me.uid),
-                  builder: (context, contactSnap) {
-                    final contactMap = {
-                      for (final c in (contactSnap.data ?? [])) c.peerUid: c,
-                    };
+                    stream: _contactStream(me.uid),
+                    builder: (context, contactSnap) {
+                      final contactMap = {
+                        for (final c in (contactSnap.data ?? [])) c.peerUid: c,
+                      };
 
-                    return StreamBuilder<List<Conversation>>(
-                      stream: _conversationStream(me.uid),
-                      builder: (context, chatSnap) {
-                        final allChats = chatSnap.data ?? [];
-                        final chats = allChats.where((c) {
-                          if (_showLockedVault) return true;
-                          if (_showArchived) return _archivedIds.contains(c.id);
-                          if (_archivedIds.contains(c.id)) return false;
-                          return switch (_filter) {
-                            'unread' => c.unreadCount > 0,
-                            'favorites' => contactMap[c.id]?.isCloseFriend ?? false,
-                            'groups' => c.kind != 'direct',
-                            _ => true,
-                          };
-                        }).toList();
-                        if (chats.isEmpty) {
-                          final isAr =
-                              Localizations.localeOf(context).languageCode == 'ar';
-                          // The first-run state is a quiet editorial page with
-                          // one real action. Filtered/archived/vault states
-                          // keep their explanatory copy.
-                          final firstRun = !_showLockedVault &&
-                              !_showArchived &&
-                              _filter == 'all' &&
-                              allChats.isEmpty;
-                          return EditorialChatList(
-                            rows: const [],
-                            title: '',
-                            dateline: '',
-                            countLine: '',
-                            onTap: (_) {},
-                            onLongPress: (_) {},
-                            empty: firstRun
-                                ? _FirstRunEmpty(
-                                    onStart: () => _startChat(context),
-                                    onPrompt: _fillComposer,
-                                  )
-                                : _EmptyNote(
-                                    icon: _showLockedVault
-                                        ? Icons.lock_rounded
-                                        : _showArchived
-                                            ? Icons.archive_outlined
-                                            : switch (_filter) {
-                                                'unread' => Icons.mark_chat_read_rounded,
-                                                'favorites' => Icons.star_outline_rounded,
-                                                'groups' => Icons.groups_outlined,
-                                                _ => Icons.forum_outlined,
-                                              },
-                                    message: _showLockedVault
-                                        ? (isAr
-                                            ? 'لا توجد محادثات مقفلة في الخزنة.'
-                                            : 'No locked chats in your vault.')
-                                        : _showArchived
-                                            ? (isAr
+                      return StreamBuilder<List<Conversation>>(
+                        stream: _conversationStream(me.uid),
+                        builder: (context, chatSnap) {
+                          final allChats = chatSnap.data ?? [];
+                          final chats = allChats.where((c) {
+                            if (_showLockedVault) return true;
+                            if (_showArchived)
+                              return _archivedIds.contains(c.id);
+                            if (_archivedIds.contains(c.id)) return false;
+                            return switch (_filter) {
+                              'unread' => c.unreadCount > 0,
+                              'favorites' =>
+                                contactMap[c.id]?.isCloseFriend ?? false,
+                              'groups' => c.kind != 'direct',
+                              _ => true,
+                            };
+                          }).toList();
+                          if (chats.isEmpty) {
+                            final isAr =
+                                Localizations.localeOf(context).languageCode ==
+                                'ar';
+                            // The first-run state is a quiet editorial page with
+                            // one real action. Filtered/archived/vault states
+                            // keep their explanatory copy.
+                            final firstRun =
+                                !_showLockedVault &&
+                                !_showArchived &&
+                                _filter == 'all' &&
+                                allChats.isEmpty;
+                            return EditorialChatList(
+                              rows: const [],
+                              title: '',
+                              dateline: '',
+                              countLine: '',
+                              onTap: (_) {},
+                              onLongPress: (_) {},
+                              empty: firstRun
+                                  ? _FirstRunEmpty(
+                                      onStart: () => _startChat(context),
+                                      onPrompt: _fillComposer,
+                                    )
+                                  : _EmptyNote(
+                                      icon: _showLockedVault
+                                          ? Icons.lock_rounded
+                                          : _showArchived
+                                          ? Icons.archive_outlined
+                                          : switch (_filter) {
+                                              'unread' =>
+                                                Icons.mark_chat_read_rounded,
+                                              'favorites' =>
+                                                Icons.star_outline_rounded,
+                                              'groups' => Icons.groups_outlined,
+                                              _ => Icons.forum_outlined,
+                                            },
+                                      message: _showLockedVault
+                                          ? (isAr
+                                                ? 'لا توجد محادثات مقفلة في الخزنة.'
+                                                : 'No locked chats in your vault.')
+                                          : _showArchived
+                                          ? (isAr
                                                 ? 'لا توجد محادثات مؤرشفة بعد. اضغط مطولاً على أي محادثة لأرشفتها.'
                                                 : 'No archived chats yet. Long-press any chat to archive it.')
-                                            : switch (_filter) {
-                                                'unread' => isAr
+                                          : switch (_filter) {
+                                              'unread' =>
+                                                isAr
                                                     ? 'أنت على اطلاع بكل شيء — لا رسائل غير مقروءة.'
                                                     : 'You are all caught up — no unread chats.',
-                                                'favorites' => isAr
+                                              'favorites' =>
+                                                isAr
                                                     ? 'لا مفضلة بعد. حدّد الأصدقاء المقربين بنجمة لتراهم هنا.'
                                                     : 'No favorites yet. Star close friends to pin them here.',
-                                                'groups' => isAr
+                                              'groups' =>
+                                                isAr
                                                     ? 'لا توجد مجموعات بعد.'
                                                     : 'No groups yet.',
-                                                _ => isAr
+                                              _ =>
+                                                isAr
                                                     ? 'ابحث عن @اسم_المستخدم بالأعلى لبدء محادثة.'
                                                     : 'Search a @username above to start a conversation.',
-                                              },
-                                  ),
-                          );
-                        }
+                                            },
+                                    ),
+                            );
+                          }
 
-                        final isArabic = Localizations.localeOf(context).languageCode == 'ar';
-                        final rows = [
-                          for (final conv in chats)
-                            EditorialChatRow(
-                              id: conv.id,
-                              name: contactMap[conv.id]?.privateNickname ?? conv.title,
-                              preview: conv.lastMessagePreview.isEmpty
-                                  ? (isArabic ? 'لا توجد رسائل بعد' : 'No messages yet')
-                                  : conv.lastMessagePreview,
-                              timestamp: conv.lastMessageAt,
-                              unreadCount: conv.unreadCount,
-                            ),
-                        ];
-                        final unread = chats.where((c) => c.unreadCount > 0).length;
-                        return EditorialChatList(
-                          rows: rows,
-                          title: '',
-                          dateline: '',
-                          countLine: isArabic
-                              ? '${chats.length} محادثة · $unread غير مقروءة'
-                              : '${chats.length} ${chats.length == 1 ? 'conversation' : 'conversations'} · $unread unread',
-                          onTap: (i) => _openConversation(me, chats[i]),
-                          onLongPress: (i) => _showChatActions(me, chats[i]),
-                          scrollController: null,
-                          onNewChat: null,
-                          // No message-requests inbox: chats are friends-only,
-                          // so a non-friend cannot open a conversation to be
-                          // requested. Friend requests live in Find Friends.
-                          onRequests: null,
-                        );
-                      },
-                    );
-                  },
+                          final isArabic =
+                              Localizations.localeOf(context).languageCode ==
+                              'ar';
+                          final rows = [
+                            for (final conv in chats)
+                              EditorialChatRow(
+                                id: conv.id,
+                                name:
+                                    contactMap[conv.id]?.privateNickname ??
+                                    conv.title,
+                                preview: conv.lastMessagePreview.isEmpty
+                                    ? (isArabic
+                                          ? 'لا توجد رسائل بعد'
+                                          : 'No messages yet')
+                                    : conv.lastMessagePreview,
+                                timestamp: conv.lastMessageAt,
+                                unreadCount: conv.unreadCount,
+                              ),
+                          ];
+                          final unread = chats
+                              .where((c) => c.unreadCount > 0)
+                              .length;
+                          return EditorialChatList(
+                            rows: rows,
+                            title: '',
+                            dateline: '',
+                            countLine: isArabic
+                                ? '${chats.length} محادثة · $unread غير مقروءة'
+                                : '${chats.length} ${chats.length == 1 ? 'conversation' : 'conversations'} · $unread unread',
+                            onTap: (i) => _openConversation(me, chats[i]),
+                            onLongPress: (i) => _showChatActions(me, chats[i]),
+                            scrollController: null,
+                            onNewChat: null,
+                            // No message-requests inbox: chats are friends-only,
+                            // so a non-friend cannot open a conversation to be
+                            // requested. Friend requests live in Find Friends.
+                            onRequests: null,
+                          );
+                        },
+                      );
+                    },
                   ),
                 ),
               ),
@@ -1048,7 +1212,9 @@ class _FirstRunEmpty extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.fromLTRB(28, 40, 28, 0),
       child: Text(
-        ar ? 'لا توجد محادثات بعد.' : 'No chats yet. Tap New chat to start one.',
+        ar
+            ? 'لا توجد محادثات بعد.'
+            : 'No chats yet. Tap New chat to start one.',
         textAlign: TextAlign.center,
         style: TextStyle(fontSize: 16, color: t.inkFaint),
       ),
@@ -1092,6 +1258,7 @@ class _EmptyNote extends StatelessWidget {
     );
   }
 }
+
 /// Bottom safe-area inset in logical pixels, read from the view rather than
 /// MediaQuery: the shell strips bottom padding from the tab content so the dock
 /// can sample the page behind it, and the button still has to clear the inset.

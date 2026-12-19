@@ -18,9 +18,10 @@ class _GroupEntry {
   final List<Map<String, dynamic>> members;
   String get id => row['id'] as String? ?? '';
   String get name => row['title'] as String? ?? 'Group';
-  String get avatar => (row['avatar_url'] as String?)?.isNotEmpty == true ? row['avatar_url'] as String : '👥';
+  String get avatar => (row['avatar_url'] as String?)?.isNotEmpty == true
+      ? row['avatar_url'] as String
+      : '👥';
 }
-
 
 // Editorial rows: gutters, name, preview and meta sizes all come from
 // EditorialTokens. Only the 48dp touch target and field size are local.
@@ -31,43 +32,58 @@ const double _kFieldSize = 16;
 String _t(BuildContext context, String en, String ar) =>
     Localizations.localeOf(context).languageCode == 'ar' ? ar : en;
 
-TextStyle _nameStyle(EditorialTokens t) =>
-    TextStyle(
-      fontSize: EditorialTokens.nameSize,
-      fontWeight: FontWeight.w500,
-      letterSpacing: EditorialTokens.nameTracking,
-      color: t.ink,
-    );
+TextStyle _nameStyle(EditorialTokens t) => TextStyle(
+  fontSize: EditorialTokens.nameSize,
+  fontWeight: FontWeight.w500,
+  letterSpacing: EditorialTokens.nameTracking,
+  color: t.ink,
+);
 
-TextStyle _metaStyle(EditorialTokens t) =>
-    TextStyle(fontSize: EditorialTokens.previewSize, fontWeight: FontWeight.w400, color: t.inkFaint);
+TextStyle _metaStyle(EditorialTokens t) => TextStyle(
+  fontSize: EditorialTokens.previewSize,
+  fontWeight: FontWeight.w400,
+  color: t.inkFaint,
+);
 
 TextStyle _datelineStyle(EditorialTokens t) => TextStyle(
-      fontSize: EditorialTokens.datelineSize,
-      fontWeight: FontWeight.w500,
-      letterSpacing: EditorialTokens.datelineTracking,
-      color: t.inkFaint,
-    );
+  fontSize: EditorialTokens.datelineSize,
+  fontWeight: FontWeight.w500,
+  letterSpacing: EditorialTokens.datelineTracking,
+  color: t.inkFaint,
+);
 
-Color _rule(EditorialTokens t) => t.ruleInk.withValues(alpha: EditorialTokens.dividerOpacity);
+Color _rule(EditorialTokens t) =>
+    t.ruleInk.withValues(alpha: EditorialTokens.dividerOpacity);
 
 ButtonStyle _textButton(EditorialTokens t) => TextButton.styleFrom(
-      foregroundColor: t.accent,
-      minimumSize: const Size(_kTouch, _kTouch),
-      textStyle: const TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w500),
-    );
+  foregroundColor: t.accent,
+  minimumSize: const Size(_kTouch, _kTouch),
+  textStyle: const TextStyle(
+    fontSize: _kFieldSize,
+    fontWeight: FontWeight.w500,
+  ),
+);
 
 InputDecoration _field(EditorialTokens t, String label) {
   final line = UnderlineInputBorder(
-    borderSide: BorderSide(color: _rule(t), width: EditorialTokens.dividerThickness),
+    borderSide: BorderSide(
+      color: _rule(t),
+      width: EditorialTokens.dividerThickness,
+    ),
   );
   return InputDecoration(
     labelText: label,
-    labelStyle: TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w400, color: t.inkFaint),
+    labelStyle: TextStyle(
+      fontSize: _kFieldSize,
+      fontWeight: FontWeight.w400,
+      color: t.inkFaint,
+    ),
     filled: false,
     border: line,
     enabledBorder: line,
-    focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: t.accent, width: 1)),
+    focusedBorder: UnderlineInputBorder(
+      borderSide: BorderSide(color: t.accent, width: 1),
+    ),
     contentPadding: const EdgeInsets.symmetric(vertical: 14),
   );
 }
@@ -113,7 +129,11 @@ class _GroupRow extends StatelessWidget {
                   ),
                   const SizedBox(width: 14),
                   Text(
-                    _t(context, '${group.members.length} members', '${group.members.length} أعضاء').toUpperCase(),
+                    _t(
+                      context,
+                      '${group.members.length} members',
+                      '${group.members.length} أعضاء',
+                    ).toUpperCase(),
                     style: TextStyle(
                       fontSize: EditorialTokens.timeSize,
                       fontWeight: FontWeight.w500,
@@ -122,9 +142,19 @@ class _GroupRow extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: _t(context, 'Group Settings & Roles', 'إعدادات المجموعة والأدوار'),
-                    constraints: const BoxConstraints(minWidth: _kTouch, minHeight: _kTouch),
-                    icon: Icon(Icons.admin_panel_settings_outlined, color: t.ink),
+                    tooltip: _t(
+                      context,
+                      'Group Settings & Roles',
+                      'إعدادات المجموعة والأدوار',
+                    ),
+                    constraints: const BoxConstraints(
+                      minWidth: _kTouch,
+                      minHeight: _kTouch,
+                    ),
+                    icon: Icon(
+                      Icons.admin_panel_settings_outlined,
+                      color: t.ink,
+                    ),
                     onPressed: onSettings,
                   ),
                 ],
@@ -154,7 +184,11 @@ class _SectionLabel extends StatelessWidget {
     final t = EditorialTokens.of(context);
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(
-        EditorialTokens.rowPaddingH, 26, EditorialTokens.rowPaddingH, 10),
+        EditorialTokens.rowPaddingH,
+        26,
+        EditorialTokens.rowPaddingH,
+        10,
+      ),
       child: Text(text, style: _datelineStyle(t)),
     );
   }
@@ -163,7 +197,11 @@ class _SectionLabel extends StatelessWidget {
 /// A navigation row (Communities, Find friends): name, one line of
 /// description, hairline underneath. Pushes a real screen via [onTap].
 class _EntryRow extends StatelessWidget {
-  const _EntryRow({required this.title, required this.subtitle, required this.onTap});
+  const _EntryRow({
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
   final String title;
   final String subtitle;
   final VoidCallback onTap;
@@ -223,7 +261,19 @@ class GroupsScreen extends ConsumerStatefulWidget {
     this.embedded = false,
     this.statusStrip,
     this.showDiscover,
-  });
+  }) : previewLoading = false;
+
+  /// Renders the loading shape without the database or Supabase. Used by the
+  /// render test only.
+  @visibleForTesting
+  const GroupsScreen.preview({super.key})
+    : embedded = false,
+      statusStrip = null,
+      showDiscover = false,
+      previewLoading = true;
+
+  /// True only for the preview constructor above.
+  final bool previewLoading;
 
   /// True when a parent screen already supplies the title and navigation (the
   /// Communities hub tab). Drops the dateline and 56pt title and keeps only the
@@ -263,7 +313,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     try {
       final me = await _me();
       if (me == null) return;
-      await withFetchTimeout(supabaseService.ensureInitialized(), label: 'groups');
+      await withFetchTimeout(
+        supabaseService.ensureInitialized(),
+        label: 'groups',
+      );
       final memberships = await withFetchTimeout(
         supabaseService.client
             .from('conversation_members')
@@ -302,10 +355,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
               .eq('conversation_id', map['id']),
           label: 'groups',
         );
-        entries.add(_GroupEntry(
-          map,
-          (members as List).map((m) => Map<String, dynamic>.from(m as Map)).toList(),
-        ));
+        entries.add(
+          _GroupEntry(
+            map,
+            (members as List)
+                .map((m) => Map<String, dynamic>.from(m as Map))
+                .toList(),
+          ),
+        );
       }
       if (mounted) {
         setState(() {
@@ -357,9 +414,19 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
           surfaceTintColor: Colors.transparent,
           elevation: 0,
           shape: RoundedRectangleBorder(
-            side: BorderSide(color: _rule(t), width: EditorialTokens.dividerThickness),
+            side: BorderSide(
+              color: _rule(t),
+              width: EditorialTokens.dividerThickness,
+            ),
           ),
-          title: Text(_t(context, 'Create Group (Max 256)', 'إنشاء مجموعة (حتى 256)').toUpperCase(), style: _datelineStyle(t)),
+          title: Text(
+            _t(
+              context,
+              'Create Group (Max 256)',
+              'إنشاء مجموعة (حتى 256)',
+            ).toUpperCase(),
+            style: _datelineStyle(t),
+          ),
           content: SizedBox(
             width: 360,
             child: SingleChildScrollView(
@@ -369,7 +436,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   TextField(
                     controller: nameCtrl,
                     style: TextStyle(fontSize: _kFieldSize, color: t.ink),
-                    decoration: _field(t, _t(context, 'Group Name', 'اسم المجموعة')),
+                    decoration: _field(
+                      t,
+                      _t(context, 'Group Name', 'اسم المجموعة'),
+                    ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
@@ -380,7 +450,14 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   const SizedBox(height: 12),
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Text(_t(context, 'Select Members', 'اختر الأعضاء').toUpperCase(), style: _datelineStyle(t)),
+                    child: Text(
+                      _t(
+                        context,
+                        'Select Members',
+                        'اختر الأعضاء',
+                      ).toUpperCase(),
+                      style: _datelineStyle(t),
+                    ),
                   ),
                   for (final c in contacts)
                     CheckboxListTile(
@@ -389,7 +466,10 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                       checkColor: t.paper,
                       side: BorderSide(color: t.inkFaint),
                       value: selectedMemberUids.contains(c.peerUid),
-                      title: Text(c.privateNickname ?? c.displayName, style: _nameStyle(t)),
+                      title: Text(
+                        c.privateNickname ?? c.displayName,
+                        style: _nameStyle(t),
+                      ),
                       subtitle: Text('@${c.username}', style: _metaStyle(t)),
                       onChanged: (checked) {
                         setDialogState(() {
@@ -416,8 +496,13 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                 backgroundColor: t.accent,
                 foregroundColor: t.paper,
                 minimumSize: const Size(_kTouch, _kTouch),
-                shape: const RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(4))),
-                textStyle: const TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w500),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(4)),
+                ),
+                textStyle: const TextStyle(
+                  fontSize: _kFieldSize,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
               onPressed: () async {
                 final title = nameCtrl.text.trim();
@@ -435,14 +520,16 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                       .select('id')
                       .single();
                   final groupId = created['id'] as String;
-                  await supabaseService.client.from('conversation_members').insert([
-                    for (final uid in selectedMemberUids.take(256))
-                      {
-                        'conversation_id': groupId,
-                        'user_id': uid,
-                        'role': uid == me.uid ? 'owner' : 'member',
-                      },
-                  ]);
+                  await supabaseService.client
+                      .from('conversation_members')
+                      .insert([
+                        for (final uid in selectedMemberUids.take(256))
+                          {
+                            'conversation_id': groupId,
+                            'user_id': uid,
+                            'role': uid == me.uid ? 'owner' : 'member',
+                          },
+                      ]);
 
                   await db.chatsDao.upsertConversation(
                     ConversationsCompanion(
@@ -459,7 +546,9 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                 } catch (e) {
                   if (ctx.mounted) {
                     ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(content: Text(friendlyErrorMessage(e, isArabic: false))),
+                      SnackBar(
+                        content: Text(friendlyErrorMessage(e, isArabic: false)),
+                      ),
                     );
                   }
                 }
@@ -474,25 +563,47 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
     descCtrl.dispose();
   }
 
-  Future<void> _openGroupAdminSettings(LocalAccount me, _GroupEntry group) async {
+  Future<void> _openGroupAdminSettings(
+    LocalAccount me,
+    _GroupEntry group,
+  ) async {
     final members = group.members;
-    final myRole = members.where((m) => m['user_id'] == me.uid).firstOrNull?['role'] as String?;
+    final myRole =
+        members.where((m) => m['user_id'] == me.uid).firstOrNull?['role']
+            as String?;
     final isAdmin = myRole == 'admin' || myRole == 'owner';
     final t = EditorialTokens.of(context);
 
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: t.paper,
-      shape: Border(top: BorderSide(color: _rule(t), width: EditorialTokens.dividerThickness)),
+      shape: Border(
+        top: BorderSide(
+          color: _rule(t),
+          width: EditorialTokens.dividerThickness,
+        ),
+      ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => SafeArea(
           child: Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 20, EditorialTokens.rowPaddingH, 16),
+            padding: const EdgeInsetsDirectional.fromSTEB(
+              EditorialTokens.rowPaddingH,
+              20,
+              EditorialTokens.rowPaddingH,
+              16,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_t(context, 'Settings & Roles', 'الإعدادات والأدوار').toUpperCase(), style: _datelineStyle(t)),
+                Text(
+                  _t(
+                    context,
+                    'Settings & Roles',
+                    'الإعدادات والأدوار',
+                  ).toUpperCase(),
+                  style: _datelineStyle(t),
+                ),
                 const SizedBox(height: 6),
                 Text(
                   group.name,
@@ -515,13 +626,21 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                       TabBar(
                         labelColor: t.ink,
                         unselectedLabelColor: t.inkFaint,
-                        labelStyle: const TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w500),
-                        unselectedLabelStyle: const TextStyle(fontSize: _kFieldSize, fontWeight: FontWeight.w400),
+                        labelStyle: const TextStyle(
+                          fontSize: _kFieldSize,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        unselectedLabelStyle: const TextStyle(
+                          fontSize: _kFieldSize,
+                          fontWeight: FontWeight.w400,
+                        ),
                         indicatorColor: t.accent,
                         indicatorSize: TabBarIndicatorSize.label,
                         dividerColor: _rule(t),
                         dividerHeight: EditorialTokens.dividerThickness,
-                        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+                        overlayColor: const WidgetStatePropertyAll(
+                          Colors.transparent,
+                        ),
                         tabs: [
                           Tab(text: _t(context, 'Members', 'الأعضاء')),
                           Tab(text: _t(context, 'Media', 'الوسائط')),
@@ -538,12 +657,23 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                                 final m = members[idx];
                                 final mUid = m['user_id'] as String? ?? '';
                                 final mRole = m['role'] as String? ?? 'member';
-                                final mIsAdmin = mRole == 'admin' || mRole == 'owner';
+                                final mIsAdmin =
+                                    mRole == 'admin' || mRole == 'owner';
                                 return ListTile(
                                   minTileHeight: _kTouch,
                                   contentPadding: EdgeInsets.zero,
-                                  title: Text(mUid == me.uid ? '${me.displayName} (You)' : mUid, style: _nameStyle(t)),
-                                  subtitle: Text(mIsAdmin ? _t(context, 'Admin', 'مشرف') : _t(context, 'Member', 'عضو'), style: _metaStyle(t)),
+                                  title: Text(
+                                    mUid == me.uid
+                                        ? '${me.displayName} (You)'
+                                        : mUid,
+                                    style: _nameStyle(t),
+                                  ),
+                                  subtitle: Text(
+                                    mIsAdmin
+                                        ? _t(context, 'Admin', 'مشرف')
+                                        : _t(context, 'Member', 'عضو'),
+                                    style: _metaStyle(t),
+                                  ),
                                   trailing: isAdmin && mUid != me.uid
                                       ? TextButton(
                                           style: _textButton(t),
@@ -551,29 +681,75 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                                             try {
                                               await supabaseService.client
                                                   .from('conversation_members')
-                                                  .update({'role': mIsAdmin ? 'member' : 'admin'})
-                                                  .eq('conversation_id', group.id)
+                                                  .update({
+                                                    'role': mIsAdmin
+                                                        ? 'member'
+                                                        : 'admin',
+                                                  })
+                                                  .eq(
+                                                    'conversation_id',
+                                                    group.id,
+                                                  )
                                                   .eq('user_id', mUid);
-                                              if (ctx.mounted) Navigator.of(ctx).pop();
+                                              if (ctx.mounted)
+                                                Navigator.of(ctx).pop();
                                               _load();
                                             } catch (_) {}
                                           },
-                                          child: Text(mIsAdmin ? _t(context, 'Demote', 'إزالة الإشراف') : _t(context, 'Make Admin', 'جعله مشرفًا')),
+                                          child: Text(
+                                            mIsAdmin
+                                                ? _t(
+                                                    context,
+                                                    'Demote',
+                                                    'إزالة الإشراف',
+                                                  )
+                                                : _t(
+                                                    context,
+                                                    'Make Admin',
+                                                    'جعله مشرفًا',
+                                                  ),
+                                          ),
                                         )
                                       : null,
                                 );
                               },
                             ),
-                            Center(child: Text(_t(context, 'Shared media appears in the group chat info.', 'تظهر الوسائط المشتركة في معلومات المجموعة.'), style: _metaStyle(t))),
+                            Center(
+                              child: Text(
+                                _t(
+                                  context,
+                                  'Shared media appears in the group chat info.',
+                                  'تظهر الوسائط المشتركة في معلومات المجموعة.',
+                                ),
+                                style: _metaStyle(t),
+                              ),
+                            ),
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 ListTile(
                                   minTileHeight: _kTouch,
                                   contentPadding: EdgeInsets.zero,
-                                  leading: Icon(Icons.people_outline_rounded, color: t.ink),
-                                  title: Text(_t(context, '${members.length} members', '${members.length} أعضاء'), style: _nameStyle(t)),
-                                  subtitle: Text(_t(context, 'Groups support up to 256 members', 'تدعم المجموعات حتى 256 عضوًا'), style: _metaStyle(t)),
+                                  leading: Icon(
+                                    Icons.people_outline_rounded,
+                                    color: t.ink,
+                                  ),
+                                  title: Text(
+                                    _t(
+                                      context,
+                                      '${members.length} members',
+                                      '${members.length} أعضاء',
+                                    ),
+                                    style: _nameStyle(t),
+                                  ),
+                                  subtitle: Text(
+                                    _t(
+                                      context,
+                                      'Groups support up to 256 members',
+                                      'تدعم المجموعات حتى 256 عضوًا',
+                                    ),
+                                    style: _metaStyle(t),
+                                  ),
                                 ),
                               ],
                             ),
@@ -593,14 +769,26 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final db = ref.watch(appDatabaseProvider);
     final t = EditorialTokens.of(context);
+    if (widget.previewLoading) {
+      return Scaffold(
+        backgroundColor: t.paper,
+        body: const SafeArea(child: EditorialRowSkeleton(rows: 6)),
+      );
+    }
+    final db = ref.watch(appDatabaseProvider);
 
     return FutureBuilder<LocalAccount?>(
       future: db.accountsDao.getActiveAccount(),
       builder: (context, accSnap) {
         final me = accSnap.data;
-        if (me == null) return const Center(child: CircularProgressIndicator());
+        if (me == null) {
+          // The list's own loading shape, on the list's own paper.
+          return Scaffold(
+            backgroundColor: t.paper,
+            body: const SafeArea(child: EditorialRowSkeleton(rows: 6)),
+          );
+        }
 
         return Scaffold(
           backgroundColor: t.paper,
@@ -611,145 +799,194 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
               backgroundColor: t.paper,
               onRefresh: _refresh,
               child: CustomScrollView(
-              // Always scrollable so the pull works from the failure and empty
-              // states too: a stuck screen recovers by pulling, not by force
-              // quitting the app.
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                if (widget.embedded)
-                  SliverToBoxAdapter(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.only(end: 10, top: 4),
-                        child: IconButton(
-                          tooltip: _t(context, 'New Group', 'مجموعة جديدة'),
-                          constraints: const BoxConstraints(minWidth: _kTouch, minHeight: _kTouch),
-                          icon: Icon(Icons.group_add_outlined, color: t.ink),
-                          onPressed: () => _createGroupDialog(me),
-                        ),
-                      ),
-                    ),
-                  )
-                else
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(EditorialTokens.rowPaddingH, 16, 20, 8),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Expanded(
-                            child: Semantics(
-                              header: true,
-                              child: Text(
-                                _t(context, 'Groups', 'المجموعات'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 22,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: -0.2,
-                                  color: t.ink,
-                                ),
-                              ),
-                            ),
+                // Always scrollable so the pull works from the failure and empty
+                // states too: a stuck screen recovers by pulling, not by force
+                // quitting the app.
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  if (widget.embedded)
+                    SliverToBoxAdapter(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.only(
+                            end: 10,
+                            top: 4,
                           ),
-                          IconButton(
+                          child: IconButton(
                             tooltip: _t(context, 'New Group', 'مجموعة جديدة'),
-                            constraints: const BoxConstraints(minWidth: _kTouch, minHeight: _kTouch),
+                            constraints: const BoxConstraints(
+                              minWidth: _kTouch,
+                              minHeight: _kTouch,
+                            ),
                             icon: Icon(Icons.group_add_outlined, color: t.ink),
                             onPressed: () => _createGroupDialog(me),
                           ),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (widget.statusStrip != null)
-                  SliverToBoxAdapter(child: widget.statusStrip!),
-                SliverToBoxAdapter(
-                  child: Divider(
-                    height: EditorialTokens.dividerThickness,
-                    thickness: EditorialTokens.dividerThickness,
-                    indent: EditorialTokens.rowPaddingH,
-                    endIndent: EditorialTokens.rowPaddingH,
-                    color: _rule(t),
-                  ),
-                ),
-                SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (widget._discoverVisible)
-                        _SectionLabel(_t(context, 'DISCOVER', 'اكتشف')),
-                      // The hub already has a Communities tab.
-                      if (widget._discoverVisible)
-                        _EntryRow(
-                          title: _t(context, 'Communities', 'المجتمعات'),
-                          subtitle: _t(context, 'Large communities with channels', 'مجتمعات كبيرة بقنوات فرعية'),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(builder: (_) => const CommunitiesScreen()),
-                          ),
                         ),
-                      if (widget._discoverVisible)
-                        _EntryRow(
-                          title: _t(context, 'Find friends', 'إضافة أصدقاء'),
-                          subtitle: _t(context, 'By username, phone or contact', 'باسم المستخدم أو الهاتف أو جهات الاتصال'),
-                          onTap: () => Navigator.of(context).push(
-                            MaterialPageRoute<void>(builder: (_) => const FindFriendsScreen()),
-                          ),
-                        ),
-                      _SectionLabel(_t(context, 'YOUR GROUPS', 'مجموعاتك')),
-                    ],
-                  ),
-                ),
-                if (_loading || _error != null || _groups.isEmpty)
-                  SliverToBoxAdapter(
-                    child: EditorialStateView(
-                      phase: resolveEditorialPhase(
-                        loading: _loading,
-                        empty: _groups.isEmpty,
-                        error: _error,
                       ),
-                      headline: _t(context, 'No groups yet', 'لا مجموعات بعد'),
-                      body: _t(context, 'Groups you join will appear here.', 'المجموعات التي تنضم إليها ستظهر هنا.'),
-                      failureHeadline: _t(context, "Couldn't load groups", 'تعذّر تحميل المجموعات'),
-                      failureBody: _t(context, 'Check your connection and try again.', 'تحقّق من الاتصال وحاول مرة أخرى.'),
-                      actionLabel: _t(context, 'Retry', 'إعادة المحاولة'),
-                      onAction: _retry,
-                      // An empty groups list still has the one useful thing on
-                      // this screen: making a group.
-                      emptyActionLabel: _t(context, 'New group', 'مجموعة جديدة'),
-                      emptyAction: () => _createGroupDialog(me),
-                      populated: const SizedBox.shrink(),
-                    ),
-                  )
-                else
-                  SliverList.builder(
-                    itemCount: _groups.length,
-                    itemBuilder: (_, i) {
-                      final g = _groups[i];
-                      return _GroupRow(
-                        group: g,
-                        onSettings: () => _openGroupAdminSettings(me, g),
-                        onOpen: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                              builder: (_) => ChatScreen(
-                                conversationId: 'grp_${g.id}',
-                                title: g.name,
-                                avatar: g.avatar,
-                                kind: 'group',
+                    )
+                  else
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsetsDirectional.fromSTEB(
+                          EditorialTokens.rowPaddingH,
+                          16,
+                          20,
+                          8,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(
+                              child: Semantics(
+                                header: true,
+                                child: Text(
+                                  _t(context, 'Groups', 'المجموعات'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 22,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: -0.2,
+                                    color: t.ink,
+                                  ),
+                                ),
                               ),
                             ),
-                          );
-                        },
-                      );
-                    },
+                            IconButton(
+                              tooltip: _t(context, 'New Group', 'مجموعة جديدة'),
+                              constraints: const BoxConstraints(
+                                minWidth: _kTouch,
+                                minHeight: _kTouch,
+                              ),
+                              icon: Icon(
+                                Icons.group_add_outlined,
+                                color: t.ink,
+                              ),
+                              onPressed: () => _createGroupDialog(me),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (widget.statusStrip != null)
+                    SliverToBoxAdapter(child: widget.statusStrip!),
+                  SliverToBoxAdapter(
+                    child: Divider(
+                      height: EditorialTokens.dividerThickness,
+                      thickness: EditorialTokens.dividerThickness,
+                      indent: EditorialTokens.rowPaddingH,
+                      endIndent: EditorialTokens.rowPaddingH,
+                      color: _rule(t),
+                    ),
                   ),
-                const SliverToBoxAdapter(
-                  child: SizedBox(height: EditorialTokens.listBottomPadding),
-                ),
-              ],
+                  SliverToBoxAdapter(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (widget._discoverVisible)
+                          _SectionLabel(_t(context, 'DISCOVER', 'اكتشف')),
+                        // The hub already has a Communities tab.
+                        if (widget._discoverVisible)
+                          _EntryRow(
+                            title: _t(context, 'Communities', 'المجتمعات'),
+                            subtitle: _t(
+                              context,
+                              'Large communities with channels',
+                              'مجتمعات كبيرة بقنوات فرعية',
+                            ),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const CommunitiesScreen(),
+                              ),
+                            ),
+                          ),
+                        if (widget._discoverVisible)
+                          _EntryRow(
+                            title: _t(context, 'Find friends', 'إضافة أصدقاء'),
+                            subtitle: _t(
+                              context,
+                              'By username, phone or contact',
+                              'باسم المستخدم أو الهاتف أو جهات الاتصال',
+                            ),
+                            onTap: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const FindFriendsScreen(),
+                              ),
+                            ),
+                          ),
+                        _SectionLabel(_t(context, 'YOUR GROUPS', 'مجموعاتك')),
+                      ],
+                    ),
+                  ),
+                  if (_loading || _error != null || _groups.isEmpty)
+                    SliverToBoxAdapter(
+                      child: EditorialStateView(
+                        phase: resolveEditorialPhase(
+                          loading: _loading,
+                          empty: _groups.isEmpty,
+                          error: _error,
+                        ),
+                        headline: _t(
+                          context,
+                          'No groups yet',
+                          'لا مجموعات بعد',
+                        ),
+                        body: _t(
+                          context,
+                          'Groups you join will appear here.',
+                          'المجموعات التي تنضم إليها ستظهر هنا.',
+                        ),
+                        failureHeadline: _t(
+                          context,
+                          "Couldn't load groups",
+                          'تعذّر تحميل المجموعات',
+                        ),
+                        failureBody: _t(
+                          context,
+                          'Check your connection and try again.',
+                          'تحقّق من الاتصال وحاول مرة أخرى.',
+                        ),
+                        actionLabel: _t(context, 'Retry', 'إعادة المحاولة'),
+                        onAction: _retry,
+                        // An empty groups list still has the one useful thing on
+                        // this screen: making a group.
+                        emptyActionLabel: _t(
+                          context,
+                          'New group',
+                          'مجموعة جديدة',
+                        ),
+                        emptyAction: () => _createGroupDialog(me),
+                        populated: const SizedBox.shrink(),
+                      ),
+                    )
+                  else
+                    SliverList.builder(
+                      itemCount: _groups.length,
+                      itemBuilder: (_, i) {
+                        final g = _groups[i];
+                        return _GroupRow(
+                          group: g,
+                          onSettings: () => _openGroupAdminSettings(me, g),
+                          onOpen: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => ChatScreen(
+                                  conversationId: 'grp_${g.id}',
+                                  title: g.name,
+                                  avatar: g.avatar,
+                                  kind: 'group',
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: EditorialTokens.listBottomPadding),
+                  ),
+                ],
               ),
             ),
           ),
