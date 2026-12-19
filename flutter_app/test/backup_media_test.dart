@@ -33,7 +33,8 @@ void main() {
           <String>['sent_media/m1_photo.jpg', 'received_media/m2_voice.m4a']);
       expect(snapshot.bytes, 7);
       expect(snapshot.skipped, 0);
-      expect(snapshot.files.last.bytes, Uint8List.fromList(<int>[1, 2, 3, 4]));
+      expect(snapshot.files.first.bytes, Uint8List.fromList(<int>[1, 2, 3, 4]));
+      expect(snapshot.files.last.bytes, Uint8List.fromList(<int>[9, 8, 7]));
     });
 
     test('leaves out a file too large to carry, and says how many', () async {
