@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../features/backup/restore_offer_screen.dart';
 import '../../features/auth/auth_screen.dart';
 import '../../features/auth/supabase_auth_service.dart';
 import '../../features/calls/call_screen.dart';
@@ -237,7 +238,7 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
           });
         }
 
-        return const MainNavigationShell();
+        return const RestoreOfferGate(child: MainNavigationShell());
       },
     );
   }

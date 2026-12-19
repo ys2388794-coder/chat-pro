@@ -370,6 +370,15 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
 class MessagesDao extends DatabaseAccessor<AppDatabase> with _$MessagesDaoMixin {
   MessagesDao(super.db);
 
+  /// How many messages this device holds. The first-run restore offer asks
+  /// once, and only when there is nothing here yet.
+  Future<int> countAll() async {
+    final count = messages.id.count();
+    final query = selectOnly(messages)..addColumns([count]);
+    final row = await query.getSingle();
+    return row.read(count) ?? 0;
+  }
+
   Stream<List<Message>> watchMessages(String ownerUid, String conversationId) => (select(messages)
         ..where((t) => t.ownerUid.equals(ownerUid) & t.conversationId.equals(conversationId))
         ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]))

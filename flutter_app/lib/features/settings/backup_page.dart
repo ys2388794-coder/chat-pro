@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/backup/backup_messages.dart';
 import '../../core/backup/backup_service.dart';
 import '../../core/db/app_database.dart';
 import 'settings_ui.dart';
@@ -20,6 +21,9 @@ class BackupPage extends ConsumerStatefulWidget {
 class _BackupPageState extends ConsumerState<BackupPage> {
   bool _busy = false;
   String? _status;
+  int _mediaFiles = 0;
+  int _mediaBytes = 0;
+  int _skippedMedia = 0;
   DateTime? _lastBackup;
 
   bool get _ar => Localizations.localeOf(context).languageCode == 'ar';
@@ -104,38 +108,22 @@ class _BackupPageState extends ConsumerState<BackupPage> {
       _busy = true;
       _status = null;
     });
-    try {
-      final result = await action(passphrase);
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _status = switch (result.outcome) {
-          BackupOutcome.done => restoring
-              ? _t(
-                  'تم فك النسخة. اقفل التطبيق وافتحه تاني عشان تتركب.',
-                  'Restored. Close the app and open it again to apply it.',
-                )
-              : _t('تم رفع النسخة المشفرة على درايف.',
-                  'The encrypted backup is on Drive.'),
-          BackupOutcome.noBackup =>
-            _t('مفيش نسخة على درايف الحساب ده.', 'No backup in this account.'),
-          BackupOutcome.wrongPassphrase =>
-            _t('كلمة السر غلط أو الملف اتغيّر.', 'Wrong passphrase, or the file changed.'),
-          BackupOutcome.corruptBackup =>
-            _t('الملف مش سليم.', 'The backup file is not valid.'),
-          BackupOutcome.driveNotConnected => _t(
-              'محتاج تسجل دخول بجوجل تاني عشان نوصّل الدرايف.',
-              'Sign in with Google again so Drive can be reached.'),
-        };
-        if (result.ok && !restoring) _lastBackup = DateTime.now();
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _status = _t('حصلت مشكلة: $e', 'Something went wrong: $e');
-      });
-    }
+    final result = await action(passphrase);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _status = backupOutcomeMessage(
+        result.outcome,
+        arabic: _ar,
+        restoring: restoring,
+      );
+      if (result.ok) {
+        _mediaFiles = result.mediaFiles;
+        _mediaBytes = result.mediaBytes;
+        _skippedMedia = result.skippedMedia;
+        if (!restoring) _lastBackup = DateTime.now();
+      }
+    });
   }
 
   @override
@@ -169,9 +157,11 @@ class _BackupPageState extends ConsumerState<BackupPage> {
         ),
         if (_status != null) SettingsNote(_status!),
         SettingsNote(
-          _t(
-            'الصور والملفات الصوتية مش داخلة في النسخة لحد دلوقتي، الرسايل والمحادثات والجهات بس.',
-            'Photos and voice notes are not in the backup yet: messages, chats and contacts are.',
+          backupContentsLabel(
+            arabic: _ar,
+            mediaFiles: _mediaFiles,
+            mediaBytes: _mediaBytes,
+            skippedMedia: _skippedMedia,
           ),
         ),
       ],

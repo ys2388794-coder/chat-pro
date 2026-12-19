@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/network/relay_repository.dart';
@@ -544,13 +543,6 @@ class _SettingsStoragePageState extends ConsumerState<SettingsStoragePage> {
     if (mounted) showSettingsToast(context, tr(context, ar: 'تم مسح ذاكرة الوسائط المؤقتة', en: 'Temporary media cache cleared'));
   }
 
-  Future<void> _exportBackup() async {
-    final docs = await getApplicationDocumentsDirectory();
-    final file = File(p.join(docs.path, 'chat_pro_v41.sqlite'));
-    if (!await file.exists()) return;
-    await Share.shareXFiles([XFile(file.path)], text: 'Chat Pro local SQLite backup');
-  }
-
   @override
   Widget build(BuildContext context) {
     final size = _sizeLabel;
@@ -573,10 +565,6 @@ class _SettingsStoragePageState extends ConsumerState<SettingsStoragePage> {
           title: tr(context, ar: 'النسخة الاحتياطية المشفرة على درايف', en: 'Encrypted backup to Drive'),
           subtitle: tr(context, ar: 'بتتشفّر على التليفون قبل ما تطلع، وفي درايف بتاعك إنت', en: 'Encrypted on the phone, stored in your own Drive'),
           onTap: () => _push(context, const BackupPage()),
-        ),
-        SettingsRow(
-          title: tr(context, ar: 'تصدير نسخة SQLite احتياطية (غير مشفّرة)', en: 'Export local SQLite backup (not encrypted)'),
-          onTap: _exportBackup,
         ),
         SettingsLabel(tr(context, ar: 'النقل', en: 'Migration')),
         SettingsRow(
