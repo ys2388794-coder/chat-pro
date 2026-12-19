@@ -136,7 +136,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       try {
         await supabaseService.ensureInitialized();
         final row = await supabaseService.client
-            .from('profiles')
+            .from('profiles_public')
             .select('details, cover_url, avatar_url')
             .eq('id', active.uid)
             .maybeSingle();
@@ -188,7 +188,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       try {
         await supabaseService.ensureInitialized();
         final row = await supabaseService.client
-            .from('profiles')
+            .from('profiles_public')
             .select(
               'details, cover_url, display_name, username, avatar_url, bio',
             )

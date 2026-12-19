@@ -509,7 +509,7 @@ class SupabaseAuthService {
     Map<String, dynamic>? row;
     try {
       row = await _supabase.client
-          .from('profiles')
+          .from('profiles_public')
           .select('username, display_name, avatar_url')
           .eq('id', user.id)
           .maybeSingle();

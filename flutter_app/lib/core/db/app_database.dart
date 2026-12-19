@@ -557,6 +557,15 @@ const String readReceiptsKey = 'read_receipts';
 /// behaves the way it always did until someone chooses otherwise.
 bool readReceiptsEnabled(String? stored) => stored != 'false';
 
+/// Last known answer from the server for the two profile privacy switches.
+/// The switches show this while offline; the profile row is the truth, and
+/// the database is what enforces them.
+const String showLastSeenKey = 'privacy_show_last_seen';
+const String showProfilePhotoKey = 'privacy_show_profile_photo';
+
+/// Same rule as [readReceiptsEnabled]: visible unless the row says otherwise.
+bool privacyFlagEnabled(String? stored) => stored != 'false';
+
 final appDatabaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase();
   ref.onDispose(db.close);

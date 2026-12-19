@@ -145,6 +145,61 @@ class SupabaseService {
     await client.from('profiles').update(patch).eq('id', uid);
   }
 
+  /// Reads the two profile privacy switches for the signed-in user.
+  ///
+  /// They live on the profile row and come back through `profiles_public`,
+  /// the same view other people read: the owner still sees their own real
+  /// values there after turning a switch off. Returns null when the row
+  /// cannot be read, so the screen keeps the last known value instead of
+  /// guessing.
+  Future<Map<String, bool>?> readProfilePrivacy() async {
+    try {
+      await ensureInitialized();
+      final uid = client.auth.currentUser?.id;
+      if (uid == null) return null;
+      final row = await client
+          .from('profiles_public')
+          .select('show_last_seen, show_profile_photo')
+          .eq('id', uid)
+          .maybeSingle();
+      if (row == null) return null;
+      return <String, bool>{
+        'show_last_seen': row['show_last_seen'] as bool? ?? true,
+        'show_profile_photo': row['show_profile_photo'] as bool? ?? true,
+      };
+    } catch (error) {
+      debugPrint('privacy: could not read the switches: $error');
+      return null;
+    }
+  }
+
+  /// Writes the two privacy switches on the signed-in user's own row.
+  ///
+  /// The database does the enforcing: `profiles_public` masks last_seen and
+  /// the avatar for everyone but the owner, and the avatar storage policy
+  /// refuses the file itself. This only stores the choice, and returns false
+  /// when it did not land, so the screen puts the switch back rather than
+  /// showing a state the server does not hold.
+  Future<bool> setProfilePrivacy({
+    bool? showLastSeen,
+    bool? showProfilePhoto,
+  }) async {
+    if (showLastSeen == null && showProfilePhoto == null) return true;
+    try {
+      await ensureInitialized();
+      final uid = client.auth.currentUser?.id;
+      if (uid == null) return false;
+      await client.from('profiles').update(<String, dynamic>{
+        if (showLastSeen != null) 'show_last_seen': showLastSeen,
+        if (showProfilePhoto != null) 'show_profile_photo': showProfilePhoto,
+      }).eq('id', uid);
+      return true;
+    } catch (error) {
+      debugPrint('privacy: could not save the switch: $error');
+      return false;
+    }
+  }
+
   Future<void> touchPresence(String userId) async {
     if (!isReady) return;
     try {
