@@ -8,8 +8,11 @@
 --   instead of a hole in the thread.
 -- * public.delete_message_for_everyone(uuid) is the only way to do it. It
 --   refuses anyone who is not the sender, refuses a message older than two
---   hours, and empties body, media_key, file_name, file_size_bytes,
---   duration_ms and metadata. Nothing else about the row changes.
+--   hours, and empties body, media_key, media_path, file_name,
+--   file_size_bytes, duration_ms and metadata. Nothing else about the row
+--   changes. media_path is the storage object path the attachment is fetched
+--   by (see 20261205_06), so it goes with the rest: a tombstone must not keep
+--   a working pointer to the file.
 --
 -- WHAT IT DESTROYS: message content, and only when the sender calls the
 -- function on their own message inside the window. No row is deleted.
@@ -73,6 +76,7 @@ begin
   update public.messages
      set body = '',
          media_key = null,
+         media_path = null,
          file_name = null,
          file_size_bytes = null,
          duration_ms = null,
