@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../backup/backup_service.dart';
+
 part 'app_database.g.dart';
 
 // ─────────────────────────── TABLES ───────────────────────────
@@ -213,6 +215,9 @@ class AppDatabase extends _$AppDatabase {
 LazyDatabase _openConnection() {
   return LazyDatabase(() async {
     final dir = await getApplicationDocumentsDirectory();
+    // A restored backup is staged next to the live file and swapped in here,
+    // before the database is opened. Nothing else may open it first.
+    await BackupService.applyPendingRestore();
     final file = File(p.join(dir.path, 'chat_pro_v41.sqlite'));
     return NativeDatabase.createInBackground(file);
   });
@@ -370,6 +375,15 @@ class ChatsDao extends DatabaseAccessor<AppDatabase> with _$ChatsDaoMixin {
 @DriftAccessor(tables: [Messages, ScheduledMessages])
 class MessagesDao extends DatabaseAccessor<AppDatabase> with _$MessagesDaoMixin {
   MessagesDao(super.db);
+
+  /// How many messages this device holds. The first-run restore offer asks
+  /// once, and only when there is nothing here yet.
+  Future<int> countAll() async {
+    final count = messages.id.count();
+    final query = selectOnly(messages)..addColumns([count]);
+    final row = await query.getSingle();
+    return row.read(count) ?? 0;
+  }
 
   Stream<List<Message>> watchMessages(String ownerUid, String conversationId) => (select(messages)
         ..where((t) => t.ownerUid.equals(ownerUid) & t.conversationId.equals(conversationId))

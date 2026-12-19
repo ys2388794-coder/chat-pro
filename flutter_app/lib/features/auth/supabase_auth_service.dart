@@ -402,6 +402,10 @@ class SupabaseAuthService {
         sb.OAuthProvider.google,
         redirectTo: AppConfig.oauthRedirectUrl,
         authScreenLaunchMode: sb.LaunchMode.externalApplication,
+        // drive.appdata is the app-private folder only: the backup lives in
+        // the person's own Drive, and this app can touch nothing else there.
+        scopes: 'email profile https://www.googleapis.com/auth/drive.appdata',
+        queryParams: const {'access_type': 'offline', 'prompt': 'consent'},
       );
       if (!launched) {
         _oauthPending = false;
