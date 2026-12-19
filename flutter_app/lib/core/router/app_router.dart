@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/auth/auth_screen.dart';
+import '../../features/auth/password_reset_screen.dart';
 import '../../features/auth/supabase_auth_service.dart';
 import '../../features/calls/call_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
@@ -62,6 +63,13 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
   StreamSubscription<P2pEvent>? _callEventSub;
   bool _callScreenOpen = false;
 
+  /// The emailed reset link comes back into the app as a session. This gate is
+  /// the one widget that is always mounted, so it opens the new-password step
+  /// whether the person was signed out on the sign-in screen or already inside
+  /// the app.
+  StreamSubscription<void>? _recoverySub;
+  bool _resetScreenOpen = false;
+
   @override
   void initState() {
     super.initState();
@@ -69,10 +77,35 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
     OnboardingScreen.hasSeen().then((seen) {
       if (!seen && mounted) setState(() => _onboardingPending = true);
     });
+    final auth = ref.read(authServiceProvider);
+    _recoverySub = auth.recoverySessions.listen((_) => _openNewPassword());
+    // A link that landed before this gate existed still has to open its step.
+    if (auth.recoveryPending) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(authServiceProvider).discardRecovery();
+        _openNewPassword();
+      });
+    }
+  }
+
+  void _openNewPassword() {
+    if (!mounted || _resetScreenOpen) return;
+    _resetScreenOpen = true;
+    unawaited(
+      Navigator.of(context)
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => const SetNewPasswordScreen(),
+            ),
+          )
+          .whenComplete(() => _resetScreenOpen = false),
+    );
   }
 
   @override
   void dispose() {
+    unawaited(_recoverySub?.cancel() ?? Future.value());
     unawaited(_callEventSub?.cancel() ?? Future.value());
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
