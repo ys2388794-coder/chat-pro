@@ -11,6 +11,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import 'package:path_provider/path_provider.dart';
@@ -27,6 +28,7 @@ import '../../core/glass/liquid_glass_surface.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import '../../core/glass/glass_widgets.dart';
 import 'editorial_thread.dart';
+import '../../core/crypto/message_envelope.dart';
 import '../../core/network/relay_repository.dart';
 import '../../core/storage/supabase_storage_service.dart';
 import '../../core/supabase/supabase_chat_service.dart';
@@ -379,17 +381,77 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // A blocked contact's messages are dropped, not stored.
     if (!isMe && await _peerBlocked(me)) return;
     final created = DateTime.tryParse(row['created_at'] as String? ?? '')?.toLocal() ?? DateTime.now();
-    final media = row['type'] == 'image' || row['type'] == 'file'
-        ? {'media_path': chatObjectPath(row['media_path'])}
-        : {'mediaUrl': row['media_key']};
+
+    // What this device already holds for the row. A sealed body can only be
+    // opened with the key it was sealed to, so a peer who later changes phones
+    // must not overwrite a copy that is already readable here.
+    Message? prior;
+    try {
+      prior = await db.messagesDao.getMessage(me.uid, row['id'] as String);
+    } catch (_) {}
+
+    // Open the sealed body first: the text, the file name, the reply target
+    // and the attachment key all come out of the envelope, never the row.
+    final stored = row['body'] as String? ?? '';
+    var type = row['type'] as String? ?? 'text';
+    var body = stored;
+    var fileName = row['file_name'] as String?;
+    var replyToId = row['reply_to_id'] as String?;
+    String? fileKey;
+    var unreadable = false;
+    if (isSealedBody(stored)) {
+      EnvelopePayload? opened;
+      try {
+        final key = await _identityKeyOf(isMe ? _targetUid : senderUid);
+        opened = key == null
+            ? null
+            : await ref.read(e2eeServiceProvider).openBody(key, stored);
+      } catch (_) {
+        // A directory or network failure must not drop the message: it lands
+        // as unreadable and a later refresh can still open it.
+        opened = null;
+      }
+      if (opened == null) {
+        final keepLocal = prior != null &&
+            prior.body.isNotEmpty &&
+            !attachmentSealedUnreadable(prior.metadataJson);
+        if (keepLocal) return;
+        // Sealed to a key this device does not hold. Say so on the bubble
+        // instead of showing base64 or an empty message.
+        unreadable = true;
+        body = _sealedUnreadableLabel;
+        fileName = null;
+        replyToId = null;
+      } else {
+        type = opened.type.isEmpty ? type : opened.type;
+        body = opened.body;
+        fileName = opened.fileName ?? fileName;
+        replyToId = opened.replyToId ?? replyToId;
+        fileKey = opened.fileKey;
+      }
+    }
+
+    final media = <String, dynamic>{
+      if (type == 'image' || type == 'file')
+        'media_path': chatObjectPath(row['media_path'])
+      else
+        'mediaUrl': row['media_key'],
+      if (fileKey != null) 'fileKey': fileKey,
+      if (unreadable) 'sealed': true,
+    };
     final rowMeta = row['metadata'];
     final maxViews = rowMeta is Map && rowMeta['max_views'] is int
         ? (rowMeta['max_views'] as int).clamp(0, 2).toInt()
         : 0;
+    final display = <String, dynamic>{
+      ...row,
+      'type': type,
+      'body': body,
+      'file_name': fileName,
+    };
     try {
       // Realtime can hand the same row back after it was opened. Re-inserting
       // would restore the media URL, so an opened view-limited row stays put.
-      final prior = await db.messagesDao.getMessage(me.uid, row['id'] as String);
       if (!mounted || scope != _attachments) return;
       if (prior != null && prior.maxViews > 0 && prior.viewCount >= prior.maxViews) {
         return;
@@ -407,20 +469,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ?.displayName ??
                       'Member')
                   : (widget.title ?? '')),
-          type: Value(row['type'] as String? ?? 'text'),
-          body: Value(row['body'] as String? ?? ''),
-          fileName: Value(row['file_name'] as String?),
+          type: Value(type),
+          body: Value(body),
+          fileName: Value(fileName),
           fileSizeBytes: Value(row['file_size_bytes'] as int?),
           durationMs: Value(row['duration_ms'] as int?),
           metadataJson: Value(jsonEncode(media)),
-          replyToId: Value(row['reply_to_id'] as String?),
+          replyToId: Value(replyToId),
           maxViews: Value(maxViews),
           deliveryStatus: Value(isMe ? 'sent' : 'delivered'),
           createdAt: Value(created),
         ),
       );
       if (mounted && scope == _attachments && updateConversation) {
-        await _updateConversationFrom(me, row, countUnread: countUnread);
+        await _updateConversationFrom(me, display, countUnread: countUnread);
       }
     } catch (_) {}
   }
@@ -507,7 +569,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       'location' => () => _openMessageMedia(msg),
       'image' || 'file' when cachedAttachmentPath(msg.metadataJson) != null =>
         () => _openAttachment(msg),
-      'video' when _openableMediaUri(msg) != null =>
+      'video'
+          when _openableMediaUri(msg) != null ||
+              attachmentFileKey(msg.metadataJson) != null =>
         () => _openMessageMedia(msg),
       _ => null,
     };
@@ -577,6 +641,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // into the local cache; we also store the returned row immediately).
     final convId = _remoteConvId;
     if (convId != null) {
+      // A direct row is sealed to the other side's key before it leaves the
+      // device; a group row is not, and nothing in the UI claims it is.
+      final peerKey = _isGroup ? null : await _identityKeyOf(_targetUid);
+      if (!_isGroup && peerKey == null) throw _noEncryptionKey();
       final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
             conversationId: convId,
             senderId: me.uid,
@@ -585,6 +653,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             replyToId: replyTo?.id,
             notifyPeerUid: _isGroup ? null : _targetUid,
             senderName: me.displayName,
+            toUid: _isGroup ? null : _targetUid,
+            peerPublicKey: peerKey,
           );
       await _storeRemoteRow(me, sent, countUnread: false);
       _scrollToBottom();
@@ -683,6 +753,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _showBlockedNotice() => _showNotice(_isArabic
       ? 'ألغِ الحظر لإرسال الرسائل'
       : 'Unblock this contact to send messages');
+
+  /// The published X25519 key of [uid], from the local contact cache or the
+  /// directory. Null when that person has never signed in with this build, so
+  /// there is nothing to seal to yet.
+  Future<String?> _identityKeyOf(String uid) async {
+    if (uid.isEmpty) return null;
+    final db = ref.read(appDatabaseProvider);
+    final me = await _me();
+    if (me == null) return null;
+    final cached = await db.contactsDao.getContact(me.uid, uid);
+    if (cached != null && cached.identityKey.isNotEmpty) return cached.identityKey;
+    final profile = await ref
+        .read(relayRepositoryProvider)
+        .fetchAndCachePeerProfile(me.uid, uid, forceRefresh: true);
+    final key = profile?['identityKey'] as String? ?? '';
+    return key.isEmpty ? null : key;
+  }
+
+  /// A direct chat cannot be sent without the other side's key, and it must
+  /// never quietly fall back to readable text: that is the whole promise.
+  UserFacingException _noEncryptionKey() => const UserFacingException(
+        english:
+            'This person has not opened this version of Chat Pro yet, so there is no key to encrypt to. Try again after they sign in.',
+        arabic:
+            'الطرف التاني لسه مفتحش النسخة دي من شات برو، فمفيش مفتاح نشفّر بيه. جرب تاني بعد ما يدخل.',
+      );
+
+  /// What an unopenable message says. Old rows sealed to a key this device no
+  /// longer holds look like this, and so does a message from a device that
+  /// restored a backup after this one.
+  String get _sealedUnreadableLabel => _isArabic
+      ? '🔒 رسالة مشفرة، مفتاحها مش مع الجهاز ده'
+      : '🔒 Encrypted message, its key is not on this device';
 
   Future<void> _sendMessage() async {
     final text = _textController.text.trim();
@@ -799,6 +902,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  /// Seals [source] on this device and uploads only the ciphertext. Returns
+  /// the object path plus the base64 key that travels inside the message.
+  Future<({String path, String key})> _uploadSealed(File source, String uid) async {
+    final e2ee = ref.read(e2eeServiceProvider);
+    final key = e2ee.newFileKey();
+    final dir = await getTemporaryDirectory();
+    final target = File('${dir.path}${Platform.pathSeparator}sealed_${_uuid.v4()}.bin');
+    await e2ee.sealFile(source, key, target);
+    final path = await ref
+        .read(supabaseStorageServiceProvider)
+        .uploadSealedFile(file: target, folder: 'chats/$uid');
+    return (path: path, key: base64Encode(key));
+  }
+
   /// Immediate studio images and video notes retain the local-only fallback.
   Future<void> _sendMediaResult(PreSendResult result,
       {required String messageType}) async {
@@ -826,14 +943,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             }
           }
           checkThread();
+          final peerKey = _isGroup ? null : await _identityKeyOf(_targetUid);
+          if (!_isGroup && peerKey == null) throw _noEncryptionKey();
           final sent = await sendPrivateSticker(
             service: ref.read(supabaseServiceProvider),
             chat: ref.read(supabaseChatServiceProvider),
+            e2ee: ref.read(e2eeServiceProvider),
             sticker: Attachment.photo(result, size, 0),
             senderId: me.uid,
             senderName: me.displayName,
             conversationId: convId,
             notifyPeerUid: _isGroup ? null : _targetUid,
+            toUid: _isGroup ? null : _targetUid,
+            peerPublicKey: peerKey,
             checkThread: checkThread,
           );
           checkThread();
@@ -841,20 +963,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           if (mounted && scope == _attachments) _scrollToBottom();
           return;
         }
-        final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
-              file: file,
-              folder: 'chats/${me.uid}',
-            );
+        final peerKey = _isGroup ? null : await _identityKeyOf(_targetUid);
+        if (!_isGroup && peerKey == null) throw _noEncryptionKey();
+        final sealed = await _uploadSealed(file, me.uid);
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
               notifyPeerUid: _isGroup ? null : _targetUid,
               senderName: me.displayName,
+              toUid: _isGroup ? null : _targetUid,
+              peerPublicKey: peerKey,
               type: messageType,
               body: result.caption.isNotEmpty
                   ? result.caption
                   : (result.path.split(Platform.pathSeparator).last),
-              mediaUrl: url,
+              mediaPath: sealed.path,
+              fileKey: sealed.key,
               fileName: result.path.split(Platform.pathSeparator).last,
               fileSizeBytes: size,
             );
@@ -953,17 +1077,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       scope.add(files, upload: (file, attempt, retry) async {
         await guard(file, attempt);
         attempt.check();
-        return uploadAttachment(ref.read(supabaseServiceProvider), me.uid, file, attempt, retry);
+        return uploadSealedAttachment(
+          ref.read(supabaseServiceProvider),
+          ref.read(e2eeServiceProvider),
+          me.uid,
+          file,
+          attempt,
+          retry,
+        );
       }, send: (file, attempt, path) async {
         await guard(file, attempt);
         attempt.check();
         if (ref.read(supabaseServiceProvider).client.auth.currentUser?.id != me.uid) {
           throw StateError('Session changed');
         }
+        final peerKey = group ? null : await _identityKeyOf(target);
+        if (!group && peerKey == null) throw _noEncryptionKey();
         final row = await ref.read(supabaseChatServiceProvider).sendMessage(
           attachmentId: file.id, checkAttachment: attempt.check,
           conversationId: file.conversationId, senderId: me.uid,
           notifyPeerUid: group ? null : target, senderName: me.displayName,
+          toUid: group ? null : target, peerPublicKey: peerKey,
+          fileKey: file.sealedKey,
           type: file.type, body: file.body, attachmentPath: path, fileName: file.name,
           fileSizeBytes: file.size, metadata: file.metadata,
         );
@@ -1028,6 +1163,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
       final convId = _remoteConvId;
       if (convId != null) {
+        final peerKey = _isGroup ? null : await _identityKeyOf(_targetUid);
+        if (!_isGroup && peerKey == null) throw _noEncryptionKey();
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
@@ -1035,6 +1172,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               body: body,
               notifyPeerUid: _isGroup ? null : _targetUid,
               senderName: me.displayName,
+              toUid: _isGroup ? null : _targetUid,
+              peerPublicKey: peerKey,
             );
         await _storeRemoteRow(me, sent, countUnread: false);
       } else {
@@ -1180,19 +1319,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final convId = _remoteConvId;
     if (convId != null) {
       try {
-        final url = await ref.read(supabaseStorageServiceProvider).uploadFile(
-              file: File(path),
-              folder: 'voice/${me.uid}',
-              contentType: 'audio/m4a',
-            );
+        final peerKey = _isGroup ? null : await _identityKeyOf(_targetUid);
+        if (!_isGroup && peerKey == null) throw _noEncryptionKey();
+        final sealed = await _uploadSealed(File(path), me.uid);
         final sent = await ref.read(supabaseChatServiceProvider).sendMessage(
               conversationId: convId,
               senderId: me.uid,
               notifyPeerUid: _isGroup ? null : _targetUid,
               senderName: me.displayName,
+              toUid: _isGroup ? null : _targetUid,
+              peerPublicKey: peerKey,
               type: 'voice',
               body: 'Voice message',
-              mediaUrl: url,
+              mediaPath: sealed.path,
+              fileKey: sealed.key,
               fileName: 'voice.m4a',
               durationMs: duration.inMilliseconds,
             );
@@ -1267,6 +1407,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return null;
   }
 
+  /// Sealed media has no URL an external player could open. Download the
+  /// ciphertext, open it here, and hand the player a temporary plaintext file.
+  Future<File?> _sealedMediaFile(Message msg) async {
+    final path = cachedAttachmentPath(msg.metadataJson);
+    final key = attachmentFileKey(msg.metadataJson);
+    if (path == null || key == null) return null;
+    final reader = ChatAttachmentReader(
+      ref.read(supabaseServiceProvider),
+      msg.ownerUid,
+      ref.read(e2eeServiceProvider),
+    );
+    final bytes = await reader.photo(path, key: key);
+    if (bytes == null) return null;
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}${Platform.pathSeparator}media_${msg.id}');
+    await file.writeAsBytes(bytes, flush: true);
+    return file;
+  }
+
   // Unreferenced: voice playback / media open / location preview are not
   // wired into the thread UI right now. Kept pending a decision.
   // ignore: unused_element
@@ -1277,8 +1436,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         setState(() => _playingMessageId = null);
         return;
       }
+      final sealed = await _sealedMediaFile(msg);
       final url = _mediaUrlSync(msg);
-      if (url != null) {
+      if (sealed != null) {
+        await _audioPlayer.play(DeviceFileSource(sealed.path));
+      } else if (url != null) {
         await _audioPlayer.play(UrlSource(url));
       } else if (msg.localFilePath != null) {
         await _audioPlayer.play(DeviceFileSource(msg.localFilePath!));
@@ -1295,7 +1457,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   // A local cache path alone is not a URL the external launcher can open.
+  // Sealed media has no URL at all: it is decrypted first, then opened.
   Uri? _openableMediaUri(Message msg) {
+    if (attachmentFileKey(msg.metadataJson) != null) return null;
     final uri = Uri.tryParse(_mediaUrlSync(msg) ?? '');
     if (uri == null || uri.host.isEmpty ||
         (uri.scheme != 'https' && uri.scheme != 'http')) return null;
@@ -1303,15 +1467,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _openMessageMedia(Message msg) async {
-    Uri? uri;
     if (msg.type == 'location') {
       final parts = msg.body.split(',');
       if (parts.length == 2) {
-        uri = Uri.parse('https://www.openstreetmap.org/?mlat=${parts[0]}&mlon=${parts[1]}#map=15/${parts[0]}/${parts[1]}');
+        await launchUrl(
+          Uri.parse(
+              'https://www.openstreetmap.org/?mlat=${parts[0]}&mlon=${parts[1]}#map=15/${parts[0]}/${parts[1]}'),
+          mode: LaunchMode.externalApplication,
+        );
       }
-    } else {
-      uri = _openableMediaUri(msg);
+      return;
     }
+    final sealed = await _sealedMediaFile(msg);
+    if (sealed != null) {
+      await Share.shareXFiles([XFile(sealed.path)]);
+      return;
+    }
+    final uri = _openableMediaUri(msg);
     if (uri != null) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
@@ -1393,16 +1565,26 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     try {
       if (!current()) return;
       final path = cachedAttachmentPath(msg.metadataJson);
-      final reader = ChatAttachmentReader(ref.read(supabaseServiceProvider), msg.ownerUid);
+      final key = attachmentFileKey(msg.metadataJson);
+      final reader = ChatAttachmentReader(
+        ref.read(supabaseServiceProvider),
+        msg.ownerUid,
+        ref.read(e2eeServiceProvider),
+      );
       if (msg.type == 'file' && !limited) {
-        final opened = await reader.openDocument(path, maxViews: msg.maxViews,
-          open: (uri) async => current() && await launchUrl(uri, mode: LaunchMode.externalApplication));
+        final opened = await reader.openDocument(path,
+          maxViews: msg.maxViews,
+          key: key,
+          open: (uri) async => current() &&
+              (uri.isScheme('file')
+                  ? await Share.shareXFiles([XFile(uri.toFilePath())]).then((_) => true)
+                  : await launchUrl(uri, mode: LaunchMode.externalApplication)));
         if (!opened) unavailable();
         return;
       }
       if (msg.type != 'image' || (limited &&
           (msg.senderUid == _owner || msg.viewCount >= msg.maxViews))) return;
-      final bytes = await reader.photo(path);
+      final bytes = await reader.photo(path, key: key);
       if (!current()) return;
       if (bytes == null) {
         unavailable();

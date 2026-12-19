@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:chat_pro/core/auth/user_friendly_error.dart';
+import 'package:chat_pro/core/crypto/e2ee_service.dart';
 import 'package:chat_pro/core/supabase/supabase_chat_service.dart';
 import 'package:chat_pro/core/supabase/supabase_service.dart';
 import 'package:chat_pro/features/chats/attachment_queue.dart';
 import 'package:chat_pro/features/chats/attachment_upload.dart';
 import 'package:chat_pro/features/chats/pre_send_editor_screen.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -43,6 +45,14 @@ class _Backend extends SupabaseService {
 class _Loopback extends HttpOverrides {}
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // Sealing a sticker writes the ciphertext to a temporary file first, and
+  // path_provider has no host implementation under `flutter test`.
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+    const MethodChannel('plugins.flutter.io/path_provider'),
+    (call) async => Directory.systemTemp.path,
+  );
   const photoPath = 'chats/sender/edit.png';
   const docPath = 'chats/sender/report.pdf';
   const prefix = '/storage/v1/object/sign/chat-pro-media/';
@@ -99,7 +109,10 @@ void main() {
       );
       final row = await sendPrivateSticker(
         service: backend,
-        chat: SupabaseChatService(backend),
+        chat: SupabaseChatService(backend, E2eeService()),
+        e2ee: E2eeService(),
+        toUid: 'peer',
+        peerPublicKey: null,
         sticker: sticker,
         senderId: 'viewer',
         senderName: 'Sender',
@@ -107,7 +120,9 @@ void main() {
         notifyPeerUid: 'peer',
         checkThread: () {},
       );
-      final expected = 'chats/viewer/${sticker.id}.${name.split('.').last}';
+      // Stickers are sealed before upload: the object carries no extension and
+      // no readable bytes, so the name and the key travel inside the message.
+      final expected = 'chats/viewer/${sticker.id}.bin';
       expect(uploads.last, '/storage/v1/object/chat-pro-media/$expected');
       expect(inserts.last['id'], sticker.id);
       expect(inserts.last['type'], 'image');
@@ -264,7 +279,7 @@ void main() {
           }),
         );
         addTearDown(backend.client.dispose);
-        final service = SupabaseChatService(backend);
+        final service = SupabaseChatService(backend, E2eeService());
         final item = lostInsert
             ? Attachment.photo(
                 const PreSendResult(
