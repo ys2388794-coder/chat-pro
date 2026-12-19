@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:chat_pro/core/auth/user_friendly_error.dart';
+import 'package:chat_pro/core/crypto/e2ee_service.dart';
 import 'package:chat_pro/core/supabase/supabase_chat_service.dart';
 import 'package:chat_pro/core/supabase/supabase_service.dart';
 import 'package:chat_pro/features/chats/attachment_queue.dart';
@@ -99,7 +100,10 @@ void main() {
       );
       final row = await sendPrivateSticker(
         service: backend,
-        chat: SupabaseChatService(backend),
+        chat: SupabaseChatService(backend, E2eeService()),
+        e2ee: E2eeService(),
+        toUid: 'peer',
+        peerPublicKey: null,
         sticker: sticker,
         senderId: 'viewer',
         senderName: 'Sender',
@@ -107,7 +111,9 @@ void main() {
         notifyPeerUid: 'peer',
         checkThread: () {},
       );
-      final expected = 'chats/viewer/${sticker.id}.${name.split('.').last}';
+      // Stickers are sealed before upload: the object carries no extension and
+      // no readable bytes, so the name and the key travel inside the message.
+      final expected = 'chats/viewer/${sticker.id}.bin';
       expect(uploads.last, '/storage/v1/object/chat-pro-media/$expected');
       expect(inserts.last['id'], sticker.id);
       expect(inserts.last['type'], 'image');
@@ -264,7 +270,7 @@ void main() {
           }),
         );
         addTearDown(backend.client.dispose);
-        final service = SupabaseChatService(backend);
+        final service = SupabaseChatService(backend, E2eeService());
         final item = lostInsert
             ? Attachment.photo(
                 const PreSendResult(
