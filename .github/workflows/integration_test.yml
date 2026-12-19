@@ -190,10 +190,15 @@ jobs:
             if [ "${E2E_RUN:-}" != "1" ] && [ "${E2E_RUN:-}" != "true" ] && [ "${E2E_RUN:-}" != "TRUE" ] && [ "${E2E_RUN:-}" != "True" ]; then echo "::error::auth e2e BLOCKED: E2E_RUN is not set for this job. Without a disposable Supabase environment this job does not prove the auth flow, so it fails instead of skipping."; exit 1; fi
             if [ -z "${SUPABASE_URL:-}" ] || [ -z "${SUPABASE_ANON_KEY:-}" ]; then echo "::error::auth e2e BLOCKED: SUPABASE_URL and SUPABASE_ANON_KEY are not configured for a disposable environment."; exit 1; fi
             case "${SUPABASE_URL:-}" in http://127.0.0.1:*|http://localhost:*|http://10.0.2.2:*) ;; *) echo "::error::auth e2e BLOCKED: SUPABASE_URL is not a local disposable stack (host is not 127.0.0.1, localhost or 10.0.2.2). Refusing to run account-creating tests against a hosted project."; exit 1 ;; esac
-            cd "$GITHUB_WORKSPACE/flutter_app" && flutter test integration_test/auth_e2e_test.dart -d emulator-5554 --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} --dart-define=SUPABASE_URL=${SUPABASE_URL:-} --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} --dart-define=E2E_RUN=${E2E_RUN:-} --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > "$GITHUB_WORKSPACE/.run1.log" 2>&1; echo $? > "$GITHUB_WORKSPACE/.ec1"; tee -a "$GITHUB_WORKSPACE/itest.log" < "$GITHUB_WORKSPACE/.run1.log" | tail -n 3
+            cd "$GITHUB_WORKSPACE/flutter_app" && flutter test integration_test/auth_e2e_test.dart integration_test/messaging_e2e_test.dart -d emulator-5554 --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} --dart-define=SUPABASE_URL=${SUPABASE_URL:-} --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} --dart-define=E2E_RUN=${E2E_RUN:-} --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > "$GITHUB_WORKSPACE/.run1.log" 2>&1; echo $? > "$GITHUB_WORKSPACE/.ec1"; tee -a "$GITHUB_WORKSPACE/itest.log" < "$GITHUB_WORKSPACE/.run1.log" | tail -n 3
+            # Both files run in ONE `flutter test` invocation: it builds the
+            # app once and launches each file on the same emulator, so the
+            # messaging e2e costs a test run, not a second Gradle build.
+            # auth_e2e_test.dart covers the Supabase Auth path (sign-up,
+            # username sign-in, session restore); messaging_e2e_test.dart
+            # covers two accounts messaging each other with a photo and a file.
             # auth_flow_test.dart and app_e2e_test.dart were removed with the
-            # Clerk migration; auth_e2e_test.dart above replaces them and covers
-            # the Supabase Auth path (sign-up, username sign-in, session restore).
+            # Clerk migration.
             if [ "$(cat "$GITHUB_WORKSPACE/.ec1" 2>/dev/null)" != "0" ]; then echo "integration tests failed (ec1=$(cat "$GITHUB_WORKSPACE/.ec1" 2>/dev/null))"; exit 1; fi
 
       - name: Stop the local Supabase stack
