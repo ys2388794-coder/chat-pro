@@ -101,7 +101,7 @@ void main() {
       'polish_communities_failure',
       const CommunitiesScreen.preview(failed: true),
     );
-    expect(find.text('RETRY'), findsOneWidget);
+    expect(find.text('إعادة المحاولة'), findsOneWidget);
   });
 
   testWidgets('communities_empty', (tester) async {

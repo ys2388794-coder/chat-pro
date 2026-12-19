@@ -305,13 +305,22 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
     final theme = Theme.of(context);
     if (_loading) return const EditorialRowSkeleton(rows: 6);
     if (_error != null) {
+      // Arabic first, like the rest of the app: the screen around this state is
+      // still English-only, but the failure a person actually reads is not.
+      final ar = Localizations.localeOf(context).languageCode == 'ar';
       return EditorialStateView(
         phase: EditorialPhase.failure,
-        headline: "Couldn't load communities",
-        failureHeadline: "Couldn't load communities",
-        body: 'Check your connection and try again.',
-        failureBody: 'Check your connection and try again.',
-        actionLabel: 'Retry',
+        headline: ar ? 'تعذّر تحميل المجتمعات' : "Couldn't load communities",
+        failureHeadline: ar
+            ? 'تعذّر تحميل المجتمعات'
+            : "Couldn't load communities",
+        body: ar
+            ? 'اتأكد من اتصالك بالإنترنت وجرّب تاني.'
+            : 'Check your connection and try again.',
+        failureBody: ar
+            ? 'اتأكد من اتصالك بالإنترنت وجرّب تاني.'
+            : 'Check your connection and try again.',
+        actionLabel: ar ? 'إعادة المحاولة' : 'Retry',
         onAction: _retry,
         populated: const SizedBox.shrink(),
       );
