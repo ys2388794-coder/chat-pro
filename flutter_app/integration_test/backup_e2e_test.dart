@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:chat_pro/core/backup/backup_service.dart';
 import 'package:chat_pro/core/db/app_database.dart';
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
