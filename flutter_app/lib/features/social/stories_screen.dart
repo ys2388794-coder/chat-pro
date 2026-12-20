@@ -18,6 +18,7 @@ import '../../core/supabase/supabase_service.dart';
 import 'story_viewer.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/dark_trust.dart';
+import '../../core/widgets/editorial_states.dart';
 
 /// 24-hour Status / Stories with Close Friends audience filter, Likes, Replies, and Save to Gallery.
 class StoriesScreen extends ConsumerStatefulWidget {
@@ -320,7 +321,7 @@ class _StoriesScreenState extends ConsumerState<StoriesScreen> {
       future: db.accountsDao.getActiveAccount(),
       builder: (context, accSnap) {
         final me = accSnap.data;
-        if (me == null) return const Center(child: CircularProgressIndicator());
+        if (me == null) return const EditorialRowSkeleton(rows: 5);
 
         return Scaffold(
           appBar: AppBar(

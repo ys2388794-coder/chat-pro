@@ -8,6 +8,7 @@ import '../../core/db/app_database.dart';
 import '../../core/net/fetch_timeout.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../../core/theme/dark_trust.dart';
+import '../../core/widgets/editorial_states.dart';
 
 /// What this device has already shown and how it reacted.
 ///
@@ -394,7 +395,9 @@ class _InstantsPopupPageState extends ConsumerState<_InstantsPopupPage> {
 
   Widget _body() {
     if (_loading) {
-      return const Center(child: CircularProgressIndicator());
+      // A first load draws the list's own skeleton: the rows are about to be
+      // here, so the screen shows their shape instead of a spinner.
+      return const EditorialRowSkeleton(rows: 4);
     }
     if (_error != null) {
       return _ErrorState(

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:chat_pro/core/theme/app_theme.dart';
+import 'package:chat_pro/core/widgets/editorial_states.dart';
 import 'package:chat_pro/features/communities/communities_screen.dart';
 import 'package:chat_pro/features/social/groups/groups_screen.dart';
 
@@ -119,5 +120,20 @@ void main() {
   testWidgets('groups_loading', (tester) async {
     await shoot(tester, 'polish_groups_loading', const GroupsScreen.preview());
     expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  // The sheets and popups that used to open on a bare spinner (Instants, the
+  // stories list, the note pickers, the sticker studio) now open on this: the
+  // same row skeleton the lists use, drawn straight in the app's theme.
+  testWidgets('sheet_loading_skeleton', (tester) async {
+    await shoot(
+      tester,
+      'polish_sheet_loading',
+      const Scaffold(
+        body: SafeArea(child: EditorialRowSkeleton(rows: 4)),
+      ),
+    );
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byType(EditorialRowSkeleton), findsOneWidget);
   });
 }

@@ -16,6 +16,7 @@ import '../../core/db/app_database.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/dark_trust.dart';
 import '../../core/config/giphy_key.dart';
+import '../../core/widgets/editorial_states.dart';
 
 /// Custom Sticker Maker (crop, resize to 512x512 PNG, save locally) + Free BYO GIPHY GIF Picker.
 class StickerStudioScreen extends ConsumerStatefulWidget {
@@ -156,7 +157,7 @@ class _StickerStudioScreenState extends ConsumerState<StickerStudioScreen> {
           future: db.accountsDao.getActiveAccount(),
           builder: (context, snap) {
             final me = snap.data;
-            if (me == null) return const Center(child: CircularProgressIndicator());
+            if (me == null) return const EditorialRowSkeleton(rows: 4);
 
             return TabBarView(
               children: [

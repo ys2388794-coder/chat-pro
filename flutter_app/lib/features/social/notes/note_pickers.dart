@@ -9,6 +9,7 @@ import '../../../core/supabase/supabase_service.dart';
 import '../../../core/theme/dark_trust.dart';
 import '../../settings/settings_ui.dart' show tr;
 import 'note_services.dart';
+import '../../../core/widgets/editorial_states.dart';
 
 TextStyle _t(double size, {Color color = DarkTrust.text, FontWeight w = FontWeight.w400}) =>
     TextStyle(fontSize: size, color: color, fontWeight: w, height: 1.25);
@@ -271,13 +272,7 @@ class _NoteGifSheetState extends ConsumerState<NoteGifSheet> {
             en: 'GIF search needs a free GIPHY key. Add it in Settings > Account.'),
       );
     }
-    if (_loading) {
-      return const Center(
-          child: SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2, color: DarkTrust.accent)));
-    }
+    if (_loading) return const EditorialRowSkeleton(rows: 3);
     if (_rateLimited) {
       // A free-tier limit, said quietly: no error styling, no retry button.
       return _stateMessage(
@@ -592,13 +587,7 @@ class _NoteMusicSheetState extends ConsumerState<NoteMusicSheet> {
   }
 
   Widget _body(BuildContext context) {
-    if (_loading) {
-      return const Center(
-          child: SizedBox(
-              width: 24,
-              height: 24,
-              child: CircularProgressIndicator(strokeWidth: 2, color: DarkTrust.accent)));
-    }
+    if (_loading) return const EditorialRowSkeleton(rows: 3);
     if (_unavailable) {
       return _stateMessage(tr(context,
           ar: 'البحث عن الأغاني محتاج مفتاح يوتيوب في السيرفر. قول لحد المسؤول يفعّله.',
