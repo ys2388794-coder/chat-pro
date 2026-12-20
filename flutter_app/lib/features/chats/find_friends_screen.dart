@@ -350,6 +350,7 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
 
     return EditorialRow(
       avatar: user['avatar'] as String?,
+      seed: uid,
       title: name,
       showDivider: !last,
       onTap: isFriend ? () => _message(user) : null,
@@ -378,7 +379,8 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
             ),
         ],
       ),
-      trailing: EditorialTextAction(label: label, onTap: action),
+      // A pill instead of caps: the action reads as a button you can press.
+      trailing: EditorialPillAction(label: label, onTap: action),
     );
   }
 }
