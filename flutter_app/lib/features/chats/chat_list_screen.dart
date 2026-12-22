@@ -30,6 +30,7 @@ import '../../core/theme/dark_trust.dart';
 
 part 'chat_list_empty.dart';
 part 'chat_list_actions.dart';
+part 'chat_list_search.dart';
 
 /// The chat list app bar title: avatar, product name and handle.
 ///
@@ -909,51 +910,26 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
           ),
           body: Column(
             children: [
-              // Search Bar
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-                child: TextField(
-                  controller: _searchCtrl,
-                  onChanged: (q) => _onSearchChanged(q, me.uid),
-                  onSubmitted: (q) {
-                    final query = q.trim();
-                    if (query.isNotEmpty && !query.startsWith('@')) {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              GeminiChatScreen(initialPrompt: query),
-                        ),
-                      );
-                    }
-                  },
-                  decoration: InputDecoration(
-                    hintText: 'Search or ask anything',
-                    filled: true,
-                    fillColor: editorial.surface,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      borderSide: BorderSide.none,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      borderSide: BorderSide.none,
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      borderSide: BorderSide.none,
-                    ),
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: _searchCtrl.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.close_rounded),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              _onSearchChanged('', me.uid);
-                            },
-                          )
-                        : null,
-                  ),
-                ),
+              _chatListSearchField(
+                controller: _searchCtrl,
+                surface: editorial.surface,
+                showClear: _searchCtrl.text.isNotEmpty,
+                onChanged: (q) => _onSearchChanged(q, me.uid),
+                onSubmitted: (q) {
+                  final query = q.trim();
+                  if (query.isNotEmpty && !query.startsWith('@')) {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            GeminiChatScreen(initialPrompt: query),
+                      ),
+                    );
+                  }
+                },
+                onClear: () {
+                  _searchCtrl.clear();
+                  _onSearchChanged('', me.uid);
+                },
               ),
 
               // Prominent Instagram-Style 24h Notes Tray ("Your note" + Friends' active notes)
