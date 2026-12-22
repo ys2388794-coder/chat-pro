@@ -114,3 +114,97 @@ Widget _locationPreview(
     ],
   );
 }
+
+
+Widget _overflowMenuButton(
+  BuildContext context,
+  bool arabic,
+  bool isGroup,
+  void Function(_ChatMenuAction) onSelected,
+) {
+  return PopupMenuButton<_ChatMenuAction>(
+    tooltip: arabic ? 'خيارات' : 'More options',
+    icon: const Icon(Icons.more_vert_rounded),
+    color: Theme.of(context).colorScheme.surfaceContainerLowest,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+    onSelected: onSelected,
+    itemBuilder: (context) => [
+      PopupMenuItem(
+        value: _ChatMenuAction.viewContact,
+        child: Text(arabic ? 'عرض جهة الاتصال' : 'View contact'),
+      ),
+      PopupMenuItem(
+        value: _ChatMenuAction.search,
+        child: Text(arabic ? 'بحث' : 'Search'),
+      ),
+      PopupMenuItem(
+        value: _ChatMenuAction.customise,
+        child: Text(arabic ? 'تخصيص المحادثة' : 'Customise chat'),
+      ),
+      if (!isGroup) ...[
+        PopupMenuItem(
+          value: _ChatMenuAction.report,
+          child: Text(arabic ? 'إبلاغ' : 'Report'),
+        ),
+        PopupMenuItem(
+          value: _ChatMenuAction.block,
+          child: Text(arabic ? 'حظر' : 'Block'),
+        ),
+      ],
+      PopupMenuItem(
+        value: _ChatMenuAction.mute,
+        child: Text(arabic ? 'كتم الإشعارات' : 'Mute notifications'),
+      ),
+      const PopupMenuDivider(),
+      PopupMenuItem(
+        value: _ChatMenuAction.media,
+        child: Text(arabic
+            ? 'الوسائط والروابط والمستندات'
+            : 'Media, links and docs'),
+      ),
+      PopupMenuItem(
+        value: _ChatMenuAction.clearChat,
+        child: Text(arabic ? 'مسح المحادثة' : 'Clear chat'),
+      ),
+      PopupMenuItem(
+        value: _ChatMenuAction.exportChat,
+        child: Text(arabic ? 'تصدير المحادثة' : 'Export chat'),
+      ),
+    ],
+  );
+}
+
+Widget _friendGate(
+  BuildContext context,
+  bool arabic,
+  String friendState,
+  VoidCallback onAdd,
+  VoidCallback onAccept,
+) {
+  final et = EditorialTokens.of(context);
+  final label = switch (friendState) {
+    'requested_out' => arabic ? 'تم إرسال طلب الصداقة. المحادثة تفتح بعد القبول.' : 'Friend request sent. This chat opens when they accept.',
+    'requested_in' => arabic ? 'أرسل لك طلب صداقة. اقبله لبدء المحادثة.' : 'They sent you a friend request. Accept it to chat.',
+    _ => arabic ? 'المحادثات للأصدقاء فقط.' : 'Chats are for friends.',
+  };
+  final action = switch (friendState) {
+    'none' => (arabic ? 'إضافة صديق' : 'Add friend', onAdd),
+    'requested_in' => (arabic ? 'قبول' : 'Accept', onAccept),
+    _ => (null, null),
+  };
+  return Padding(
+    padding: const EdgeInsets.fromLTRB(28, 0, 28, 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(label, style: TextStyle(fontSize: 12, color: et.inkFaint)),
+        ),
+        if (action.$1 != null)
+          TextButton(
+            onPressed: action.$2,
+            child: Text(action.$1!),
+          ),
+      ],
+    ),
+  );
+}

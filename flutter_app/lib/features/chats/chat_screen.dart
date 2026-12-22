@@ -2130,7 +2130,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               icon: const Icon(Icons.search_rounded),
               onPressed: _toggleSearch,
             ),
-            _overflowMenuButton(),
+            _overflowMenuButton(context, _isArabic, _isGroup, _onMenuAction),
           ],
         ),
         body: Column(
@@ -2277,7 +2277,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ),
             if (_notice != null) _noticeLine(),
-            if (_needsFriend) _friendGate(),
+            if (_needsFriend)
+              _friendGate(
+                context,
+                _isArabic,
+                _friendState,
+                _sendFriendRequest,
+                _acceptFriendRequest,
+              ),
             ListenableBuilder(
               listenable: _attachments,
               builder: (_, _) => AttachmentRows(queue: _attachments, arabic: _isArabic),
@@ -2312,58 +2319,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// The thread's overflow menu. It lists only the entries whose behaviour
   /// exists in this tree: View contact, Search, Report, Block, Mute
   /// notifications, then Media links and docs, Clear chat and Export chat.
-  Widget _overflowMenuButton() {
-    return PopupMenuButton<_ChatMenuAction>(
-      tooltip: _isArabic ? 'خيارات' : 'More options',
-      icon: const Icon(Icons.more_vert_rounded),
-      color: Theme.of(context).colorScheme.surfaceContainerLowest,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      onSelected: _onMenuAction,
-      itemBuilder: (context) => [
-        PopupMenuItem(
-          value: _ChatMenuAction.viewContact,
-          child: Text(_isArabic ? 'عرض جهة الاتصال' : 'View contact'),
-        ),
-        PopupMenuItem(
-          value: _ChatMenuAction.search,
-          child: Text(_isArabic ? 'بحث' : 'Search'),
-        ),
-        PopupMenuItem(
-          value: _ChatMenuAction.customise,
-          child: Text(_isArabic ? 'تخصيص المحادثة' : 'Customise chat'),
-        ),
-        if (!_isGroup) ...[
-          PopupMenuItem(
-            value: _ChatMenuAction.report,
-            child: Text(_isArabic ? 'إبلاغ' : 'Report'),
-          ),
-          PopupMenuItem(
-            value: _ChatMenuAction.block,
-            child: Text(_isArabic ? 'حظر' : 'Block'),
-          ),
-        ],
-        PopupMenuItem(
-          value: _ChatMenuAction.mute,
-          child: Text(_isArabic ? 'كتم الإشعارات' : 'Mute notifications'),
-        ),
-        const PopupMenuDivider(),
-        PopupMenuItem(
-          value: _ChatMenuAction.media,
-          child: Text(_isArabic
-              ? 'الوسائط والروابط والمستندات'
-              : 'Media, links and docs'),
-        ),
-        PopupMenuItem(
-          value: _ChatMenuAction.clearChat,
-          child: Text(_isArabic ? 'مسح المحادثة' : 'Clear chat'),
-        ),
-        PopupMenuItem(
-          value: _ChatMenuAction.exportChat,
-          child: Text(_isArabic ? 'تصدير المحادثة' : 'Export chat'),
-        ),
-      ],
-    );
-  }
 
   Future<void> _onMenuAction(_ChatMenuAction action) async {
     switch (action) {
@@ -2767,34 +2722,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// The step that is missing before this thread can exist: a friend request,
   /// or accepting the one the peer already sent.
-  Widget _friendGate() {
-    final et = EditorialTokens.of(context);
-    final label = switch (_friendState) {
-      'requested_out' => _isArabic ? 'تم إرسال طلب الصداقة. المحادثة تفتح بعد القبول.' : 'Friend request sent. This chat opens when they accept.',
-      'requested_in' => _isArabic ? 'أرسل لك طلب صداقة. اقبله لبدء المحادثة.' : 'They sent you a friend request. Accept it to chat.',
-      _ => _isArabic ? 'المحادثات للأصدقاء فقط.' : 'Chats are for friends.',
-    };
-    final action = switch (_friendState) {
-      'none' => (_isArabic ? 'إضافة صديق' : 'Add friend', _sendFriendRequest),
-      'requested_in' => (_isArabic ? 'قبول' : 'Accept', _acceptFriendRequest),
-      _ => (null, null),
-    };
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(28, 0, 28, 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(label, style: TextStyle(fontSize: 12, color: et.inkFaint)),
-          ),
-          if (action.$1 != null)
-            TextButton(
-              onPressed: action.$2,
-              child: Text(action.$1!),
-            ),
-        ],
-      ),
-    );
-  }
 
   Future<void> _sendFriendRequest() async {
     final me = await _me();
