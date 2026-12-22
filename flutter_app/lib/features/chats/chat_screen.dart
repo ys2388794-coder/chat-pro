@@ -52,6 +52,7 @@ import '../appearance/chat_wallpaper.dart';
 import '../media/conversation_media_screen.dart';
 
 part 'chat_thread_widgets.dart';
+part 'chat_thread_builders.dart';
 
 /// WhatsApp-style 1-to-1 / group chat screen:
 /// presence header, voice/video calls, doodle wallpaper, asymmetric
@@ -1828,47 +1829,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   // Unreferenced: voice playback / media open / location preview are not
   // wired into the thread UI right now. Kept pending a decision.
   // ignore: unused_element
-  Widget _locationPreview(Message msg) {
-    final et = EditorialTokens.of(context);
-    final parts = msg.body.split(',');
-    if (parts.length != 2) {
-      return Container(
-        height: 110,
-        color: et.ink.withValues(alpha: 0.06),
-        child: const Center(child: Icon(Icons.place_rounded, size: 34)),
-      );
-    }
-    final lat = parts[0];
-    final lng = parts[1];
-    final url =
-        'https://staticmap.openstreetmap.de/staticmap.php?center=$lat,$lng&zoom=15&size=420x220&markers=$lat,$lng,red-pushpin';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Image.network(
-          url,
-          height: 130,
-          width: 240,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => Container(
-            height: 110,
-            width: 240,
-            color: et.ink.withValues(alpha: 0.06),
-            child: const Center(child: Icon(Icons.place_rounded, size: 34)),
-          ),
-        ),
-        Container(
-          width: 240,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          color: Colors.black.withValues(alpha: 0.15),
-          child: Text(
-            _isArabic ? 'الموقع الحالي · اضغط للفتح' : 'Current location · tap to open',
-            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500),
-          ),
-        ),
-      ],
-    );
-  }
 
   /// Thread text for a view-limited photo. The sender sees what they set; the
   /// receiver sees how many opens are left, then OPENED.
@@ -2287,7 +2247,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   // A location keeps its map preview; tapping
                                   // it opens the map app.
                                   preview: msg.type == 'location' && msg.maxViews == 0
-                                      ? _locationPreview(msg)
+                                      ? _locationPreview(context, msg, _isArabic)
                                       : null,
                                   onTap: _messageTap(msg),
                                 ),
@@ -2305,7 +2265,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           if (pinned == null) return thread;
                           return Column(
                             children: [
-                              _pinnedLine(pinned, me.uid),
+                              _pinnedLine(context, ref, pinned, me.uid, _isArabic),
                               Expanded(child: thread),
                             ],
                           );
@@ -2804,64 +2764,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// The newest pinned message, as one hairline-ruled line above the thread.
   /// Small-caps label, one line of ink, no card and no fill.
-  Widget _pinnedLine(Message pinned, String myUid) {
-    final editorial = EditorialTokens.of(context);
-    final text = pinned.type == 'image'
-        ? (pinned.fileName ?? (_isArabic ? 'صورة' : 'Photo'))
-        : pinned.body;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(28, 10, 20, 10),
-      decoration: BoxDecoration(
-        border: Border(
-          bottom: BorderSide(
-            color: editorial.ruleInk.withValues(
-                alpha: EditorialTokens.dividerOpacity),
-            width: EditorialTokens.dividerThickness,
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          Text(
-            _isArabic ? 'مثبّت' : 'PINNED',
-            style: TextStyle(
-              fontSize: 10.5,
-              letterSpacing: 1.3,
-              fontWeight: FontWeight.w700,
-              color: editorial.accent,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 15, color: editorial.ink),
-            ),
-          ),
-          InkWell(
-            onTap: () => ref
-                .read(appDatabaseProvider)
-                .messagesDao
-                .togglePinMessage(myUid, pinned.id, false),
-            child: Padding(
-              padding: const EdgeInsets.all(6),
-              child: Text(
-                _isArabic ? 'إلغاء' : 'UNPIN',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  letterSpacing: 1.3,
-                  fontWeight: FontWeight.w600,
-                  color: editorial.inkFaint,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 
   /// The step that is missing before this thread can exist: a friend request,
   /// or accepting the one the peer already sent.
