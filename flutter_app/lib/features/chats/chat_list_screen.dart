@@ -29,6 +29,7 @@ import 'find_friends_screen.dart';
 import '../../core/theme/dark_trust.dart';
 
 part 'chat_list_empty.dart';
+part 'chat_list_actions.dart';
 
 /// The chat list app bar title: avatar, product name and handle.
 ///
@@ -856,92 +857,31 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
               username: me.username,
               onTap: () => AccountSwitcherSheet.show(context),
             ),
-            actions: [
-              IconButton(
-                tooltip: 'Communities & Groups',
-                icon: const Icon(Icons.diversity_3_outlined),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => const CommunitiesHubScreen(),
-                  ),
+            actions: _chatListActions(
+              context: context,
+              accent: editorial.accent,
+              unseenInstants: _unseenInstants,
+              showArchived: _showArchived,
+              showLockedVault: _showLockedVault,
+              onInstants: () async {
+                await InstantsPopup.show(context);
+                await _loadUnseenInstants();
+              },
+              onStarred: () => _openStarredMessages(me),
+              onArchived: () => setState(() => _showArchived = !_showArchived),
+              onVault: () async {
+                if (!_showLockedVault) {
+                  final ok = await _promptUnlockChat('__vault__');
+                  if (!ok) return;
+                }
+                setState(() => _showLockedVault = !_showLockedVault);
+              },
+              onSettings: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const SettingsScreen(),
                 ),
               ),
-              // Instants is a popup here now, not a tab: you glance once,
-              // leave a reaction, and it is done. The dot is only for posts
-              // this device has not shown yet.
-              IconButton(
-                tooltip: 'Instants',
-                onPressed: () async {
-                  await InstantsPopup.show(context);
-                  await _loadUnseenInstants();
-                },
-                icon: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    const Icon(Icons.bolt_rounded),
-                    if (_unseenInstants > 0)
-                      Positioned(
-                        right: -1,
-                        top: -1,
-                        child: Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: editorial.accent,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              PopupMenuButton<String>(
-                tooltip: 'More',
-                icon: const Icon(Icons.more_vert_rounded),
-                onSelected: (v) async {
-                  switch (v) {
-                    case 'starred':
-                      _openStarredMessages(me);
-                    case 'archived':
-                      setState(() => _showArchived = !_showArchived);
-                    case 'vault':
-                      if (!_showLockedVault) {
-                        final ok = await _promptUnlockChat('__vault__');
-                        if (!ok) return;
-                      }
-                      setState(() => _showLockedVault = !_showLockedVault);
-                    case 'settings':
-                      if (!context.mounted) return;
-                      await Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const SettingsScreen(),
-                        ),
-                      );
-                  }
-                },
-                itemBuilder: (_) => [
-                  const PopupMenuItem(
-                    value: 'starred',
-                    child: Text('Starred messages'),
-                  ),
-                  PopupMenuItem(
-                    value: 'archived',
-                    child: Text(_showArchived ? 'Back to chats' : 'Archived'),
-                  ),
-                  PopupMenuItem(
-                    value: 'vault',
-                    child: Text(
-                      _showLockedVault ? 'Hide locked chats' : 'Locked chats',
-                    ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'settings',
-                    child: Text('Settings'),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 4),
-            ],
+            ),
           ),
           floatingActionButton: Padding(
             // The shell's glass dock paints above this Scaffold, so the button
