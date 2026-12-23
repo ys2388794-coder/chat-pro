@@ -43,6 +43,7 @@ import '../stickers/sticker_studio_screen.dart';
 import 'attachment_queue.dart';
 import 'attachment_upload.dart';
 import 'attachment_rows.dart';
+import '../../core/push/one_signal_service.dart';
 import 'conversation_sync.dart' show activeThreadProvider;
 import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
@@ -234,6 +235,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _sendTypingPulse();
     });
     unawaited(_loadPresence());
+    unawaited(_askForNotificationsOnce());
     unawaited(_flushDueScheduled());
     _remoteConvId = _groupRemoteId;
     // The account-level sync leaves this thread alone while it is on screen:
@@ -306,6 +308,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<LocalAccount?> _me() =>
       ref.read(appDatabaseProvider).accountsDao.getActiveAccount();
+
+  /// Asks for the notification permission once, the first time the user is
+  /// actually inside a conversation: that is the moment a reply notification
+  /// means something, and it is the only moment the system prompt is fair.
+  /// Without this the app never asked at all, so push could not arrive.
+  Future<void> _askForNotificationsOnce() async {
+    try {
+      final settings = ref.read(appDatabaseProvider).settingsDao;
+      if (await settings.getString('push_permission_asked_v1') == 'true') {
+        return;
+      }
+      await settings.setString('push_permission_asked_v1', 'true');
+      await OneSignalService.instance.requestPermission();
+    } catch (_) {
+      // A permission prompt must never break opening a chat.
+    }
+  }
 
   /// Direct chats are backed by Supabase `conversations`/`messages`:
   /// ensures the conversation + memberships, loads history into the local

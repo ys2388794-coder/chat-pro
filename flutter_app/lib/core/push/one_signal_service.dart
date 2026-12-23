@@ -73,6 +73,24 @@ class OneSignalService {
     return op;
   }
 
+  /// Shows the system notification prompt.
+  ///
+  /// Android 13+ and iOS only deliver notifications after the app asks, and
+  /// nothing in this app ever asked: no device could receive a push even with
+  /// the backend fully configured. Returns whether the user allowed it. Never
+  /// throws, and never re-asks on its own; the caller decides when to ask once.
+  Future<bool> requestPermission() async {
+    if (!AppConfig.isOneSignalConfigured) return false;
+    await initialize();
+    try {
+      final granted = await OneSignal.Notifications.requestPermission(true);
+      return granted;
+    } catch (e) {
+      debugPrint('OneSignal permission request failed: $e');
+      return false;
+    }
+  }
+
   /// The identity currently linked, if any (diagnostics only).
   String? get currentIdentity => _currentIdentity;
 }

@@ -191,13 +191,14 @@ jobs:
             exit 1
           }
 
-      - name: Report backend configuration (Clerk / Supabase / Sentry)
+      - name: Report backend configuration (Clerk / Supabase / Sentry / OneSignal)
         shell: bash
         env:
           CLERK_PUBLISHABLE_KEY: ${{ secrets.CLERK_PUBLISHABLE_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          ONESIGNAL_APP_ID: ${{ secrets.ONESIGNAL_APP_ID }}
         run: |
           report() {
             if [ -n "$2" ]; then echo "$1: configured"; else echo "::warning::$1 secret is not set — app will run with this backend unavailable."; fi
@@ -206,6 +207,14 @@ jobs:
           report "SUPABASE_URL" "$SUPABASE_URL"
           report "SUPABASE_ANON_KEY" "$SUPABASE_ANON_KEY"
           report "SENTRY_DSN" "$SENTRY_DSN"
+          # Push is a core feature, not an extra: without the app id the build
+          # compiles to an app that can never receive a notification, and the
+          # APK looks fine. Fail here instead of shipping that silently.
+          if [ -z "$ONESIGNAL_APP_ID" ]; then
+            echo "::error title=push notifications::ONESIGNAL_APP_ID secret is missing. The app would ship with no notification identity and no device would ever receive a push. Set the secret before building."
+            exit 1
+          fi
+          echo "ONESIGNAL_APP_ID: configured"
 
       - name: Decode release keystore
         shell: bash
