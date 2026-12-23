@@ -64,6 +64,13 @@ class ConversationSyncService {
   AppLifecycleListener? _lifecycle;
   String? _uid;
 
+  /// What a direct conversation is called until its name is known. Same word
+  /// the rest of the app uses for a person it cannot name.
+  static const String unknownNameLabel = 'مستخدم';
+
+  /// What a group is called when the server has no title for it yet.
+  static const String untitledGroupLabel = 'Group';
+
   /// What an unopenable message says in the list. Same wording the thread uses.
   static const String _sealedUnreadableLabel =
       '🔒 Encrypted message, its key is not on this device';
@@ -219,9 +226,16 @@ class ConversationSyncService {
       );
       if (localId.isEmpty) continue;
       final existing = await _db.chatsDao.getConversation(uid, localId);
-      var title = existing?.title ?? (row['title'] as String? ?? '');
-      if (kind == 'direct' && title.isEmpty) {
-        title = await _displayNameOf(uid, localId);
+      final serverTitle = row['title'] as String? ?? '';
+      var title = existing?.title ?? serverTitle;
+      // A conversation that appeared before its profile was cached carries the
+      // placeholder, not a name. Take the real name as soon as it arrives.
+      final nameless = title.isEmpty || title == unknownNameLabel;
+      if (kind == 'direct' && nameless) {
+        final fetched = await _displayNameOf(uid, localId);
+        title = fetched.isNotEmpty ? fetched : unknownNameLabel;
+      } else if (kind == 'group' && title.isEmpty) {
+        title = serverTitle.isNotEmpty ? serverTitle : untitledGroupLabel;
       }
       final remoteLastAt = _parseTime(row['last_message_at']);
       final localLastAt = existing?.lastMessageAt;
@@ -419,9 +433,7 @@ class ConversationSyncService {
         id: Value(localId),
         ownerUid: Value(uid),
         kind: Value(isDirect ? 'direct' : 'group'),
-        title: Value(title.isEmpty
-            ? (isDirect ? await _displayNameOf(uid, localId) : localId)
-            : title),
+        title: Value(await _titleFor(uid, localId, isDirect, existing)),
         avatar: Value(existing?.avatar ?? ''),
         lastMessagePreview: Value(_previewFor(type, body)),
         lastMessageAt: Value(created),
@@ -455,6 +467,21 @@ class ConversationSyncService {
     final profile = await profileOf(uid, peerUid);
     final key = profile?['identityKey'] as String? ?? '';
     return key.isEmpty ? null : key;
+  }
+
+  /// The name a conversation is stored under. Never an internal id: a person
+  /// reading his chat list cannot do anything with `8f3c...`.
+  Future<String> _titleFor(
+    String uid,
+    String localId,
+    bool isDirect,
+    Conversation? existing,
+  ) async {
+    final current = existing?.title ?? '';
+    if (current.isNotEmpty && current != unknownNameLabel) return current;
+    if (!isDirect) return untitledGroupLabel;
+    final name = await _displayNameOf(uid, localId);
+    return name.isEmpty ? unknownNameLabel : name;
   }
 
   Future<String> _displayNameOf(String uid, String peerUid) async {

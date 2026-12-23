@@ -237,6 +237,67 @@ void main() {
     });
   });
 
+  group('what the list shows for a conversation it just learned about', () {
+    test('a nameless direct conversation never shows an internal id', () async {
+      await sync.applySnapshot(
+        uid: me,
+        conversationRows: [
+          {'id': remoteConv, 'kind': 'direct', 'title': ''},
+        ],
+        peerRows: [
+          {'conversation_id': remoteConv, 'user_id': peer},
+        ],
+      );
+      final conv = await db.chatsDao.getConversation(me, peer);
+      expect(conv!.title, ConversationSyncService.unknownNameLabel);
+      expect(conv.title, isNot(peer));
+    });
+
+    test('the placeholder is replaced once the name arrives', () async {
+      await sync.applySnapshot(
+        uid: me,
+        conversationRows: [
+          {'id': remoteConv, 'kind': 'direct', 'title': ''},
+        ],
+        peerRows: [
+          {'conversation_id': remoteConv, 'user_id': peer},
+        ],
+      );
+      await db.contactsDao.upsertContact(
+        ContactsCompanion.insert(
+          ownerUid: me,
+          peerUid: peer,
+          username: 'peer',
+          displayName: 'Peer Name',
+          identityKey: 'key',
+        ),
+      );
+      await sync.applySnapshot(
+        uid: me,
+        conversationRows: [
+          {'id': remoteConv, 'kind': 'direct', 'title': ''},
+        ],
+        peerRows: [
+          {'conversation_id': remoteConv, 'user_id': peer},
+        ],
+      );
+      final conv = await db.chatsDao.getConversation(me, peer);
+      expect(conv!.title, 'Peer Name');
+    });
+
+    test('a group with no server title is still readable', () async {
+      await sync.applySnapshot(
+        uid: me,
+        conversationRows: [
+          {'id': remoteConv, 'kind': 'group', 'title': ''},
+        ],
+        peerRows: const [],
+      );
+      final conv = await db.chatsDao.getConversation(me, 'grp_$remoteConv');
+      expect(conv!.title, ConversationSyncService.untitledGroupLabel);
+    });
+  });
+
   group('rows that are not this user\'s are refused', () {
     test('a direct row addressed to someone else', () async {
       final stored = await sync.ingestMessage(
