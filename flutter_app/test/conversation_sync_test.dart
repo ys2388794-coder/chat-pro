@@ -237,6 +237,42 @@ void main() {
     });
   });
 
+  group('rows that are not this user\'s are refused', () {
+    test('a direct row addressed to someone else', () async {
+      final stored = await sync.ingestMessage(
+        uid: me,
+        row: messageRow(to: 'someone-else'),
+      );
+      expect(stored, isFalse);
+      expect(await db.messagesDao.getMessage(me, 'msg-1'), isNull);
+    });
+
+    test('a group row for a conversation with no membership here', () async {
+      final stored = await sync.ingestMessage(
+        uid: me,
+        row: messageRow(to: null, body: 'not mine'),
+      );
+      expect(stored, isFalse);
+      expect(await db.messagesDao.getMessage(me, 'msg-1'), isNull);
+    });
+
+    test('a group row for a conversation this device is in is accepted',
+        () async {
+      await sync.applySnapshot(
+        uid: me,
+        conversationRows: [
+          {'id': remoteConv, 'kind': 'group', 'title': 'Trip'},
+        ],
+        peerRows: const [],
+      );
+      final stored = await sync.ingestMessage(
+        uid: me,
+        row: messageRow(to: null, body: 'mine'),
+      );
+      expect(stored, isTrue);
+    });
+  });
+
   group('an incoming message', () {
     test('lands in the thread, in the list, and counts as unread', () async {
       final stored = await sync.ingestMessage(uid: me, row: messageRow());

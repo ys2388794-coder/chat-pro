@@ -296,6 +296,10 @@ class ConversationSyncService {
             remoteConversationId: remoteConversationId,
           );
     if (localId.isEmpty) return false;
+    // Defensive: the stream is already scoped by the row policies, and this
+    // keeps it that way even if a policy later widens. A direct row is only
+    // this user's if it is addressed to him or he wrote it.
+    if (isDirect && !isMe && toId != uid) return false;
     // The open thread has its own subscription for this conversation and
     // already counts unread; a second write here would double it.
     if (activeThreadId != null && activeThreadId == localId) return false;
@@ -308,6 +312,17 @@ class ConversationSyncService {
     if (!isMe) {
       final contact = await _db.contactsDao.getContact(uid, senderUid);
       if (contact?.isBlocked ?? false) return false;
+    }
+
+    // A group row is this user's only if he is a member, and the only proof
+    // this device holds is a conversation row that a pull created from
+    // conversation_members. Ask the server once, then drop the row if the
+    // membership still is not there.
+    var existing = await _db.chatsDao.getConversation(uid, localId);
+    if (existing == null && !isDirect) {
+      await pull(uid);
+      existing = await _db.chatsDao.getConversation(uid, localId);
+      if (existing == null) return false;
     }
 
     Message? prior;
@@ -372,13 +387,6 @@ class ConversationSyncService {
         prior.maxViews > 0 &&
         prior.viewCount >= prior.maxViews) {
       return false;
-    }
-
-    var existing = await _db.chatsDao.getConversation(uid, localId);
-    if (existing == null && !isDirect) {
-      // A group row can arrive before this device knows the group's title.
-      await pull(uid);
-      existing = await _db.chatsDao.getConversation(uid, localId);
     }
 
     final senderName = isMe
