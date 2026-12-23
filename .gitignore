@@ -6,3 +6,8 @@ __pycache__/
 # Flutter build outputs
 flutter_app/build/
 flutter_app/.dart_tool/
+
+# Node build outputs (the Next app at the repo root)
+node_modules/
+.next/
+tsconfig.tsbuildinfo
