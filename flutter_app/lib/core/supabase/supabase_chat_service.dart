@@ -149,6 +149,68 @@ class SupabaseChatService {
     return channel;
   }
 
+  /// Pushes one message to every other member of a conversation. Best-effort:
+  /// a push failure never fails a send, and a big group cannot turn one send
+  /// into an unbounded storm.
+  Future<void> _notifyConversationMembers({
+    required String conversationId,
+    required String senderId,
+    String? senderName,
+    String? messageType,
+  }) async {
+    try {
+      final rows = await _client
+          .from('conversation_members')
+          .select('user_id')
+          .eq('conversation_id', conversationId)
+          .limit(pushFanOutCap + 1);
+      final targets = groupPushTargets(
+        memberUids: [
+          for (final row in rows as List) (row as Map)['user_id'] as String,
+        ],
+        senderId: senderId,
+      );
+      for (final uid in targets) {
+        unawaited(_supabase.notifyPeerPush(
+          peerUid: uid,
+          kind: 'message',
+          senderId: senderId,
+          senderName: senderName,
+          messageType: messageType,
+          conversationId: conversationId,
+        ));
+      }
+    } catch (e, st) {
+      SupabaseService.reportFailure(
+        e, st,
+        step: 'notifyConversationMembers',
+        userId: senderId,
+        conversationId: conversationId,
+      );
+    }
+  }
+
+  /// How many members one send will push to. A group bigger than this still
+  /// gets its messages; the extra members rely on the account-level sync.
+  static const int pushFanOutCap = 50;
+
+  /// Who to notify about a group message: every member but the sender, once
+  /// each, capped. Pure so it can be tested without a network.
+  static List<String> groupPushTargets({
+    required Iterable<String> memberUids,
+    required String senderId,
+    int max = pushFanOutCap,
+  }) {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final uid in memberUids) {
+      if (uid.isEmpty || uid == senderId || !seen.add(uid)) continue;
+      out.add(uid);
+      if (out.length >= max) break;
+    }
+    return out;
+  }
+
   Future<void> unsubscribe(RealtimeChannel channel) async {
     try {
       await _client.removeChannel(channel);
@@ -291,15 +353,31 @@ class SupabaseChatService {
           if (inserted == null) rethrow;
         }
       }
-      if (fresh && notifyPeerUid != null && notifyPeerUid != senderId) {
-        unawaited(_supabase.notifyPeerPush(
-          peerUid: notifyPeerUid,
-          kind: 'message',
-          senderId: senderId,
-          senderName: senderName,
-          messageType: type,
-          conversationId: conversationId,
-        ));
+      if (fresh) {
+        final pushedTo =
+            recipient != null && recipient.isNotEmpty && recipient != senderId
+                ? recipient
+                : null;
+        if (pushedTo != null) {
+          unawaited(_supabase.notifyPeerPush(
+            peerUid: pushedTo,
+            kind: 'message',
+            senderId: senderId,
+            senderName: senderName,
+            messageType: type,
+            conversationId: conversationId,
+          ));
+        } else {
+          // A group row carries no recipient (`messages_queue_guard` rejects
+          // one), so its recipients are the conversation's members. Without
+          // this a group message reached nobody at all.
+          unawaited(_notifyConversationMembers(
+            conversationId: conversationId,
+            senderId: senderId,
+            senderName: senderName,
+            messageType: type,
+          ));
+        }
       }
       await _client
           .from('conversations')

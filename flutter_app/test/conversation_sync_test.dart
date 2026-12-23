@@ -1,4 +1,5 @@
 import 'package:chat_pro/core/db/app_database.dart';
+import 'package:chat_pro/core/supabase/supabase_chat_service.dart';
 import 'package:chat_pro/core/supabase/supabase_service.dart';
 import 'package:chat_pro/features/chats/conversation_sync.dart';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
@@ -193,6 +194,46 @@ void main() {
         peerRows: const [],
       );
       expect(await db.chatsDao.getConversation(me, 'grp_$remoteConv'), isNull);
+    });
+  });
+
+  group('group push targets', () {
+    test('every member but the sender gets one push', () {
+      final targets = SupabaseChatService.groupPushTargets(
+        memberUids: const ['a', 'b', 'c', 'a'],
+        senderId: 'b',
+      );
+      expect(targets, ['a', 'c']);
+    });
+
+    test('an empty member id is not a recipient', () {
+      expect(
+        SupabaseChatService.groupPushTargets(
+          memberUids: const ['', 'a'],
+          senderId: 'me',
+        ),
+        ['a'],
+      );
+    });
+
+    test('a huge group is capped instead of storming OneSignal', () {
+      final members = [for (var i = 0; i < 500; i++) 'u$i'];
+      final targets = SupabaseChatService.groupPushTargets(
+        memberUids: members,
+        senderId: 'me',
+      );
+      expect(targets, hasLength(SupabaseChatService.pushFanOutCap));
+      expect(targets.first, 'u0');
+    });
+
+    test('a self-only conversation pushes to nobody', () {
+      expect(
+        SupabaseChatService.groupPushTargets(
+          memberUids: const ['me'],
+          senderId: 'me',
+        ),
+        isEmpty,
+      );
     });
   });
 
