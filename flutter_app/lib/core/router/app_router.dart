@@ -25,6 +25,7 @@ import '../glass/motion_spec.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import '../push/one_signal_service.dart';
 import '../network/relay_repository.dart';
+import '../../features/chats/conversation_sync.dart' show conversationSyncProvider;
 import '../network/webrtc_p2p_service.dart';
 import '../security/security_service.dart';
 import '../supabase/supabase_service.dart';
@@ -255,6 +256,12 @@ class _AppRootGateState extends ConsumerState<AppRootGate> with WidgetsBindingOb
             try {
               ref.read(relayRepositoryProvider).startInboxListener(active.uid);
               ref.read(webRtcP2pServiceProvider).startSignaling(active.uid);
+              // One listener for the whole account, not just the open thread:
+              // without it a conversation the other person started never
+              // reaches this device at all.
+              unawaited(
+                ref.read(conversationSyncProvider).start(active.uid),
+              );
               _listenForIncomingCalls(active);
               // Link this device to the user for OneSignal push,
               // through the single serialized service (never a direct

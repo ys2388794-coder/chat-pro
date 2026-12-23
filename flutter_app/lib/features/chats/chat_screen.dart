@@ -43,6 +43,7 @@ import '../stickers/sticker_studio_screen.dart';
 import 'attachment_queue.dart';
 import 'attachment_upload.dart';
 import 'attachment_rows.dart';
+import 'conversation_sync.dart' show activeThreadProvider;
 import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
 import '../../core/widgets/user_avatar.dart';
@@ -235,6 +236,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     unawaited(_loadPresence());
     unawaited(_flushDueScheduled());
     _remoteConvId = _groupRemoteId;
+    // The account-level sync leaves this thread alone while it is on screen:
+    // this screen's own subscription already stores and counts its rows.
+    ref.read(activeThreadProvider.notifier).state = _targetUid;
   }
 
   String? _owner;
@@ -280,6 +284,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    if (ref.read(activeThreadProvider) == _targetUid) {
+      ref.read(activeThreadProvider.notifier).state = null;
+    }
     _attachments.dispose();
     _endLookup();
     final channel = _remoteChannel;

@@ -20,6 +20,7 @@ import '../auth/account_switcher.dart';
 import '../../core/router/app_router.dart';
 import '../settings/settings_screen.dart';
 import '../social/friend_service.dart';
+import 'conversation_sync.dart' show conversationSyncProvider;
 import '../ai/gemini_chat_screen.dart';
 import '../social/notes_widget.dart';
 import '../social/instants_popup.dart';
@@ -212,6 +213,20 @@ class _ChatListScreenState extends ConsumerState<ChatListScreen> {
   /// remote search if one is open. It never throws: a pull that fails still
   /// leaves the list usable.
   Future<void> _refresh() async {
+    // A pull that actually pulls: the list below is a local stream, so
+    // re-running its queries alone never learned about a conversation that
+    // was created on the other person's phone.
+    try {
+      final me = await ref
+          .read(appDatabaseProvider)
+          .accountsDao
+          .getActiveAccount();
+      if (me != null) {
+        await ref.read(conversationSyncProvider).pull(me.uid);
+      }
+    } catch (_) {
+      // Offline: the cached list stays usable.
+    }
     setState(() {
       _accountsStream = null;
       _contactsStream = null;
