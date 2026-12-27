@@ -10,6 +10,7 @@ import '../../core/theme/editorial_tokens.dart';
 import '../../core/widgets/editorial_rows.dart';
 import '../../core/widgets/editorial_states.dart';
 import '../social/friend_service.dart';
+import '../../core/widgets/error_banner.dart';
 import 'chat_screen.dart';
 
 /// The Search tab: live directory search over Supabase `profiles`
@@ -175,9 +176,7 @@ class _FindFriendsScreenState extends ConsumerState<FindFriendsScreen> {
       if (mounted) setState(() {});
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
-        );
+        showAppError(context, friendlyErrorMessage(e, isArabic: _isArabic));
       }
     }
   }

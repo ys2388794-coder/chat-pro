@@ -17,6 +17,7 @@ import '../../core/supabase/supabase_service.dart';
 import '../social/contact_actions.dart';
 import '../../core/theme/dark_trust.dart';
 import '../media/conversation_media_screen.dart';
+import '../../core/widgets/error_banner.dart';
 import 'attachment_upload.dart';
 
 part 'contact_info_notifications.dart';
@@ -369,11 +370,7 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(friendlyErrorMessage(error, isArabic: _isArabic)),
-        ),
-      );
+      showAppError(context, friendlyErrorMessage(error, isArabic: _isArabic));
     }
   }
 
@@ -448,9 +445,7 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
       // member", which is the outcome this device wanted anyway.
       if (!_isNotMember(e)) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(friendlyErrorMessage(e, isArabic: _isArabic))),
-        );
+        showAppError(context, friendlyErrorMessage(e, isArabic: _isArabic));
         return;
       }
     }

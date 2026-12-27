@@ -427,7 +427,6 @@ class ConversationSyncService {
       ),
     );
 
-    final title = existing?.title ?? '';
     await _db.chatsDao.upsertConversation(
       ConversationsCompanion(
         id: Value(localId),

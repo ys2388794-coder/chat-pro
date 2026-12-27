@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../db/app_database.dart';
 import '../supabase/supabase_service.dart';
+import '../widgets/avatar_ref.dart' show avatarObjectPath;
 import 'supabase_storage_service.dart';
 
 /// Longest edge of an uploaded avatar, in pixels. Avatars render at 92 logical
@@ -40,12 +41,27 @@ const avatarPickPendingKey = 'avatar_pick_pending';
 /// `avatars/<uid>/<epoch>_avatar.jpg`. Every upload gets a fresh path so cached
 /// copies of the previous photo never shadow the new one.
 class AvatarService {
-  AvatarService(this._storage, this._db, {ImagePicker? picker})
-      : _picker = picker ?? ImagePicker();
+  AvatarService(
+    this._storage,
+    this._db, {
+    ImagePicker? picker,
+    Future<String> Function(String objectPath)? signer,
+    Future<void> Function(String uid, String stored)? saveRemote,
+  })  : _picker = picker ?? ImagePicker(),
+        _signer = signer,
+        _saveRemote = saveRemote;
 
   final SupabaseStorageService _storage;
   final AppDatabase _db;
   final ImagePicker _picker;
+
+  /// Signs an object path, so the saved photo can be checked for real. Null
+  /// means "sign with the app's Supabase client".
+  final Future<String> Function(String objectPath)? _signer;
+
+  /// Writes the avatar value to the profile row. Null means the real Supabase
+  /// write; tests replace it so both halves of the save can be exercised.
+  final Future<void> Function(String uid, String stored)? _saveRemote;
 
   /// Lets the user pick and square-crop a photo. Returns null when they cancel
   /// at either step (cancel is not an error).
@@ -178,16 +194,40 @@ class AvatarService {
   }) async {
     await _db.accountsDao.setAvatar(uid, stored);
     try {
-      await supabaseService.ensureInitialized();
-      await supabaseService.client
-          .from('profiles')
-          .update({'avatar_url': stored})
-          .eq('id', uid);
-      return true;
+      final saveRemote = _saveRemote;
+      if (saveRemote != null) {
+        await saveRemote(uid, stored);
+      } else {
+        await supabaseService.ensureInitialized();
+        await supabaseService.client
+            .from('profiles')
+            .update({'avatar_url': stored})
+            .eq('id', uid);
+      }
     } catch (error) {
       debugPrint('avatar: saved on this device but not online: $error');
       return false;
     }
+    // The row is only half of it. If the photo cannot be signed back, nobody
+    // can see it — including the person who just uploaded it, who would be
+    // left with a silhouette and no explanation. Say so instead of reporting
+    // success. An emoji or a foreign URL needs no signing.
+    final path = avatarObjectPath(stored);
+    if (path == null) return true;
+    try {
+      final signed = await (_signer ?? _signWithClient)(path);
+      return signed.isNotEmpty;
+    } catch (error) {
+      debugPrint('avatar: uploaded but not readable back: $error');
+      return false;
+    }
+  }
+
+  Future<String> _signWithClient(String objectPath) async {
+    await supabaseService.ensureInitialized();
+    return supabaseService.client.storage
+        .from(SupabaseStorageService.bucket)
+        .createSignedUrl(objectPath, 60);
   }
 }
 

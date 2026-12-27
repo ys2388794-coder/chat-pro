@@ -11,6 +11,7 @@ import '../../../core/widgets/editorial_states.dart';
 import '../../chats/chat_screen.dart';
 import '../../chats/find_friends_screen.dart';
 import '../../communities/communities_screen.dart';
+import '../../../core/widgets/error_banner.dart';
 
 part 'groups_rows.dart';
 
@@ -307,10 +308,9 @@ class _GroupsScreenState extends ConsumerState<GroupsScreen> {
                   _load();
                 } catch (e) {
                   if (ctx.mounted) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      SnackBar(
-                        content: Text(friendlyErrorMessage(e, isArabic: false)),
-                      ),
+                    showAppError(
+                      ctx,
+                      friendlyErrorMessage(e, isArabic: false),
                     );
                   }
                 }

@@ -48,6 +48,7 @@ import 'conversation_sync.dart' show activeThreadProvider;
 import 'pre_send_editor_screen.dart';
 import 'contact_info_screen.dart';
 import '../../core/widgets/user_avatar.dart';
+import '../../core/widgets/error_banner.dart';
 import '../appearance/appearance_screen.dart';
 import '../appearance/appearance_settings.dart';
 import '../appearance/chat_wallpaper.dart';
@@ -2797,24 +2798,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Inline notice above the composer. Replaces the SnackBar this screen used
   /// to raise: it sits in the layout, so it never covers a message.
+  ///
+  /// It used to be a 12 px line at 55 % ink with no background, which is
+  /// unreadable over a wallpaper. It is now the same opaque, high-contrast bar
+  /// the rest of the app uses for errors.
   Widget _noticeLine() {
-    final editorial = EditorialTokens.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(28, 0, 28, 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              _notice!,
-              style: TextStyle(fontSize: 12, color: editorial.inkFaint),
-            ),
-          ),
-          InkWell(
-            onTap: () => setState(() => _notice = null),
-            child: Icon(Icons.close_rounded, size: 16, color: editorial.inkFaint),
-          ),
-        ],
-      ),
+    return ErrorBanner(
+      message: _notice!,
+      compact: true,
+      onDismiss: () => setState(() => _notice = null),
     );
   }
 

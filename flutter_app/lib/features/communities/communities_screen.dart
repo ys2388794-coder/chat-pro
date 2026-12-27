@@ -8,6 +8,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/widgets/editorial_states.dart';
 import '../../core/widgets/user_avatar.dart';
 import '../chats/chat_screen.dart';
+import '../../core/widgets/error_banner.dart';
 
 /// Mega-Communities (up to 5,000 members) backed by Supabase
 /// `communities` + `community_members` + `community_channels`,
@@ -167,10 +168,9 @@ class _CommunitiesScreenState extends ConsumerState<CommunitiesScreen> {
                 _load();
               } catch (e) {
                 if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(
-                      content: Text(friendlyErrorMessage(e, isArabic: false)),
-                    ),
+                  showAppError(
+                    ctx,
+                    friendlyErrorMessage(e, isArabic: false),
                   );
                 }
               }
