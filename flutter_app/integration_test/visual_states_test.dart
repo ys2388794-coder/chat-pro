@@ -28,8 +28,10 @@ void main() {
   late Directory out;
 
   setUpAll(() async {
-    final base = await getExternalStorageDirectory();
-    out = Directory('${base!.path}/shots')..createSync(recursive: true);
+    // The app's private documents dir, not the shared external one: adb
+    // cannot read /sdcard/Android/data on API 30+, but `run-as` can read this.
+    final base = await getApplicationDocumentsDirectory();
+    out = Directory('${base.path}/shots')..createSync(recursive: true);
   });
 
   Future<void> shoot(WidgetTester tester, GlobalKey key, String name) async {

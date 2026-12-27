@@ -208,7 +208,8 @@ jobs:
             # liquid glass. The file name records whether Flutter GPU was
             # available, so a fallback cannot pass as the real thing.
             cd "$GITHUB_WORKSPACE/flutter_app" && flutter test integration_test/visual_states_test.dart -d emulator-5554 --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} --dart-define=SUPABASE_URL=${SUPABASE_URL:-} --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > "$GITHUB_WORKSPACE/.run2.log" 2>&1; echo $? > "$GITHUB_WORKSPACE/.ec2"; tail -n 5 "$GITHUB_WORKSPACE/.run2.log"
-            adb -s emulator-5554 pull /sdcard/Android/data/com.example.chat_pro/files/shots "$GITHUB_WORKSPACE/shots" || echo "no shots pulled"
+            adb -s emulator-5554 shell run-as com.example.chat_pro ls app_flutter/shots > "$GITHUB_WORKSPACE/.shots.txt" 2>&1 || true
+            mkdir -p "$GITHUB_WORKSPACE/shots" && for f in $(cat "$GITHUB_WORKSPACE/.shots.txt"); do adb -s emulator-5554 exec-out run-as com.example.chat_pro cat "app_flutter/shots/$f" > "$GITHUB_WORKSPACE/shots/$f"; done
             ls -la "$GITHUB_WORKSPACE/shots" || true
             if [ "$(cat "$GITHUB_WORKSPACE/.ec2" 2>/dev/null)" != "0" ]; then echo "visual states test failed (ec2=$(cat "$GITHUB_WORKSPACE/.ec2" 2>/dev/null))"; exit 1; fi
 
