@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -39,7 +40,20 @@ void main() {
         key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     final image = await boundary.toImage(pixelRatio: 2.0);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    File('${out.path}/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+    final png = bytes!.buffer.asUint8List();
+    File('${out.path}/$name.png').writeAsBytesSync(png);
+    // The app is uninstalled when `flutter test` exits, so adb can no longer
+    // reach that file. Emit the image on stdout as well; the workflow rebuilds
+    // it from the log. Chunked so no single log line is huge.
+    final encoded = base64Encode(png);
+    const chunk = 900;
+    for (var i = 0; i < encoded.length; i += chunk) {
+      final end = (i + chunk < encoded.length) ? i + chunk : encoded.length;
+      // ignore: avoid_print
+      print('SHOTDATA|$name|${encoded.substring(i, end)}');
+    }
+    // ignore: avoid_print
+    print('SHOTEND|$name');
   }
 
   /// A photo-like backdrop, because glass refraction is only visible over
