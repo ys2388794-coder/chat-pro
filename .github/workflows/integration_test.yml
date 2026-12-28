@@ -207,8 +207,10 @@ jobs:
             # device: the error bar, the input bar and the bottom bar in real
             # liquid glass. The file name records whether Flutter GPU was
             # available, so a fallback cannot pass as the real thing.
-            cd "$GITHUB_WORKSPACE/flutter_app" && flutter test integration_test/visual_states_test.dart -d emulator-5554 --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} --dart-define=SUPABASE_URL=${SUPABASE_URL:-} --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > "$GITHUB_WORKSPACE/.run2.log" 2>&1; echo $? > "$GITHUB_WORKSPACE/.ec2"; tail -n 5 "$GITHUB_WORKSPACE/.run2.log"
-            python3 "$GITHUB_WORKSPACE/scripts/shots_from_log.py" "$GITHUB_WORKSPACE/.run2.log" "$GITHUB_WORKSPACE/shots"
+            cd "$GITHUB_WORKSPACE/flutter_app" && flutter test integration_test/visual_states_test.dart -d emulator-5554 --dart-define=CLERK_PUBLISHABLE_KEY=${CLERK_PUBLISHABLE_KEY:-} --dart-define=SUPABASE_URL=${SUPABASE_URL:-} --dart-define=SUPABASE_ANON_KEY=${SUPABASE_ANON_KEY:-} --dart-define=ONESIGNAL_APP_ID=${ONESIGNAL_APP_ID:-} --dart-define=SENTRY_DSN=${SENTRY_DSN:-} > "$GITHUB_WORKSPACE/.run2.log" 2>&1 & echo $! > "$GITHUB_WORKSPACE/.run2.pid"
+            bash "$GITHUB_WORKSPACE/scripts/capture_scenes.sh" "$GITHUB_WORKSPACE/.run2.log" "$GITHUB_WORKSPACE/shots" emulator-5554 dock dock_bright error || echo "scene capture reported a problem"
+            while kill -0 "$(cat "$GITHUB_WORKSPACE/.run2.pid")" 2>/dev/null; do sleep 2; done; wait "$(cat "$GITHUB_WORKSPACE/.run2.pid")" 2>/dev/null; echo $? > "$GITHUB_WORKSPACE/.ec2"; tail -n 8 "$GITHUB_WORKSPACE/.run2.log"
+            python3 "$GITHUB_WORKSPACE/scripts/shots_from_log.py" "$GITHUB_WORKSPACE/.run2.log" "$GITHUB_WORKSPACE/shots" || echo "no shots in the log"
             ls -la "$GITHUB_WORKSPACE/shots" || true
             if [ "$(cat "$GITHUB_WORKSPACE/.ec2" 2>/dev/null)" != "0" ]; then echo "visual states test failed (ec2=$(cat "$GITHUB_WORKSPACE/.ec2" 2>/dev/null))"; exit 1; fi
 

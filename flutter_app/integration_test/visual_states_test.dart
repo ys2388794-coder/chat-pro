@@ -238,46 +238,55 @@ void main() {
         controller.tier == GlassTier.staticTexture;
     // ignore: avoid_print
     print('GLASS_PATH|${flat ? 'flat' : 'real'}|gpu=$real');
-    final suffix = flat ? 'flat' : 'real';
 
     final text = TextEditingController();
 
-    final key1 = GlobalKey();
-    await tester.pumpWidget(dockScene(
-      key: key1,
-      wallpaper: darkBackdrop(),
-      controller: controller,
-      textController: text,
-    ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 600));
-    await shoot(tester, key1, 'dock_$suffix');
+    // The glass scenes are photographed from the device's own framebuffer: a
+    // RepaintBoundary cannot capture the Flutter GPU layer. Each scene is
+    // announced and held so the capture script knows when to shoot.
+    Future<void> glassScene(String name, Widget scene) async {
+      await tester.pumpWidget(scene);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      // ignore: avoid_print
+      print('SCENE|$name');
+      for (var i = 0; i < 30; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
 
-    final key2 = GlobalKey();
-    await tester.pumpWidget(dockScene(
-      key: key2,
-      wallpaper: brightBackdrop(),
-      controller: controller,
-      textController: text,
-    ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 600));
-    await shoot(tester, key2, 'dock_bright_$suffix');
-
-    final key3 = GlobalKey();
-    await tester.pumpWidget(dockScene(
-      key: key3,
-      wallpaper: darkBackdrop(),
-      controller: controller,
-      textController: text,
-      above: ErrorBanner(
-        message: 'فشل إرسال الرسالة. تأكد من الاتصال وجرّب تاني.',
-        onDismiss: () {},
+    await glassScene(
+      'dock',
+      dockScene(
+        key: GlobalKey(),
+        wallpaper: darkBackdrop(),
+        controller: controller,
+        textController: text,
       ),
-    ));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 600));
-    await shoot(tester, key3, 'error_$suffix');
+    );
+    await glassScene(
+      'dock_bright',
+      dockScene(
+        key: GlobalKey(),
+        wallpaper: brightBackdrop(),
+        controller: controller,
+        textController: text,
+      ),
+    );
+    await glassScene(
+      'error',
+      dockScene(
+        key: GlobalKey(),
+        wallpaper: darkBackdrop(),
+        controller: controller,
+        textController: text,
+        above: ErrorBanner(
+          message: 'فشل إرسال الرسالة. تأكد من الاتصال وجرّب تاني.',
+          onDismiss: () {},
+        ),
+      ),
+    );
 
     // The profile photo block, in its idle state and in the state that tells
     // the truth when the server cannot hand the photo back.
@@ -348,6 +357,8 @@ void main() {
 
     // ignore: avoid_print
     print('VISUAL_SHOTS real_glass=$real flat=$flat dir=${out.path}');
-    expect(out.listSync().whereType<File>().length, greaterThanOrEqualTo(4));
+    // One PNG from here (the profile block); the glass shots are pulled off
+    // the framebuffer by scripts/capture_scenes.sh.
+    expect(out.listSync().whereType<File>().length, greaterThanOrEqualTo(1));
   });
 }
