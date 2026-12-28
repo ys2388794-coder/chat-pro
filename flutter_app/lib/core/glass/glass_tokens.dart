@@ -70,26 +70,27 @@ class GlassTokens extends ThemeExtension<GlassTokens> {
     shininess: 38,
     dispersion: 0.035,
     lightDirection: Offset(-0.6, -0.8),
-    // ~92% opaque lavender-tinted white: keeps onSurface text at 4.5:1+ on the
-    // light #F0F2F5 canvas while the rim still refracts.
-    tint: Color(0xE812161D),
+    // 77%: dense enough for onSurface text over a bright canvas, open enough
+    // that the backdrop still shows through the lens.
+    tint: Color(0xC412161D),
     rim: Color(0x99E6EAF2),
     flatSurface: DarkTrust.surface,
     flatOutline: DarkTrust.hairline,
   );
 
   static const GlassTokens dark = GlassTokens(
-    thickness: 20,
+    // A wider refracting band than the 20 the preset draws with.
+    thickness: 30,
     lensing: 1.1,
     magnify: 0.05,
     specular: 0.7,
     shininess: 46,
     dispersion: 0.04,
     lightDirection: Offset(-0.6, -0.8),
-    // ~91% opaque slate: matches the #0B141A canvas family and keeps white /
-    // onSurface text crisp over the glass.
-    tint: Color(0xE812161D),
-    rim: Color(0x99E6EAF2),
+    // 70% slate: enough body for white text on the bar, and little enough that
+    // the backdrop still shows through and the lens has something to bend.
+    tint: Color(0xB312161D),
+    rim: Color(0xCCE6EAF2),
     flatSurface: DarkTrust.surface,
     flatOutline: DarkTrust.hairline,
   );

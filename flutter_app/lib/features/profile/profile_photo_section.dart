@@ -1,10 +1,17 @@
-part of 'profile_screen.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/storage/avatar_service.dart';
+import '../../core/theme/dark_trust.dart';
+import '../../core/theme/editorial_tokens.dart';
+import '../../core/widgets/user_avatar.dart';
 
 /// The profile photo block: the photo, the change button, the progress line and
-/// the error with its retry. It already took everything it shows and every
-/// callback it runs, so it moved out of the screen's class without changing a
-/// line of its behaviour.
-Widget _photoAvatarSection({
+/// the error with its retry.
+///
+/// It takes everything it shows and every callback it runs, so it is its own
+/// library: the visual test renders this exact widget on a device to show the
+/// flow, instead of a copy that could drift from the screen.
+Widget profilePhotoSection({
   required bool arabic,
   required AvatarService service,
   required BuildContext ctx,

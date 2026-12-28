@@ -99,11 +99,17 @@ void main() {
   });
 
   group('GlassTokens', () {
-    test('light and dark tokens keep the body tint at ~92% opacity', () {
-      // Readability pass: text sits on the glass, so the body tint must be
-      // dense enough to keep contrast while the bevel still refracts.
-      expect(GlassTokens.light.tint.a, closeTo(0.92, 0.03));
-      expect(GlassTokens.dark.tint.a, closeTo(0.92, 0.03));
+    test('the body tint is dense enough for text and open enough for the lens',
+        () {
+      // Two rules pull against each other: text sits on the glass, so the body
+      // must be dark enough to keep its contrast, and the glass has to show
+      // what is behind it or the refraction is invisible. 0.65 is the floor for
+      // white-on-body contrast over a bright backdrop; 0.85 is the ceiling
+      // above which the lens stops reading as glass.
+      for (final tokens in [GlassTokens.light, GlassTokens.dark]) {
+        expect(tokens.tint.a, greaterThanOrEqualTo(0.65));
+        expect(tokens.tint.a, lessThanOrEqualTo(0.85));
+      }
     });
 
     test('the theme carries the glass tokens for both brightnesses', () {
@@ -111,7 +117,9 @@ void main() {
       final dark = AppTheme.dark().extension<GlassTokens>();
       expect(light, isNotNull);
       expect(dark, isNotNull);
-      expect(light!.tint.a, closeTo(GlassTokens.light.tint.a, 1e-9));
+      // Both brightnesses are built from the Dark Trust tokens; the glass is
+      // one material in this app, not two.
+      expect(light!.tint.a, closeTo(GlassTokens.dark.tint.a, 1e-9));
       expect(dark!.tint.a, closeTo(GlassTokens.dark.tint.a, 1e-9));
     });
 

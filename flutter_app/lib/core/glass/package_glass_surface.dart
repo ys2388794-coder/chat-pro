@@ -5,13 +5,36 @@ import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 
 import 'glass_tokens.dart';
 
-/// The reel's material: the package's iOS 27 regular preset, light or dark.
+/// The reel's material.
 ///
-/// The preset carries a 20 pt refraction height / 60 pt displacement bevel and
-/// `refractionFitsShape`, which shrinks the lens on short shapes such as the
-/// 64 pt nav pill so the rim never samples past the centre line.
-LiquidGlassSettings reelGlassSettings(Brightness brightness) =>
-    LiquidGlassSettings.ios27Regular(brightness: brightness);
+/// The package's iOS 27 regular preset carries a 20 pt refraction height and a
+/// 60 pt displacement, and a frost blur that softens the backdrop before it is
+/// bent. On a phone that reads as a plain dark blur: the bend is there, but
+/// there is nothing sharp behind it to prove it.
+///
+/// This is the same glass, pushed until the lens is obvious: a 34 pt bevel with
+/// a 120 pt displacement, a fraction of the frost so the backdrop keeps its
+/// edges, a touch of dispersion so the rim splits light the way glass does, and
+/// a brighter glint on a thicker contour. `refractionFitsShape` stays on, which
+/// is what keeps the lens from sampling past the centre line of the short nav
+/// pill.
+LiquidGlassSettings reelGlassSettings(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  return LiquidGlassSettings(
+    refractionHeight: 34,
+    refractionAmount: 120,
+    refractionFitsShape: true,
+    // Was the preset's ~4.5: enough blur to hide the refraction behind it.
+    frost: 1.6,
+    dispersion: dark ? 0.07 : 0.06,
+    highlight: dark ? 0.92 : 0.85,
+    // The rim line: thicker and brighter than the preset's 0.88/1.
+    contourStrength: dark ? 1 : 0.7,
+    contourDirectionality: 1,
+    bevelShadowStrength: 0.05,
+    tintAmount: 0.12,
+  );
+}
 
 /// Appearance for one shape.
 ///

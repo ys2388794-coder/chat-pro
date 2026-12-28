@@ -12,7 +12,6 @@ import '../../core/db/app_database.dart';
 import '../../core/storage/avatar_service.dart';
 import '../../core/design/dark_trust_components.dart';
 import '../../core/theme/dark_trust.dart';
-import '../../core/theme/editorial_tokens.dart';
 import '../../core/supabase/supabase_service.dart';
 import '../chats/chat_screen.dart';
 import '../settings/settings_screen.dart';
@@ -22,8 +21,8 @@ import '../social/stories_screen.dart';
 import '../../core/widgets/avatar_ref.dart';
 import 'profile_header.dart';
 import 'profile_model.dart';
+import 'profile_photo_section.dart';
 
-part 'profile_photo_section.dart';
 part 'profile_media_section.dart';
 part 'profile_edit_fields.dart';
 
@@ -441,7 +440,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  _photoAvatarSection(
+                  profilePhotoSection(
                     arabic: _isArabic,
                     service: ref.read(avatarServiceProvider),
                     ctx: ctx,
