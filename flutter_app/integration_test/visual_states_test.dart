@@ -5,7 +5,13 @@ import 'dart:ui' as ui;
 import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/glass_widgets.dart';
 import 'package:chat_pro/core/theme/app_theme.dart';
+import 'package:chat_pro/core/db/app_database.dart';
+import 'package:chat_pro/core/storage/avatar_service.dart';
+import 'package:chat_pro/core/storage/supabase_storage_service.dart';
+import 'package:chat_pro/core/supabase/supabase_service.dart';
 import 'package:chat_pro/core/widgets/error_banner.dart';
+import 'package:chat_pro/features/profile/profile_photo_section.dart';
+import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -207,8 +213,130 @@ void main() {
     await tester.pump(const Duration(milliseconds: 600));
     await shoot(tester, key2, 'error_$suffix');
 
+    // The same dock over a bright wallpaper. With the body tint at 70% the bar
+    // takes on the backdrop's brightness, so this is where a white placeholder
+    // would stop reading if the glass were too open.
+    final key4 = GlobalKey();
+    await tester.pumpWidget(
+      app(
+        key4,
+        Stack(
+          children: [
+            Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xFFF7F8FA), Color(0xFFE6E9EF)],
+                ),
+              ),
+            ),
+            Positioned(
+              top: 120,
+              left: 30,
+              child: Container(
+                width: 220,
+                height: 220,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Color(0xFFDCE3EC),
+                ),
+              ),
+            ),
+            const Positioned(
+              top: 520,
+              left: 24,
+              right: 24,
+              child: Text(
+                'رسالة من كريم: الصور وصلت، شكراً يا صاحبي.',
+                style: TextStyle(color: Color(0xFF1B2027), fontSize: 20),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: GlassDock(
+                textController: controllerText,
+                hint: 'اكتب رسالة…',
+                onSend: () {},
+                items: const [
+                  (icon: Icons.chat_bubble_outline_rounded, label: 'المحادثات'),
+                  (icon: Icons.people_outline_rounded, label: 'الأصدقاء'),
+                  (icon: Icons.explore_outlined, label: 'اكتشف'),
+                  (icon: Icons.person_outline_rounded, label: 'أنا'),
+                ],
+                selectedIndex: 0,
+                onSelected: (_) {},
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await shoot(tester, key4, 'dock_bright_$suffix');
+
+    // The profile photo block: the idle state and the state that tells the
+    // truth when the server cannot hand the photo back. It is the screen's own
+    // widget, imported, not a copy.
+    final previewService = AvatarService(
+      SupabaseStorageService(SupabaseService()),
+      AppDatabase(NativeDatabase.memory()),
+    );
+    final key3 = GlobalKey();
+    await tester.pumpWidget(
+      app(
+        key3,
+        Container(
+          color: const Color(0xFF0A0C10),
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 40),
+              profilePhotoSection(
+                arabic: true,
+                service: previewService,
+                ctx: tester.element(find.byType(Scaffold)),
+                uid: 'preview',
+                current: '🦊',
+                uploading: false,
+                error: null,
+                onStart: () {},
+                onDone: (_) {},
+                onCancelled: () {},
+                onFailed: (_) {},
+              ),
+              const SizedBox(height: 28),
+              const Divider(color: Color(0x1FE6EAF2)),
+              const SizedBox(height: 20),
+              profilePhotoSection(
+                arabic: true,
+                service: previewService,
+                ctx: tester.element(find.byType(Scaffold)),
+                uid: 'preview',
+                current: '🦊',
+                uploading: false,
+                error: 'الصورة اتحفظت على جهازك بس، ومتحدّثتش أونلاين. '
+                    'أصحابك لسه شايفين صورتك القديمة. جرّب تختارها تاني.',
+                onStart: () {},
+                onDone: (_) {},
+                onCancelled: () {},
+                onFailed: (_) {},
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await shoot(tester, key3, 'profile_photo_$suffix');
+
     debugPrint('VISUAL_SHOTS real_glass=$real dir=${out.path}');
     // Fails loudly only if nothing was written at all.
-    expect(out.listSync().whereType<File>().length, greaterThanOrEqualTo(2));
+    expect(out.listSync().whereType<File>().length, greaterThanOrEqualTo(4));
   });
 }
