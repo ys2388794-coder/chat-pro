@@ -2,13 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:chat_pro/core/db/app_database.dart';
+import 'package:chat_pro/core/glass/glass_backdrop.dart';
 import 'package:chat_pro/core/glass/glass_tier.dart';
 import 'package:chat_pro/core/glass/glass_widgets.dart';
-import 'package:chat_pro/core/theme/app_theme.dart';
-import 'package:chat_pro/core/db/app_database.dart';
 import 'package:chat_pro/core/storage/avatar_service.dart';
 import 'package:chat_pro/core/storage/supabase_storage_service.dart';
 import 'package:chat_pro/core/supabase/supabase_service.dart';
+import 'package:chat_pro/core/theme/app_theme.dart';
 import 'package:chat_pro/core/widgets/error_banner.dart';
 import 'package:chat_pro/features/profile/profile_photo_section.dart';
 import 'package:drift/native.dart';
@@ -18,15 +19,17 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Captures the states that have to be looked at on a real device: the error
-/// bar, the message input bar and the bottom bar in real liquid glass.
+/// Captures the states that have to be judged on a real device: the error bar,
+/// the message input bar and the bottom bar in real liquid glass (on a dark and
+/// on a bright wallpaper), and the profile photo block.
 ///
-/// It writes PNGs to the app's external files dir, which the workflow pulls
-/// with adb. The file name records whether Flutter GPU was actually available,
-/// so a fallback can never be mistaken for real glass:
+/// Two things are printed so a fallback can never pass for the real thing:
+///   GLASS_PATH|real|flat  which path the dock actually drew through
+///   VISUAL_SHOTS ...      where the PNGs are, and whether Flutter GPU answered
 ///
-///   dock_real.png   Flutter GPU answered and the shader path drew
-///   dock_fake.png   the package fell back to FakeGlass (no refraction)
+/// The PNGs also travel out in the log as SHOTDATA base64 chunks, because
+/// `flutter test` uninstalls the app when it exits and adb cannot read
+/// /sdcard/Android/data on API 30+.
 ///
 ///   flutter test integration_test/visual_states_test.dart -d <device>
 void main() {
@@ -35,8 +38,6 @@ void main() {
   late Directory out;
 
   setUpAll(() async {
-    // The app's private documents dir, not the shared external one: adb
-    // cannot read /sdcard/Android/data on API 30+, but `run-as` can read this.
     final base = await getApplicationDocumentsDirectory();
     out = Directory('${base.path}/shots')..createSync(recursive: true);
   });
@@ -48,9 +49,6 @@ void main() {
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     final png = bytes!.buffer.asUint8List();
     File('${out.path}/$name.png').writeAsBytesSync(png);
-    // The app is uninstalled when `flutter test` exits, so adb can no longer
-    // reach that file. Emit the image on stdout as well; the workflow rebuilds
-    // it from the log. Chunked so no single log line is huge.
     final encoded = base64Encode(png);
     const chunk = 900;
     for (var i = 0; i < encoded.length; i += chunk) {
@@ -62,9 +60,9 @@ void main() {
     print('SHOTEND|$name');
   }
 
-  /// A photo-like backdrop, because glass refraction is only visible over
-  /// something with structure and colour.
-  Widget backdrop() => Stack(
+  /// A photo-like backdrop: glass refraction is only visible over something
+  /// with structure and colour.
+  Widget darkBackdrop() => Stack(
         fit: StackFit.expand,
         children: [
           Container(
@@ -112,231 +110,229 @@ void main() {
         ],
       );
 
-  Widget app(GlobalKey key, Widget body) => RepaintBoundary(
+  /// The bright case: with the body tint at 70%, does the placeholder still
+  /// read when the wallpaper behind it is almost white?
+  Widget brightBackdrop() => Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFFF7F8FA), Color(0xFFE6E9EF)],
+              ),
+            ),
+          ),
+          Positioned(
+            top: 120,
+            left: 30,
+            child: Container(
+              width: 220,
+              height: 220,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                color: Color(0xFFDCE3EC),
+              ),
+            ),
+          ),
+          const Positioned(
+            top: 520,
+            left: 24,
+            right: 24,
+            child: Text(
+              'رسالة من كريم: الصور وصلت، شكراً يا صاحبي.',
+              style: TextStyle(color: Color(0xFF1B2027), fontSize: 20),
+            ),
+          ),
+        ],
+      );
+
+  /// The dock over [wallpaper], inside a real backdrop scope. Without the
+  /// scope the dock takes its flat fallback, which is exactly the mistake this
+  /// test made once: a solid bar photographed as if it were glass.
+  Widget dockScene({
+    required GlobalKey key,
+    required Widget wallpaper,
+    required GlassController controller,
+    required TextEditingController textController,
+    Widget? above,
+  }) =>
+      RepaintBoundary(
         key: key,
         child: MaterialApp(
           theme: AppTheme.dark(),
           debugShowCheckedModeBanner: false,
           home: Directionality(
             textDirection: TextDirection.rtl,
-            child: Scaffold(backgroundColor: Colors.black, body: body),
+            child: GlassBackdropScope(
+              controller: controller,
+              wallpaper: wallpaper,
+              content: Scaffold(
+                backgroundColor: Colors.transparent,
+                body: Stack(
+                  children: [
+                    wallpaper,
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (above != null) above,
+                          GlassDock(
+                            textController: textController,
+                            hint: 'اكتب رسالة…',
+                            onSend: () {},
+                            items: const [
+                              (
+                                icon: Icons.chat_bubble_outline_rounded,
+                                label: 'المحادثات'
+                              ),
+                              (
+                                icon: Icons.people_outline_rounded,
+                                label: 'الأصدقاء'
+                              ),
+                              (icon: Icons.explore_outlined, label: 'اكتشف'),
+                              (icon: Icons.person_outline_rounded, label: 'أنا'),
+                            ],
+                            selectedIndex: 0,
+                            onSelected: (_) {},
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       );
 
-  testWidgets('the dock and the error bar, in real glass', (tester) async {
-    // Loads the shaders and the geometry bundle before the first glass mounts,
-    // so the captured frame is not the fallback.
+  testWidgets('the dock, the error bar and the profile photo block',
+      (tester) async {
     await precacheRealGlass();
     final controller = GlassController();
     await probeRealGlass(controller);
     final real = controller.realGlass.value == true;
-    final suffix = real ? 'real' : 'fake';
+    // The dock's own rule: a null scope, reduced effects or the static tier
+    // all draw the flat fallback instead of the lens.
+    final flat = controller.reduceEffects ||
+        controller.tier == GlassTier.staticTexture;
+    // ignore: avoid_print
+    print('GLASS_PATH|${flat ? 'flat' : 'real'}|gpu=$real');
+    final suffix = flat ? 'flat' : 'real';
 
-    final controllerText = TextEditingController();
-    final key = GlobalKey();
-    await tester.pumpWidget(
-      app(
-        key,
-        Stack(
-          children: [
-            backdrop(),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: GlassDock(
-                textController: controllerText,
-                hint: 'اكتب رسالة…',
-                onSend: () {},
-                items: const [
-                  (icon: Icons.chat_bubble_outline_rounded, label: 'المحادثات'),
-                  (icon: Icons.people_outline_rounded, label: 'الأصدقاء'),
-                  (icon: Icons.explore_outlined, label: 'اكتشف'),
-                  (icon: Icons.person_outline_rounded, label: 'أنا'),
-                ],
-                selectedIndex: 0,
-                onSelected: (_) {},
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    final text = TextEditingController();
+
+    final key1 = GlobalKey();
+    await tester.pumpWidget(dockScene(
+      key: key1,
+      wallpaper: darkBackdrop(),
+      controller: controller,
+      textController: text,
+    ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    await shoot(tester, key, 'dock_$suffix');
+    await shoot(tester, key1, 'dock_$suffix');
 
     final key2 = GlobalKey();
-    await tester.pumpWidget(
-      app(
-        key2,
-        Stack(
-          children: [
-            backdrop(),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ErrorBanner(
-                    message: 'فشل إرسال الرسالة. تأكد من الاتصال وجرّب تاني.',
-                    onDismiss: () {},
-                  ),
-                  const SizedBox(height: 8),
-                  GlassDock(
-                    textController: controllerText,
-                    hint: 'اكتب رسالة…',
-                    onSend: () {},
-                    items: const [
-                      (
-                        icon: Icons.chat_bubble_outline_rounded,
-                        label: 'المحادثات'
-                      ),
-                      (icon: Icons.people_outline_rounded, label: 'الأصدقاء'),
-                      (icon: Icons.explore_outlined, label: 'اكتشف'),
-                      (icon: Icons.person_outline_rounded, label: 'أنا'),
-                    ],
-                    selectedIndex: 0,
-                    onSelected: (_) {},
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    await tester.pumpWidget(dockScene(
+      key: key2,
+      wallpaper: brightBackdrop(),
+      controller: controller,
+      textController: text,
+    ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    await shoot(tester, key2, 'error_$suffix');
+    await shoot(tester, key2, 'dock_bright_$suffix');
 
-    // The same dock over a bright wallpaper. With the body tint at 70% the bar
-    // takes on the backdrop's brightness, so this is where a white placeholder
-    // would stop reading if the glass were too open.
-    final key4 = GlobalKey();
-    await tester.pumpWidget(
-      app(
-        key4,
-        Stack(
-          children: [
-            Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xFFF7F8FA), Color(0xFFE6E9EF)],
-                ),
-              ),
-            ),
-            Positioned(
-              top: 120,
-              left: 30,
-              child: Container(
-                width: 220,
-                height: 220,
-                decoration: const BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Color(0xFFDCE3EC),
-                ),
-              ),
-            ),
-            const Positioned(
-              top: 520,
-              left: 24,
-              right: 24,
-              child: Text(
-                'رسالة من كريم: الصور وصلت، شكراً يا صاحبي.',
-                style: TextStyle(color: Color(0xFF1B2027), fontSize: 20),
-              ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: GlassDock(
-                textController: controllerText,
-                hint: 'اكتب رسالة…',
-                onSend: () {},
-                items: const [
-                  (icon: Icons.chat_bubble_outline_rounded, label: 'المحادثات'),
-                  (icon: Icons.people_outline_rounded, label: 'الأصدقاء'),
-                  (icon: Icons.explore_outlined, label: 'اكتشف'),
-                  (icon: Icons.person_outline_rounded, label: 'أنا'),
-                ],
-                selectedIndex: 0,
-                onSelected: (_) {},
-              ),
-            ),
-          ],
-        ),
+    final key3 = GlobalKey();
+    await tester.pumpWidget(dockScene(
+      key: key3,
+      wallpaper: darkBackdrop(),
+      controller: controller,
+      textController: text,
+      above: ErrorBanner(
+        message: 'فشل إرسال الرسالة. تأكد من الاتصال وجرّب تاني.',
+        onDismiss: () {},
       ),
-    );
+    ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 600));
-    await shoot(tester, key4, 'dock_bright_$suffix');
+    await shoot(tester, key3, 'error_$suffix');
 
-    // The profile photo block: the idle state and the state that tells the
-    // truth when the server cannot hand the photo back. It is the screen's own
-    // widget, imported, not a copy.
+    // The profile photo block, in its idle state and in the state that tells
+    // the truth when the server cannot hand the photo back.
     final previewService = AvatarService(
       SupabaseStorageService(SupabaseService()),
       AppDatabase(NativeDatabase.memory()),
     );
-    final key3 = GlobalKey();
+    final key4 = GlobalKey();
     await tester.pumpWidget(
-      app(
-        key3,
-        Container(
-          color: const Color(0xFF0A0C10),
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const SizedBox(height: 40),
-              profilePhotoSection(
-                arabic: true,
-                service: previewService,
-                ctx: tester.element(find.byType(Scaffold)),
-                uid: 'preview',
-                current: '🦊',
-                uploading: false,
-                error: null,
-                onStart: () {},
-                onDone: (_) {},
-                onCancelled: () {},
-                onFailed: (_) {},
+      RepaintBoundary(
+        key: key4,
+        child: MaterialApp(
+          theme: AppTheme.dark(),
+          debugShowCheckedModeBanner: false,
+          home: Directionality(
+            textDirection: TextDirection.rtl,
+            child: Scaffold(
+              backgroundColor: const Color(0xFF0A0C10),
+              body: Builder(
+                builder: (context) => Container(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 40),
+                      profilePhotoSection(
+                        arabic: true,
+                        service: previewService,
+                        ctx: context,
+                        uid: 'preview',
+                        current: '🦊',
+                        uploading: false,
+                        error: null,
+                        onStart: () {},
+                        onDone: (_) {},
+                        onCancelled: () {},
+                        onFailed: (_) {},
+                      ),
+                      const SizedBox(height: 28),
+                      const Divider(color: Color(0x1FE6EAF2)),
+                      const SizedBox(height: 20),
+                      profilePhotoSection(
+                        arabic: true,
+                        service: previewService,
+                        ctx: context,
+                        uid: 'preview',
+                        current: '🦊',
+                        uploading: false,
+                        error: 'الصورة اتحفظت على جهازك بس، ومتحدّثتش أونلاين. '
+                            'أصحابك لسه شايفين صورتك القديمة. جرّب تختارها تاني.',
+                        onStart: () {},
+                        onDone: (_) {},
+                        onCancelled: () {},
+                        onFailed: (_) {},
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              const SizedBox(height: 28),
-              const Divider(color: Color(0x1FE6EAF2)),
-              const SizedBox(height: 20),
-              profilePhotoSection(
-                arabic: true,
-                service: previewService,
-                ctx: tester.element(find.byType(Scaffold)),
-                uid: 'preview',
-                current: '🦊',
-                uploading: false,
-                error: 'الصورة اتحفظت على جهازك بس، ومتحدّثتش أونلاين. '
-                    'أصحابك لسه شايفين صورتك القديمة. جرّب تختارها تاني.',
-                onStart: () {},
-                onDone: (_) {},
-                onCancelled: () {},
-                onFailed: (_) {},
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await shoot(tester, key3, 'profile_photo_$suffix');
+    await shoot(tester, key4, 'profile_photo');
 
-    debugPrint('VISUAL_SHOTS real_glass=$real dir=${out.path}');
-    // Fails loudly only if nothing was written at all.
+    // ignore: avoid_print
+    print('VISUAL_SHOTS real_glass=$real flat=$flat dir=${out.path}');
     expect(out.listSync().whereType<File>().length, greaterThanOrEqualTo(4));
   });
 }
