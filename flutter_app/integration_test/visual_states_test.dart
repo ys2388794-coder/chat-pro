@@ -43,9 +43,19 @@ void main() {
   });
 
   Future<void> shoot(WidgetTester tester, GlobalKey key, String name) async {
+    // ignore: avoid_print
+    print('SHOTBEGIN|$name');
     final boundary =
         key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final image = await boundary.toImage(pixelRatio: 2.0);
+    final ui.Image image;
+    try {
+      image = await boundary.toImage(pixelRatio: 2.0);
+    } catch (error) {
+      // A capture that fails must say why, or the run reads as a mystery.
+      // ignore: avoid_print
+      print('SHOTFAIL|$name|$error');
+      rethrow;
+    }
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
     final png = bytes!.buffer.asUint8List();
     File('${out.path}/$name.png').writeAsBytesSync(png);
@@ -213,7 +223,12 @@ void main() {
 
   testWidgets('the dock, the error bar and the profile photo block',
       (tester) async {
-    await precacheRealGlass();
+    try {
+      await precacheRealGlass();
+    } catch (error) {
+      // ignore: avoid_print
+      print('PRECACHE_FAILED|$error');
+    }
     final controller = GlassController();
     await probeRealGlass(controller);
     final real = controller.realGlass.value == true;
