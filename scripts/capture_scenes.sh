@@ -1,33 +1,47 @@
 #!/usr/bin/env bash
-# Capture the glass scenes off the emulator's own framebuffer.
+# Photograph the visual test's scenes off the emulator's own framebuffer.
 #
-# `toImage` on a RepaintBoundary cannot capture the liquid-glass layer: the
-# layer is drawn on Flutter GPU outside the widget's own picture, so the capture
-# either comes back without the glass or throws. The screen itself is the
-# truth, so the test prints SCENE|<name> and holds the frame, and this script
-# waits for that line and takes a screenshot with adb.
+# Why the framebuffer: `toImage` on a RepaintBoundary cannot capture the
+# liquid-glass layer, because Flutter GPU draws it outside the widget's own
+# picture. The screen itself is the truth, so the test prints `SCENE|<name>`
+# and holds the frame while this script shoots it with adb.
 #
-# Usage: capture_scenes.sh <log path> <output dir> <device> <scene> [scene...]
+# Why logcat: `flutter test` writes its log into a pipe that is flushed in
+# blocks, so a marker the test prints can sit in that buffer for minutes. The
+# same `print` also reaches Android's log, which streams as it happens, so the
+# marker is read from there instead of from the log file.
+#
+# Usage: capture_scenes.sh <device> <output dir> <scene> [scene...]
 set -u
 
-log="$1"
+device="$1"
 out="$2"
-device="$3"
-shift 3
+shift 2
 mkdir -p "$out"
 
+# A marker left over from an earlier run must not be mistaken for this one.
+adb -s "$device" logcat -c >/dev/null 2>&1 || true
+
 status=0
+first=1
 for scene in "$@"; do
+  if [ "$first" = "1" ]; then
+    # The first scene waits out the Gradle build and the install.
+    window=1500
+    first=0
+  else
+    window=240
+  fi
   found=0
-  for _ in $(seq 1 180); do
-    if grep -q "SCENE|${scene}" "$log" 2>/dev/null; then
+  for _ in $(seq 1 "$window"); do
+    if adb -s "$device" logcat -d 2>/dev/null | grep -q "SCENE|${scene}"; then
       found=1
       break
     fi
     sleep 1
   done
   if [ "$found" != "1" ]; then
-    echo "scene $scene never appeared in the log"
+    echo "scene $scene never appeared on the device log"
     status=1
     continue
   fi

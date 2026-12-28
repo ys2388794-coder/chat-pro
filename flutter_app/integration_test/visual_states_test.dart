@@ -1,7 +1,3 @@
-import 'dart:convert';
-import 'dart:io';
-import 'dart:ui' as ui;
-
 import 'package:chat_pro/core/db/app_database.dart';
 import 'package:chat_pro/core/glass/glass_backdrop.dart';
 import 'package:chat_pro/core/glass/glass_tier.dart';
@@ -13,11 +9,9 @@ import 'package:chat_pro/core/theme/app_theme.dart';
 import 'package:chat_pro/core/widgets/error_banner.dart';
 import 'package:chat_pro/features/profile/profile_photo_section.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path_provider/path_provider.dart';
 
 /// Captures the states that have to be judged on a real device: the error bar,
 /// the message input bar and the bottom bar in real liquid glass (on a dark and
@@ -27,48 +21,15 @@ import 'package:path_provider/path_provider.dart';
 ///   GLASS_PATH|real|flat  which path the dock actually drew through
 ///   VISUAL_SHOTS ...      where the PNGs are, and whether Flutter GPU answered
 ///
-/// The PNGs also travel out in the log as SHOTDATA base64 chunks, because
-/// `flutter test` uninstalls the app when it exits and adb cannot read
-/// /sdcard/Android/data on API 30+.
+/// Every PNG is taken off the device's own framebuffer by
+/// scripts/capture_scenes.sh: the test announces a scene, holds it, and the
+/// host photographs the screen with `adb exec-out screencap`. The announcement
+/// goes through `print`, which lands in `adb logcat` as it happens, so the host
+/// does not have to wait for `flutter test` to flush its log at the end.
 ///
 ///   flutter test integration_test/visual_states_test.dart -d <device>
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-
-  late Directory out;
-
-  setUpAll(() async {
-    final base = await getApplicationDocumentsDirectory();
-    out = Directory('${base.path}/shots')..createSync(recursive: true);
-  });
-
-  Future<void> shoot(WidgetTester tester, GlobalKey key, String name) async {
-    // ignore: avoid_print
-    print('SHOTBEGIN|$name');
-    final boundary =
-        key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final ui.Image image;
-    try {
-      image = await boundary.toImage(pixelRatio: 2.0);
-    } catch (error) {
-      // A capture that fails must say why, or the run reads as a mystery.
-      // ignore: avoid_print
-      print('SHOTFAIL|$name|$error');
-      rethrow;
-    }
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    final png = bytes!.buffer.asUint8List();
-    File('${out.path}/$name.png').writeAsBytesSync(png);
-    final encoded = base64Encode(png);
-    const chunk = 900;
-    for (var i = 0; i < encoded.length; i += chunk) {
-      final end = (i + chunk < encoded.length) ? i + chunk : encoded.length;
-      // ignore: avoid_print
-      print('SHOTDATA|$name|${encoded.substring(i, end)}');
-    }
-    // ignore: avoid_print
-    print('SHOTEND|$name');
-  }
 
   /// A photo-like backdrop: glass refraction is only visible over something
   /// with structure and colour.
@@ -240,6 +201,7 @@ void main() {
     print('GLASS_PATH|${flat ? 'flat' : 'real'}|gpu=$real');
 
     final text = TextEditingController();
+    var scenes = 0;
 
     // The glass scenes are photographed from the device's own framebuffer: a
     // RepaintBoundary cannot capture the Flutter GPU layer. Each scene is
@@ -248,9 +210,10 @@ void main() {
       await tester.pumpWidget(scene);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 600));
+      scenes++;
       // ignore: avoid_print
       print('SCENE|$name');
-      for (var i = 0; i < 30; i++) {
+      for (var i = 0; i < 60; i++) {
         await tester.pump(const Duration(milliseconds: 100));
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
@@ -294,56 +257,53 @@ void main() {
       SupabaseStorageService(SupabaseService()),
       AppDatabase(NativeDatabase.memory()),
     );
-    final key4 = GlobalKey();
-    await tester.pumpWidget(
-      RepaintBoundary(
-        key: key4,
-        child: MaterialApp(
-          theme: AppTheme.dark(),
-          debugShowCheckedModeBanner: false,
-          home: Directionality(
-            textDirection: TextDirection.rtl,
-            child: Scaffold(
-              backgroundColor: const Color(0xFF0A0C10),
-              body: Builder(
-                builder: (context) => Container(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SizedBox(height: 40),
-                      profilePhotoSection(
-                        arabic: true,
-                        service: previewService,
-                        ctx: context,
-                        uid: 'preview',
-                        current: '🦊',
-                        uploading: false,
-                        error: null,
-                        onStart: () {},
-                        onDone: (_) {},
-                        onCancelled: () {},
-                        onFailed: (_) {},
-                      ),
-                      const SizedBox(height: 28),
-                      const Divider(color: Color(0x1FE6EAF2)),
-                      const SizedBox(height: 20),
-                      profilePhotoSection(
-                        arabic: true,
-                        service: previewService,
-                        ctx: context,
-                        uid: 'preview',
-                        current: '🦊',
-                        uploading: false,
-                        error: 'الصورة اتحفظت على جهازك بس، ومتحدّثتش أونلاين. '
-                            'أصحابك لسه شايفين صورتك القديمة. جرّب تختارها تاني.',
-                        onStart: () {},
-                        onDone: (_) {},
-                        onCancelled: () {},
-                        onFailed: (_) {},
-                      ),
-                    ],
-                  ),
+    await glassScene(
+      'profile_photo',
+      MaterialApp(
+        theme: AppTheme.dark(),
+        debugShowCheckedModeBanner: false,
+        home: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            backgroundColor: const Color(0xFF0A0C10),
+            body: Builder(
+              builder: (context) => Container(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 40),
+                    profilePhotoSection(
+                      arabic: true,
+                      service: previewService,
+                      ctx: context,
+                      uid: 'preview',
+                      current: '🦊',
+                      uploading: false,
+                      error: null,
+                      onStart: () {},
+                      onDone: (_) {},
+                      onCancelled: () {},
+                      onFailed: (_) {},
+                    ),
+                    const SizedBox(height: 28),
+                    const Divider(color: Color(0x1FE6EAF2)),
+                    const SizedBox(height: 20),
+                    profilePhotoSection(
+                      arabic: true,
+                      service: previewService,
+                      ctx: context,
+                      uid: 'preview',
+                      current: '🦊',
+                      uploading: false,
+                      error: 'الصورة اتحفظت على جهازك بس، ومتحدّثتش أونلاين. '
+                          'أصحابك لسه شايفين صورتك القديمة. جرّب تختارها تاني.',
+                      onStart: () {},
+                      onDone: (_) {},
+                      onCancelled: () {},
+                      onFailed: (_) {},
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -351,14 +311,9 @@ void main() {
         ),
       ),
     );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
-    await shoot(tester, key4, 'profile_photo');
 
     // ignore: avoid_print
-    print('VISUAL_SHOTS real_glass=$real flat=$flat dir=${out.path}');
-    // One PNG from here (the profile block); the glass shots are pulled off
-    // the framebuffer by scripts/capture_scenes.sh.
-    expect(out.listSync().whereType<File>().length, greaterThanOrEqualTo(1));
+    print('VISUAL_SHOTS real_glass=$real flat=$flat scenes=$scenes');
+    expect(scenes, 4);
   });
 }
